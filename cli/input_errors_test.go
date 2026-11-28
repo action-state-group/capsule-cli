@@ -225,7 +225,7 @@ func jsonInputErrorCases(t *testing.T, p Profile) {
 		want string
 	}{
 		{"unknown field", []string{"publish", "--profile", p.Name, "--request", file(`{"spec_version":"capsule-seal-request/v1","capsule":{},"bogus_field":"` + secret + `"}`)},
-			`--request has a field this command does not accept: "bogus_field"`},
+			`--request has a field this command does not accept: "bogus_field" (run the command with --help to see the fields it accepts)`},
 		{"wrong type", []string{"publish", "--profile", p.Name, "--request", file(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":["` + secret + `"]}}`)},
 			"--request: field capsule.ActionID must be a string, not array"},
 		{"syntax", []string{"publish", "--profile", p.Name, "--request", file(`{"spec_version":"` + secret + `",,}`)},
