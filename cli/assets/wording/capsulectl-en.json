@@ -18,6 +18,7 @@
     "say.error.cause.partial": "Part of it could not be checked.",
     "say.error.cause.paused": "It needs your OK first.",
     "say.error.cause.pending": "It is still waiting on something.",
+    "say.error.cause.plugin_refused": "The plugin for this command could not be used.",
     "say.error.other": "That didn't work, so I've stopped.",
     "say.settlement.agreed": "Settled: both sides report the same payment.",
     "say.settlement.mismatch": "Both sides reported the payment, but their reports don't match.",

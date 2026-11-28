@@ -555,7 +555,10 @@ func errorObject(cmd *cobra.Command, err error) map[string]any {
 
 // errorCause is the cause key for an error's class.
 func errorCause(err error) string {
+	var refusal pluginRefusal
 	switch {
+	case errors.As(err, &refusal):
+		return "plugin_refused"
 	case errors.Is(err, ErrInput):
 		return "input"
 	case errors.Is(err, ErrConflict):

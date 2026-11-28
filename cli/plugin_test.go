@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -464,4 +466,76 @@ func TestDiscoverySkipsAPresentationDirectory(t *testing.T) {
 	assert.Equal(t, "guard", plugins[0].Name)
 	require.Len(t, refused, 1)
 	assert.Equal(t, notALauncher, refused[0].Path)
+}
+
+// A refused plugin says what was refused and the next command, exits 2 like any
+// input-class refusal, and is not blamed on the request (capsule-cli#668).
+func TestRefusedPluginErrorNamesTheNextStepAndNotTheRequest(t *testing.T) {
+	for name, reason := range map[string]string{
+		"handshake": "deal could not complete its start-up check (cli-plugin-metadata, exit status 2)",
+		"not JSON":  "deal: cli-plugin-metadata is not JSON: invalid character 'x'",
+		"api":       `deal: plugin_api "x/v0" does not match "y/v0"`,
+		"name":      `deal: metadata names the command "other", but the launcher's filename names "deal"; they must match`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: reason}})
+			require.Error(t, err)
+			wrapped := fmt.Errorf("running: %w", err)
+			for _, e := range []error{err, wrapped} {
+				assert.ErrorIs(t, e, ErrInput)
+				assert.Equal(t, 2, ExitCode(e))
+				msg := SafeError(e)
+				assert.Contains(t, msg, "capsulectl-deal plugin at /p/capsulectl-deal is refused: "+reason)
+				assert.Contains(t, msg, "capsulectl plugin ls")
+				if name == "api" || name == "name" {
+					assert.Contains(t, msg, "Next: install a release of the plugin made for this capsulectl")
+					assert.NotContains(t, msg, "try the command again")
+				} else {
+					assert.Contains(t, msg, "Next: try the command again. If it is refused again, reinstall it from its release")
+				}
+				assert.Contains(t, msg, "capsulectl plugin install ./capsulectl-deal")
+				assert.Equal(t, "plugin_refused", errorCause(e))
+			}
+		})
+	}
+	// A reason that already ends in a pasteable fix is left as it is.
+	fixed := SafeError(refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: "the plugin directory is on a path another user could change (/p is group-writable); fix: chmod go-w /p"}}))
+	assert.True(t, strings.HasSuffix(fixed, "fix: chmod go-w /p"), fixed)
+	// a plugin-chosen name containing "fix: " does not suppress the next step
+	named := SafeError(refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: `deal: metadata names the command "fix: x", but the launcher's filename names "deal"; they must match`}}))
+	assert.Contains(t, named, "capsulectl plugin install ./capsulectl-deal")
+	assert.Nil(t, refusedPluginError("deal", nil))
+}
+
+func TestRefusedPluginNarrationDoesNotBlameTheRequest(t *testing.T) {
+	cmd := &cobra.Command{Use: "deal"}
+	w := BuiltinWording()
+	err := refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: "x"}})
+	obj := errorObject(cmd, err)
+	require.NotNil(t, obj)
+	say, _ := obj["say"].(string)
+	assert.Contains(t, say, w.Entries["say.error.cause.plugin_refused"])
+	assert.NotContains(t, say, "request")
+	// an ordinary input error keeps its own cause line
+	plain := errorObject(cmd, InputError("--x must be set"))
+	assert.Contains(t, plain["say"], w.Entries["say.error.cause.input"])
+}
+
+// The real handshake failure, through discovery and dispatch: the launcher exits
+// non-zero on cli-plugin-metadata, and the person sees what failed and the next
+// step, with exit code 2 and no blame on the request (capsule-cli#668).
+func TestAFailingHandshakeIsRefusedWithTheNextStep(t *testing.T) {
+	root := pluginRoot(t)
+	writeLauncher(t, root, "capsulectl-deal", "#!/bin/sh\nexit 2\n", 0o755)
+	_, err := invoke(t, "", "deal")
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, 2, ExitCode(err))
+	msg := SafeError(err)
+	assert.Contains(t, msg, "deal could not complete its start-up check (cli-plugin-metadata, exit status 2)")
+	assert.Contains(t, msg, "capsulectl plugin ls")
+	assert.Contains(t, msg, "capsulectl plugin install ./capsulectl-deal")
+	assert.NotContains(t, msg, "handshake failed")
+	obj := errorObject(&cobra.Command{Use: "deal"}, err)
+	require.NotNil(t, obj)
+	assert.Contains(t, obj["say"], BuiltinWording().Entries["say.error.cause.plugin_refused"])
 }
