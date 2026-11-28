@@ -147,7 +147,7 @@ func jsonDecodeReason(in string, err error) string {
 		}
 		return fmt.Sprintf("%s: field %s must be %s, not %s", in, field, jsonTypeName(typed.Type), kind)
 	case jsonUnknownField.MatchString(err.Error()):
-		return fmt.Sprintf("%s has a field this command does not accept: %q (see the command's documented format)", in, jsonUnknownField.FindStringSubmatch(err.Error())[1])
+		return fmt.Sprintf("%s has a field this command does not accept: %q (run the command with --help to see the fields it accepts)", in, jsonUnknownField.FindStringSubmatch(err.Error())[1])
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return in + " is empty or ends before its JSON value is complete"
 	default:

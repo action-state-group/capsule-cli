@@ -1,0 +1,1 @@
+- **Changed:** a JSON input with a field the command does not accept is refused with "(run the command with --help to see the fields it accepts)", not "(see the command's documented format)", which named a format the help did not hold (evidencebook#1119).
