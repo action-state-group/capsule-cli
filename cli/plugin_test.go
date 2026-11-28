@@ -472,7 +472,7 @@ func TestDiscoverySkipsAPresentationDirectory(t *testing.T) {
 // input-class refusal, and is not blamed on the request (capsule-cli#668).
 func TestRefusedPluginErrorNamesTheNextStepAndNotTheRequest(t *testing.T) {
 	for name, reason := range map[string]string{
-		"handshake": "deal could not complete its start-up check (cli-plugin-metadata): exit status 2",
+		"handshake": "deal could not complete its start-up check (cli-plugin-metadata, exit status 2)",
 		"not JSON":  "deal: cli-plugin-metadata is not JSON: invalid character 'x'",
 		"api":       `deal: plugin_api "x/v0" does not match "y/v0"`,
 		"name":      `deal: metadata names the command "other", but the launcher's filename names "deal"; they must match`,
@@ -487,6 +487,12 @@ func TestRefusedPluginErrorNamesTheNextStepAndNotTheRequest(t *testing.T) {
 				msg := SafeError(e)
 				assert.Contains(t, msg, "capsulectl-deal plugin at /p/capsulectl-deal is refused: "+reason)
 				assert.Contains(t, msg, "capsulectl plugin ls")
+				if name == "api" || name == "name" {
+					assert.Contains(t, msg, "Next: install a release of the plugin made for this capsulectl")
+					assert.NotContains(t, msg, "try the command again")
+				} else {
+					assert.Contains(t, msg, "Next: try the command again. If it is refused again, reinstall it from its release")
+				}
 				assert.Contains(t, msg, "capsulectl plugin install ./capsulectl-deal")
 				assert.Equal(t, "plugin_refused", errorCause(e))
 			}
@@ -525,7 +531,7 @@ func TestAFailingHandshakeIsRefusedWithTheNextStep(t *testing.T) {
 	require.ErrorIs(t, err, ErrInput)
 	assert.Equal(t, 2, ExitCode(err))
 	msg := SafeError(err)
-	assert.Contains(t, msg, "deal could not complete its start-up check (cli-plugin-metadata): exit status 2")
+	assert.Contains(t, msg, "deal could not complete its start-up check (cli-plugin-metadata, exit status 2)")
 	assert.Contains(t, msg, "capsulectl plugin ls")
 	assert.Contains(t, msg, "capsulectl plugin install ./capsulectl-deal")
 	assert.NotContains(t, msg, "handshake failed")

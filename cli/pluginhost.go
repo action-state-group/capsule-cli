@@ -245,12 +245,25 @@ func refusedPluginError(name string, refused []refusedPlugin) error {
 			// A reason that ends in "fix: <command>" already names the next step, and the
 			// command is pasted from the end of the line, so nothing follows it.
 			if !namesItsFix(r.Reason) {
-				msg += fmt.Sprintf(". Next: run capsulectl plugin ls to see every refused plugin, then reinstall this one from its release with capsulectl plugin install ./capsulectl-%s", name)
+				msg += refusalNextStep(name, r.Reason)
 			}
 			return pluginRefusal{InputError(msg)}
 		}
 	}
 	return nil
+}
+
+// refusalNextStep is the sentence after a refusal reason that names no fix of
+// its own. A plugin that answered but does not fit this capsulectl (another
+// plugin_api, or a metadata name that is not its filename's) fails the same way
+// every time, so only a release made for this capsulectl helps; any other
+// refusal may be passing (a retry) or a damaged file (reinstall).
+func refusalNextStep(name, reason string) string {
+	install := fmt.Sprintf("capsulectl plugin install ./capsulectl-%s (capsulectl plugin ls lists every refused plugin)", name)
+	if strings.Contains(reason, `plugin_api "`) || strings.Contains(reason, "metadata names the command") {
+		return ". Next: install a release of the plugin made for this capsulectl with " + install
+	}
+	return ". Next: try the command again. If it is refused again, reinstall it from its release with " + install
 }
 
 // namesItsFix reports whether a refusal reason is the untrusted-path one from

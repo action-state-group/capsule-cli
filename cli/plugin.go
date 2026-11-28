@@ -484,7 +484,7 @@ func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
 	cmd.WaitDelay = 3 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return pluginInfo{}, fmt.Errorf("%s could not complete its start-up check (cli-plugin-metadata): %w", name, err)
+		return pluginInfo{}, fmt.Errorf("%s could not complete its start-up check (cli-plugin-metadata, %w)", name, err)
 	}
 	var info pluginInfo
 	if err := json.Unmarshal(out, &info); err != nil {
