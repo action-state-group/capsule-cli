@@ -241,11 +241,24 @@ func inheritedProfile() string {
 func refusedPluginError(name string, refused []refusedPlugin) error {
 	for _, r := range refused {
 		if filepath.Base(r.Path) == pluginLauncherPrefix+name {
-			return InputError(fmt.Sprintf("the capsulectl-%s plugin at %s is refused: %s", name, terminalSafe(r.Path), terminalSafe(r.Reason)))
+			msg := fmt.Sprintf("the capsulectl-%s plugin at %s is refused: %s", name, terminalSafe(r.Path), terminalSafe(r.Reason))
+			// A reason that ends in "fix: <command>" already names the next step, and the
+			// command is pasted from the end of the line, so nothing follows it.
+			if !strings.Contains(r.Reason, "fix: ") {
+				msg += fmt.Sprintf(". Next: run capsulectl plugin ls to see every refused plugin, then reinstall this one from its release with capsulectl plugin install ./capsulectl-%s", name)
+			}
+			return pluginRefusal{InputError(msg)}
 		}
 	}
 	return nil
 }
+
+// pluginRefusal marks an input-class refusal of a plugin, so the narration says
+// the plugin could not be used instead of blaming the request. Exit code and
+// the safe reason are the wrapped InputError's.
+type pluginRefusal struct{ error }
+
+func (p pluginRefusal) Unwrap() error { return p.error }
 
 // terminalSafe escapes the control characters in s, and the format and
 // line or paragraph separator characters (a right-to-left override can

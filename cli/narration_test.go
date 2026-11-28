@@ -78,7 +78,7 @@ func TestEveryWordingKeyTheCodeNamesIsInThePack(t *testing.T) {
 	// Families the code completes at run time.
 	for _, family := range []string{"say.error.before", "say.error.after", "say.error.other",
 		"say.error.cause.input", "say.error.cause.conflict", "say.error.cause.pending", "say.error.cause.partial",
-		"say.error.cause.paused", "say.error.cause.no_answer", "say.error.cause.other"} {
+		"say.error.cause.paused", "say.error.cause.no_answer", "say.error.cause.other", "say.error.cause.plugin_refused"} {
 		assert.Contains(t, w.Entries, family)
 	}
 }
