@@ -244,13 +244,20 @@ func refusedPluginError(name string, refused []refusedPlugin) error {
 			msg := fmt.Sprintf("the capsulectl-%s plugin at %s is refused: %s", name, terminalSafe(r.Path), terminalSafe(r.Reason))
 			// A reason that ends in "fix: <command>" already names the next step, and the
 			// command is pasted from the end of the line, so nothing follows it.
-			if !strings.Contains(r.Reason, "fix: ") {
+			if !namesItsFix(r.Reason) {
 				msg += fmt.Sprintf(". Next: run capsulectl plugin ls to see every refused plugin, then reinstall this one from its release with capsulectl plugin install ./capsulectl-%s", name)
 			}
 			return pluginRefusal{InputError(msg)}
 		}
 	}
 	return nil
+}
+
+// namesItsFix reports whether a refusal reason is the untrusted-path one from
+// plugin_install.go, which ends in "; fix: <command>". Matching the whole
+// shape, not "fix: ", keeps a plugin-chosen name from suppressing the next step.
+func namesItsFix(reason string) bool {
+	return strings.Contains(reason, " is on a path another user could change (") && strings.Contains(reason, "); fix: ")
 }
 
 // pluginRefusal marks an input-class refusal of a plugin, so the narration says

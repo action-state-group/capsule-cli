@@ -493,8 +493,11 @@ func TestRefusedPluginErrorNamesTheNextStepAndNotTheRequest(t *testing.T) {
 		})
 	}
 	// A reason that already ends in a pasteable fix is left as it is.
-	fixed := SafeError(refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: "group-writable; fix: chmod go-w /p"}}))
+	fixed := SafeError(refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: "the plugin directory is on a path another user could change (/p is group-writable); fix: chmod go-w /p"}}))
 	assert.True(t, strings.HasSuffix(fixed, "fix: chmod go-w /p"), fixed)
+	// a plugin-chosen name containing "fix: " does not suppress the next step
+	named := SafeError(refusedPluginError("deal", []refusedPlugin{{Path: "/p/capsulectl-deal", Reason: `deal: metadata names the command "fix: x", but the launcher's filename names "deal"; they must match`}}))
+	assert.Contains(t, named, "capsulectl plugin install ./capsulectl-deal")
 	assert.Nil(t, refusedPluginError("deal", nil))
 }
 
@@ -510,4 +513,23 @@ func TestRefusedPluginNarrationDoesNotBlameTheRequest(t *testing.T) {
 	// an ordinary input error keeps its own cause line
 	plain := errorObject(cmd, InputError("--x must be set"))
 	assert.Contains(t, plain["say"], w.Entries["say.error.cause.input"])
+}
+
+// The real handshake failure, through discovery and dispatch: the launcher exits
+// non-zero on cli-plugin-metadata, and the person sees what failed and the next
+// step, with exit code 2 and no blame on the request (capsule-cli#668).
+func TestAFailingHandshakeIsRefusedWithTheNextStep(t *testing.T) {
+	root := pluginRoot(t)
+	writeLauncher(t, root, "capsulectl-deal", "#!/bin/sh\nexit 2\n", 0o755)
+	_, err := invoke(t, "", "deal")
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, 2, ExitCode(err))
+	msg := SafeError(err)
+	assert.Contains(t, msg, "deal could not complete its start-up check (cli-plugin-metadata): exit status 2")
+	assert.Contains(t, msg, "capsulectl plugin ls")
+	assert.Contains(t, msg, "capsulectl plugin install ./capsulectl-deal")
+	assert.NotContains(t, msg, "handshake failed")
+	obj := errorObject(&cobra.Command{Use: "deal"}, err)
+	require.NotNil(t, obj)
+	assert.Contains(t, obj["say"], BuiltinWording().Entries["say.error.cause.plugin_refused"])
 }
