@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/ed25519strict"
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 	"github.com/action-state-group/agent-action-capsule/go/witness"
 )
@@ -105,7 +106,7 @@ func checkCommitmentOctets(octets []byte) *commitmentDoc {
 	delete(body, "sig")
 	signed, jerr := canonical.JCS(body)
 	if sig["alg"] != "Ed25519" || sig["canon"] != "jcs" || serr != nil || jerr != nil ||
-		len(signature) != ed25519.SignatureSize || !ed25519.Verify(public, signed, signature) {
+		len(signature) != ed25519.SignatureSize || !ed25519strict.Verify(public, signed, signature) {
 		return refuse(reasonCommitmentSignature, "sig does not verify under the key in spki")
 	}
 	if why := stapleShapeFailure(doc); why != "" {

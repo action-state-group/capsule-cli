@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/ed25519strict"
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 	"github.com/action-state-group/agent-action-capsule/go/witness"
 	"github.com/spf13/cobra"
@@ -474,7 +475,7 @@ func commitmentChecks(raw []byte, counterparty string) cardRow {
 		public, perr := hex.DecodeString(counterparty)
 		signature, serr := base64.RawURLEncoding.DecodeString(value)
 		if err != nil || perr != nil || serr != nil || sig["alg"] != "Ed25519" || sig["canon"] != "jcs" ||
-			len(signature) != ed25519.SignatureSize || !ed25519.Verify(public, body, signature) {
+			len(signature) != ed25519.SignatureSize || !ed25519strict.Verify(public, body, signature) {
 			row.set("commitment_signature", statusFail, "sig does not verify under the counterparty key")
 		} else {
 			row.set("commitment_signature", statusPass, "")

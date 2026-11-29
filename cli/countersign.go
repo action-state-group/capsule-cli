@@ -20,6 +20,7 @@ import (
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/ed25519strict"
 	"github.com/spf13/cobra"
 )
 
@@ -208,7 +209,7 @@ func verifyCountersignSignature(signerKeyHex, over string, signer, statement int
 	if err != nil {
 		return nil, fmt.Errorf("signing input cannot be canonicalized: %w", err)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(key), message, signature) {
+	if !ed25519strict.Verify(ed25519.PublicKey(key), message, signature) {
 		return nil, errors.New("signature does not verify over the bundle digest, signer and statement")
 	}
 	return ed25519.PublicKey(key), nil
