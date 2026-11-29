@@ -18,7 +18,8 @@ func TestSQLiteSDKOnlyStorage(t *testing.T) {
 			p.Connection.Database = filepath.Join(t.TempDir(), "sdk.db")
 			expected := []string{}
 			if facility != "cll" {
-				expected = append(expected, "capsule_store_artifacts", "capsule_store_capsules")
+				expected = append(expected, "capsule_store_artifacts", "capsule_store_capsules",
+					"capsule_store_index", "capsule_store_index_paths", "capsule_store_index_records")
 			} else {
 				p.Namespace = ""
 			}
