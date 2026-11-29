@@ -1,35 +1,199 @@
 # capsule-cli
 
-Standalone Go executable `capsulectl`, wrapping `capsule-emit/go`, its optional
-artifact SDK and `cll-go`. Plugins extend it: the first-party ones,
-the book plugin (an evidence book) and the deal plugin (a deal store), build
-and release from their own repositories ([docs/PLUGINS.md](docs/PLUGINS.md)).
-The core builds without either. Applications import their libraries, not this CLI: the `cli`
-package is the plugins' host package, with no compatibility promise before
-v1. This repository is a command-line tool, not an SDK.
-No application-specific (investigation/evaluation) semantics, database
-migration tools, selective disclosure, or implicit login/default profile are
-included.
+`capsulectl` is a command-line tool that seals a record of an agent action as a
+capsule, appends it to a local signed log, cuts checkpoints of that log, and
+checks both again. It is for people who want capsules from a shell, a CI job
+or cron without writing code. The format is specified by
+[agent-action-capsule](https://github.com/action-state-group/agent-action-capsule)
+(see also [agentactioncapsule.org](https://agentactioncapsule.org)).
 
-## The outcome report
+It wraps `capsule-emit/go`, its optional artifact SDK and
+`checkpointed-local-log/go`. Plugins extend it: the first-party ones, the book
+plugin (an evidence book) and the deal plugin (a deal store), build and release
+from their own repositories ([docs/PLUGINS.md](docs/PLUGINS.md)). The core
+builds without either. Applications import the libraries, not this CLI: the
+`cli` package is the plugins' host package, with no compatibility promise
+before v1. This repository is a command-line tool, not an SDK. No
+application-specific (investigation/evaluation) semantics, database migration
+tools, selective disclosure, or implicit login/default profile are included.
 
-The maintained zero-to-verified-report guide lives with the skill pack that
-produces it, not in this repository.
+## Install
 
-## Prebuilt binaries
+Download the release binary from this repository's
+[GitHub Releases](https://github.com/action-state-group/capsule-cli/releases),
+check it against the release's `SHA256SUMS`, and install it. `V` is the tag
+GitHub marks "Latest" on that page; the commands below were run on linux/amd64
+with `v0.1.3`, as root (so with `install` in place of `sudo install`). OS/ARCH is `linux/amd64`, `linux/arm64` or `darwin/arm64`.
+The commands need `curl` and `ca-certificates` (a bare `debian:stable-slim`
+has neither; `apt-get install -y curl ca-certificates` adds them).
+
+```bash
+V=v0.1.3; OS=linux; ARCH=amd64
+base=https://github.com/action-state-group/capsule-cli/releases/download/$V
+curl -fsSL -O "$base/capsulectl-$V-$OS-$ARCH" -O "$base/SHA256SUMS"
+sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
+sudo install -m 0755 "capsulectl-$V-$OS-$ARCH" /usr/local/bin/capsulectl
+capsulectl --version                        # capsulectl vX.Y.Z (commit <40-hex commit>)
+```
+
+`SHA256SUMS` comes with the release itself, so on its own it catches a damaged
+download, not a replaced one. To check where the binary was built, verify its
+build attestation: [Verifying a release](#verifying-a-release-and-installing-plugins).
+Without `sudo`, install into a directory you own:
+`mkdir -p ~/.local/bin && install -m 0755 "capsulectl-$V-$OS-$ARCH" ~/.local/bin/capsulectl`
+and put `~/.local/bin` on your `PATH`.
+
+## Quickstart (no database server)
+
+A SQLite profile keeps everything in one local file. These commands, run in
+an empty directory after [Install](#install), are the ones from a release check
+of the `v0.1.3` linux/amd64 binary on a clean `debian:stable-slim` container
+(outputs below with keys, IDs and the checkpoint statement elided). Paths are
+relative to the directory you run them in.
+
+```bash
+mkdir demo && cd demo
+PRODUCER_KEY=$(capsulectl key generate --output producer.seed | sed -n 's/.*"public_key":"\([0-9a-f]*\)".*/\1/p')
+CHECKPOINT_KEY=$(capsulectl key generate --output checkpoint.seed | sed -n 's/.*"public_key":"\([0-9a-f]*\)".*/\1/p')
+capsulectl profile create --name demo --type sqlite --sqlite-path "$PWD/capsules.db" \
+  --namespace demo --log-id demo-log \
+  --signing-key-file "$PWD/producer.seed" --trusted-key "$PRODUCER_KEY" \
+  --checkpoint-signing-key-file "$PWD/checkpoint.seed" --checkpoint-trusted-key "$CHECKPOINT_KEY"
+capsulectl store init --profile demo
+cat > request.json <<'JSON'
+{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"demo-1","ActionType":"fyi","Operator":"example-operator","Developer":"example-developer","Timestamp":"2026-09-27T12:00:00Z"},"payload":{"case":1}}
+JSON
+capsulectl seal --profile demo --request request.json --output artifact.json
+capsulectl cll append --profile demo --capsule artifact.json
+capsulectl cll checkpoint create --profile demo
+capsulectl verify --profile demo --capsule artifact.json
+capsulectl verify --profile demo
+```
+
+The last five commands print:
+
+```console
+{"artifact":"artifact.json","capsule_id":"<capsule-id>","spec_version":"capsule-cli-result/v1","voice":"silent"}
+{"capsule_id":"<capsule-id>","log_id":"demo-log","sequence":1,"spec_version":"capsule-cli-result/v1","voice":"silent"}
+{"checkpoint":1,"indexed_sequence":1,"log_id":"demo-log","spec_version":"capsule-cli-result/v1","statement":"<base64 checkpoint>","voice":"silent"}
+{"artifacts":{"payload":{"State":"present","Bound":true,"Verified":true}},"business_truth":"not_performed","capsule_identity":"passed","cll_inclusion":"not_performed","missing_originals":null,"producer_signature_and_trust":"passed","shape":"artifact-record","spec_version":"capsule-cli-result/v1","voice":"report","say":"Checked: unchanged since it was locked."}
+{"business_truth":"not_performed","checkpoint":"not_performed: see `capsulectl cll verify`","could_not_check":[],"entries":1,"failed":[],"log_id":"demo-log","records_passed":1,"spec_version":"capsule-cli-result/v1","store_checks":"passed","voice":"report","say":"Checked: unchanged since it was locked."}
+```
+
+`key generate` prints each seed's public key; the commands above pass it to
+`--trusted-key` / `--checkpoint-trusted-key`. The first `verify` checks the
+sealed capsule against the profile's trusted producer key; the second checks
+every record in the store. For MySQL see [Profile setup](#profile-setup).
+
+### JSONL: a directory and its evidence book
+
+A JSONL profile keeps its artifacts in `artifacts.jsonl` and its one log in
+`book/`, the profile's evidence book; it also names the `--operator` the book
+writes into every record. The evidence book is the book plugin's, so this needs that plugin installed
+(see [Verifying a release, and installing plugins](#verifying-a-release-and-installing-plugins));
+without it, `store init` says so. Outputs have keys, IDs and the statement elided:
+
+```console
+$ capsulectl profile create --name demo-jsonl --type jsonl --jsonl-path "$PWD/store" \
+    --namespace demo --log-id demo-log --log book --operator example-operator \
+    --signing-key-file "$PWD/producer.seed" --trusted-key "$PRODUCER_KEY" \
+    --checkpoint-signing-key-file "$PWD/checkpoint.seed" --checkpoint-trusted-key "$CHECKPOINT_KEY"
+{"profile":"demo-jsonl","spec_version":"capsule-cli-result/v1","status":"saved","voice":"silent"}
+$ capsulectl store init --profile demo-jsonl
+{"log_id":"demo-log","spec_version":"capsule-cli-result/v1","status":"initialized","voice":"silent"}
+$ capsulectl seal --profile demo-jsonl --request request.json --output artifact.json
+{"artifact":"artifact.json","capsule_id":"<capsule-id>","spec_version":"capsule-cli-result/v1","voice":"silent"}
+$ capsulectl cll append --profile demo-jsonl --capsule artifact.json
+{"capsule_id":"<capsule-id>","log_id":"demo-log","sequence":1,"spec_version":"capsule-cli-result/v1","voice":"silent"}
+$ capsulectl cll list --profile demo-jsonl
+{"entries":[{"appended_at":"<time>","capsule_carried":true,"capsule_id":"<capsule-id>","record_id":"<book-record-id>","record_type":"published_capsule","sequence":1}],"log_id":"demo-log","next_after":1,"spec_version":"capsule-cli-result/v1","voice":"silent"}
+$ capsulectl cll checkpoint create --profile demo-jsonl
+{"checkpoint":4,"indexed_sequence":3,"log_id":"demo-log","spec_version":"capsule-cli-result/v1","statement":"<base64 checkpoint>","voice":"silent"}
+$ ls store store/book
+store:
+artifacts.jsonl  book
+
+store/book:
+log.jsonl  payloads  records
+```
+
+The keys, `request.json` and the shell variables are the ones from the quickstart above; run these in the same `demo` directory. The
+checkpoint covers three log entries (`indexed_sequence`: the published capsule
+plus the two index roots the book commits before checkpointing); `checkpoint`
+is the MMR size over those three entries, 4, the value
+`cll checkpoint status --checkpoint` takes. `cll list` shows only entries that
+record a capsule unless given `--all`. A JSONL store
+made by an earlier capsulectl, with its log in `cll.jsonl`, is refused until it
+is migrated: give its profile an operator, then move the log into the book under
+a new log id (checked the same way against a store written by the previous
+release):
+
+```console
+$ capsulectl profile update --profile demo --operator example-operator
+$ capsulectl book migrate --profile demo --log-id <new-log-id>
+{"backfilled":1,"log_id":"<new-log-id>","migration_record_id":"<record-id>","retired_log_id":"demo-log","spec_version":"capsule-cli-result/v1","voice":"silent"}
+```
+
+## Agent skill (Claude Code and Codex)
+
+`skills/capsulectl/` is one skill in two renderings with the same content:
+`SKILL.md` for Claude Code and `AGENTS.md` for Codex, both generated from
+`spec.yaml` (see [skills/SKILL-SPEC.md](skills/SKILL-SPEC.md)). The skill calls
+an installed `capsulectl`; it does not install one. Take the skill from the same
+tag as your binary, so that every verb it lists exists in that binary
+(`capsulectl <verb> --help` confirms one).
+
+```bash
+V=$(capsulectl --version | cut -d' ' -f2)   # the same tag as the binary you installed
+git clone --depth 1 --branch "$V" https://github.com/action-state-group/capsule-cli.git
+
+# Claude Code: a personal skill (or .claude/skills/ inside one project)
+mkdir -p ~/.claude/skills && cp -r capsule-cli/skills/capsulectl ~/.claude/skills/
+
+# Codex: copy the directory into the project, then point the project's
+# AGENTS.md at it (this appends; it never overwrites an existing AGENTS.md)
+cp -r capsule-cli/skills/capsulectl /path/to/project/capsulectl-skill
+echo 'Before calling capsulectl, read and follow capsulectl-skill/AGENTS.md.' >> /path/to/project/AGENTS.md
+```
+
+The skill teaches five verbs: record (`publish`, `cll append`,
+`result build`), verify (`verify`) and show (`cll list`, `get`); check and ask
+belong to the agent skill of the plugin that adds book and deal commands. Setup and operator commands
+(`contract validate`, `contract diff`, `discover`, `plugin ls`, `judge pin`,
+`judge drift pin`, `judge drift reports`, `calibration summarize`) are expert
+verbs, kept with their instructions in `references/expert.md`. Verbs that take
+`--profile` need a profile and an initialized store first; the
+[Quickstart](#quickstart-no-database-server) above makes one.
+The skill never writes a scope file or a schema for you: `discover --scope`
+and `contract validate --schema` always name files you supply.
+
+The two renderings, and `references/expert.md`, are generated, never edited
+by hand. `cmd/skillgen`, the repository's second binary, validates
+`skills/capsulectl/spec.yaml` against
+[`schemas/skill-spec-v0.json`](schemas/skill-spec-v0.json) and writes the
+three files: run `go run ./cmd/skillgen` from the repository root after editing the
+spec, or `go run ./cmd/skillgen --check` to fail when the files on disk differ
+from what the spec renders. A test (`TestCapsulectlSkillMatchesItsSpec`) runs
+that comparison in CI. The format is described in
+[skills/SKILL-SPEC.md](skills/SKILL-SPEC.md). The deal skill is the deal
+plugin's and lives with it (capsule-cli#326).
+
+`skills/capsulectl/scripts/run-scripted-demo.sh` is a contributor check, not an
+install step: it builds `capsulectl` from a source checkout, so it needs Go and
+this repository, and you do not need it to use the skill.
+
+## Verifying a release, and installing plugins
 
 Each `v*` tag publishes `capsulectl` for linux/amd64, linux/arm64 and
-darwin/arm64 on the repository's GitHub Releases page, with a `SHA256SUMS` file.
-Releases are numbered `vX.Y.Z` from `v0.1.1` on. A tag with a hyphen is a
+darwin/arm64 on the repository's
+[GitHub Releases](https://github.com/action-state-group/capsule-cli/releases)
+page, with a `SHA256SUMS` file. The release GitHub marks "Latest" is the current
+one. Releases are numbered `vX.Y.Z` from `v0.1.1` on. A tag with a hyphen is a
 pre-release; every release up to `v0.1.0-rc54` was one, and there is no final
-`v0.1.0` (the next release after `v0.1.0-rc54` is `v0.1.1`). The install
-page, [actionstate.ai/install](https://actionstate.ai/install), names the
-current release and publishes the SHA-256 of its linux/amd64 binary and of
-its attestation bundle (`capsulectl-$V.sigstore.json`). If you cannot
-reach it, take the release GitHub marks "Latest" on the Releases page; for a while after
-each tag, that one can be ahead of the install page while it is still being
-verified. Read the release's section of [CHANGELOG.md](CHANGELOG.md) before
-upgrading: some releases cannot be undone on an existing store.
+`v0.1.0` (the next release after `v0.1.0-rc54` is `v0.1.1`). Read the release's
+section of [CHANGELOG.md](CHANGELOG.md) before upgrading: some releases cannot
+be undone on an existing store.
+
 Releases after `v0.1.0-rc2` also carry a GitHub build provenance attestation
 for each binary (Sigstore, keyless: there is no release key to hold or
 leak). It shows the file was built by this repository's release workflow
@@ -64,7 +228,7 @@ Which check applies (`gh auth status` tells signed in from not):
 
 | `gh` | What to run |
 |---|---|
-| not installed, or older than v2.49.0 | Compare your binary with `SHA256SUMS`. For linux/amd64, also compare it with the SHA-256 the install page publishes; for the other platforms, `SHA256SUMS` is the only check. |
+| not installed, or older than v2.49.0 | Compare your binary with `SHA256SUMS`. `SHA256SUMS` comes from the release itself, so it catches a damaged download, not a replaced one. |
 | installed, not signed in | Never sign in for this. Use `--bundle` (`v0.1.0-rc4` and later); for `v0.1.0-rc3`, the SHA-256 is the only check. |
 | installed and signed in | `--bundle` (preferred, same as above), or without it: `gh attestation verify capsulectl-$V-$OS-$ARCH --repo action-state-group/capsule-cli --signer-workflow action-state-group/capsule-cli/.github/workflows/release.yml` |
 
@@ -80,23 +244,18 @@ checks does (telling you this is the right repository), is in
 The binaries are static (`CGO_ENABLED=0`; SQLite is the pure-Go
 `modernc.org/sqlite`), so they need no system libraries.
 
-Set `V` to the current release, then download, check and install it.
-`SHA256SUMS` comes with the release itself, so on its own it catches a damaged
-download, not a replaced one. For a check that does not come from the release,
-compare the attestation bundle's SHA-256 with the value the install page
-publishes, then verify your binary against that bundle with
-`gh attestation verify --bundle` (below); the bundle covers every platform's
-binary. Without `gh`, only the linux/amd64 binary has a published SHA-256 to
-compare.
+Set `V` to the current release, then download, check and install it as
+[Install](#install) shows. For a check that does not come from the release's
+own files, verify the binary against the attestation bundle with
+`gh attestation verify --bundle`; the bundle covers every platform's binary.
+What it trusts is Sigstore's public trust root and the repository and workflow
+named in the command, not the place you downloaded the bundle from.
 
 ```bash
-# V: the release https://actionstate.ai/install names. OS/ARCH: linux/amd64, linux/arm64 or darwin/arm64.
-V=vX.Y.Z; OS=linux; ARCH=amd64
+V=v0.1.3; OS=linux; ARCH=amd64
 base=https://github.com/action-state-group/capsule-cli/releases/download/$V
 curl -fsSL -O "$base/capsulectl-$V-$OS-$ARCH" -O "$base/capsulectl-$V.sigstore.json" -O "$base/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-sha256sum "capsulectl-$V.sigstore.json"     # compare with the bundle's SHA-256 on the install page (macOS: shasum -a 256)
-sha256sum "capsulectl-$V-$OS-$ARCH"         # linux/amd64 without gh: compare with the binary's SHA-256 on the install page
 # provenance, with no GitHub account (skip if gh is not installed; see the table above):
 gh attestation verify "capsulectl-$V-$OS-$ARCH" --bundle "capsulectl-$V.sigstore.json" \
   --repo action-state-group/capsule-cli \
@@ -140,133 +299,6 @@ See [docs/PLUGINS.md](docs/PLUGINS.md).
 Release builds are reproducible: `scripts/release-build.sh VERSION COMMIT OUTDIR`
 is the exact command the release workflow runs, so checking out a tag and running
 it with the Go version in `go.mod` gives byte-identical binaries.
-
-## Agent skill (Claude Code and Codex)
-
-`skills/capsulectl/` is one skill in two renderings with the same content:
-`SKILL.md` for Claude Code and `AGENTS.md` for Codex, both generated from
-`spec.yaml` (see [skills/SKILL-SPEC.md](skills/SKILL-SPEC.md)). The skill calls
-an installed `capsulectl`; it does not install one. Take the skill from the same
-tag as your binary, so that every verb it lists exists in that binary
-(`capsulectl <verb> --help` confirms one).
-
-```bash
-V=$(capsulectl --version | cut -d' ' -f2)   # the same tag as the binary you installed
-git clone --depth 1 --branch "$V" https://github.com/action-state-group/capsule-cli.git
-
-# Claude Code: a personal skill (or .claude/skills/ inside one project)
-mkdir -p ~/.claude/skills && cp -r capsule-cli/skills/capsulectl ~/.claude/skills/
-
-# Codex: copy the directory into the project, then point the project's
-# AGENTS.md at it (this appends; it never overwrites an existing AGENTS.md)
-cp -r capsule-cli/skills/capsulectl /path/to/project/capsulectl-skill
-echo 'Before calling capsulectl, read and follow capsulectl-skill/AGENTS.md.' >> /path/to/project/AGENTS.md
-```
-
-The skill teaches five verbs: record (`publish`, `cll append`,
-`result build`), verify (`verify`) and show (`cll list`, `get`); check and ask
-belong to the agent skill of the plugin that adds book and deal commands. Setup and operator commands
-(`contract validate`, `contract diff`, `discover`, `plugin ls`, `judge pin`,
-`judge drift pin`, `judge drift reports`, `calibration summarize`) are expert
-verbs, kept with their instructions in `references/expert.md`. Verbs that take
-`--profile` need a profile and an initialized store first; the
-[Quickstart](#quickstart-no-database-server) below makes one in four commands.
-The skill never writes a scope file or a schema for you: `discover --scope`
-and `contract validate --schema` always name files you supply.
-
-The two renderings, and `references/expert.md`, are generated, never edited
-by hand. `cmd/skillgen`, the repository's second binary, validates
-`skills/capsulectl/spec.yaml` against
-[`schemas/skill-spec-v0.json`](schemas/skill-spec-v0.json) and writes the
-three files: run `go run ./cmd/skillgen` from the repository root after editing the
-spec, or `go run ./cmd/skillgen --check` to fail when the files on disk differ
-from what the spec renders. A test (`TestCapsulectlSkillMatchesItsSpec`) runs
-that comparison in CI. The format is described in
-[skills/SKILL-SPEC.md](skills/SKILL-SPEC.md). The deal skill is the deal
-plugin's and lives with it (capsule-cli#326).
-
-`skills/capsulectl/scripts/run-scripted-demo.sh` is a contributor check, not an
-install step: it builds `capsulectl` from a source checkout, so it needs Go and
-this repository, and you do not need it to use the skill.
-
-## Quickstart (no database server)
-
-A SQLite profile keeps everything in one local file. These are the exact
-commands (and outputs, with keys and IDs elided) from a release check of the
-linux/amd64 binary on a clean `debian:stable-slim` container:
-
-```console
-$ capsulectl key generate --output producer.seed
-{"public_key":"<producer-public-key-hex>","signing_key_file":"producer.seed","spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl key generate --output checkpoint.seed
-{"public_key":"<checkpoint-public-key-hex>","signing_key_file":"checkpoint.seed","spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl profile create --name demo --type sqlite --sqlite-path /work/capsules.db \
-    --namespace demo --log-id demo-log \
-    --signing-key-file /work/producer.seed --trusted-key <producer-public-key-hex> \
-    --checkpoint-signing-key-file /work/checkpoint.seed --checkpoint-trusted-key <checkpoint-public-key-hex>
-{"profile":"demo","spec_version":"capsule-cli-result/v1","status":"saved","voice":"silent"}
-$ capsulectl store init --profile demo
-{"log_id":"demo-log","spec_version":"capsule-cli-result/v1","status":"initialized","voice":"silent"}
-$ cat request.json
-{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"demo-1","ActionType":"fyi","Operator":"example-operator","Developer":"example-developer","Timestamp":"2026-09-27T12:00:00Z"},"payload":{"case":1}}
-$ capsulectl seal --profile demo --request request.json --output artifact.json
-{"artifact":"artifact.json","capsule_id":"<capsule-id>","spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl cll append --profile demo --capsule artifact.json
-{"capsule_id":"<capsule-id>","log_id":"demo-log","sequence":1,"spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl cll checkpoint create --profile demo
-{"checkpoint":1,"indexed_sequence":1,"log_id":"demo-log","spec_version":"capsule-cli-result/v1","statement":"<base64 checkpoint>","voice":"silent"}
-```
-
-`key generate` prints the public key for each seed; pass it to `--trusted-key` /
-`--checkpoint-trusted-key`. For MySQL see [Profile setup](#profile-setup).
-
-### JSONL: a directory and its evidence book
-
-A JSONL profile keeps its artifacts in `artifacts.jsonl` and its one log in
-`book/`, the profile's evidence book; it also names the `--operator` the book
-writes into every record. These commands were run as written against this
-branch's `capsulectl` (outputs with keys, IDs and the statement elided):
-
-```console
-$ capsulectl profile create --name demo --type jsonl --jsonl-path /work/store \
-    --namespace demo --log-id demo-log --log book --operator example-operator \
-    --signing-key-file /work/producer.seed --trusted-key <producer-public-key-hex> \
-    --checkpoint-signing-key-file /work/checkpoint.seed --checkpoint-trusted-key <checkpoint-public-key-hex>
-{"profile":"demo","spec_version":"capsule-cli-result/v1","status":"saved","voice":"silent"}
-$ capsulectl store init --profile demo
-{"log_id":"demo-log","spec_version":"capsule-cli-result/v1","status":"initialized","voice":"silent"}
-$ capsulectl seal --profile demo --request request.json --output artifact.json
-{"artifact":"artifact.json","capsule_id":"<capsule-id>","spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl cll append --profile demo --capsule artifact.json
-{"capsule_id":"<capsule-id>","log_id":"demo-log","sequence":1,"spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl cll list --profile demo
-{"entries":[{"appended_at":"<time>","capsule_carried":true,"capsule_id":"<capsule-id>","record_id":"<book-record-id>","record_type":"published_capsule","sequence":1}],"log_id":"demo-log","next_after":1,"spec_version":"capsule-cli-result/v1","voice":"silent"}
-$ capsulectl cll checkpoint create --profile demo
-{"checkpoint":4,"indexed_sequence":3,"log_id":"demo-log","spec_version":"capsule-cli-result/v1","statement":"<base64 checkpoint>","voice":"silent"}
-$ ls /work/store /work/store/book
-/work/store:
-artifacts.jsonl  book
-
-/work/store/book:
-log.jsonl  payloads  records
-```
-
-The keys and `request.json` are the ones from the SQLite example above. The
-checkpoint covers three log entries (`indexed_sequence`: the published capsule
-plus the two index roots the book commits before checkpointing); `checkpoint`
-is the MMR size over those three entries, 4, the value
-`cll checkpoint status --checkpoint` takes. `cll list` shows only entries that
-record a capsule unless given `--all`. A JSONL store
-made by an earlier capsulectl, with its log in `cll.jsonl`, is refused until it
-is migrated: give its profile an operator, then move the log into the book under
-a new log id (checked the same way against a store written by the previous
-release):
-
-```console
-$ capsulectl profile update --profile demo --operator example-operator
-$ capsulectl book migrate --profile demo --log-id <new-log-id>
-{"backfilled":1,"log_id":"<new-log-id>","migration_record_id":"<record-id>","retired_log_id":"demo-log","spec_version":"capsule-cli-result/v1","voice":"silent"}
-```
 
 ## Build from source
 
@@ -1338,8 +1370,8 @@ event once.
 
 ### Example: publish a checkpoint to the witness and confirm it landed
 
-`witness.agentactioncapsule.org` is the live Action State Group Transparency
-Service; its `POST /checkpoints` route countersigns a signed CLL checkpoint and
+`witness.agentactioncapsule.org` is a public witness (a transparency service);
+its `POST /checkpoints` route countersigns a signed CLL checkpoint and
 returns a receipt. Configure the witness on the publishing profile. Two distinct
 keys are involved: your own checkpoint signer (its public key must be pinned in
 `--checkpoint-trusted-key`, mirroring producer trust) and the witness authority

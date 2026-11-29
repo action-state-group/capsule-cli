@@ -1,0 +1,1 @@
+- README: the install and a quickstart that runs as written (relative paths, a request file, a verify step) now come first, and the install takes the release and its checksums from GitHub Releases alone.
