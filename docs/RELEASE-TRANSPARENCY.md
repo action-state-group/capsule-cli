@@ -44,14 +44,25 @@ commit asks for it.
 
 ## 3. What keeps a release nobody meant from reaching users
 
-A release on GitHub is not yet installed anywhere. Installs take a release
-by its pinned values, not by "the newest one":
-- **The install page** pins the tag, its commit and every file's SHA-256 in
-  the site's own repository. Moving it to a new release is a reviewed change
-  there, then a deploy (RELEASING.md, steps 7 to 9). A release nobody meant
-  never gets that change, so the page never offers it.
-- **Other installers that pin the values the same way**, such as an agent
-  platform's packaged capsulectl, are held by their own reviewed change.
+A release on GitHub is the install source: installs resolve the latest
+published full release, and check each file against that release's own
+`SHA256SUMS` and attestation. There is no second pin to move, so the
+controls are the ones on the release itself:
+- **Nothing is published without an approved run** (section 2), and only a
+  maintainer can create a release tag, which nobody can then move or delete.
+- **A pre-release never becomes the latest release**; `release.yml` publishes
+  a hyphenated tag with `--prerelease --latest=false`, so an install that
+  asks for "the latest" does not take it.
+- **A published release cannot change** (GitHub's immutable releases setting,
+  RELEASING.md, "Repository settings").
+- **The actionstate.ai install page is at most a mirror.** It follows the
+  latest release through a refresh change in the site's own repository, and
+  takes its checksums from each release's `SHA256SUMS`. It is not a pin and
+  not a source of a release's tag or checksums; where it and GitHub Releases
+  differ, GitHub Releases is right. That repository owns the page, not this
+  one.
+- **Other installers that pin the values**, such as an agent platform's
+  packaged capsulectl, are held by their own reviewed change.
 - **A manual install checked only against `SHA256SUMS`** trusts the
   release's own `SHA256SUMS`, and the attestation only when it is checked.
   The first-party plugins come from their own releases (docs/PLUGINS.md),
@@ -62,7 +73,7 @@ by its pinned values, not by "the newest one":
   on, so a release published before then is only as safe as its assets
   have stayed.
 
-So the control is the reviewed change that pins a release's values. The
+So the control is the approved run and the immutable release. The
 release reviewers watch the repository for releases, so GitHub tells them
 about every one published, which surfaces one that nobody meant. A release made by someone who controls the whole GitHub
 organisation is the accepted residual risk: such a person can change every
