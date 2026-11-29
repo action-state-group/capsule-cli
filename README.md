@@ -24,6 +24,8 @@ Download the release binary from this repository's
 check it against the release's `SHA256SUMS`, and install it. `V` is the tag
 GitHub marks "Latest" on that page; the commands below were run on linux/amd64
 with `v0.1.3`, as root (so with `install` in place of `sudo install`). OS/ARCH is `linux/amd64`, `linux/arm64` or `darwin/arm64`.
+The commands need `curl` and `ca-certificates` (a bare `debian:stable-slim`
+has neither; `apt-get install -y curl ca-certificates` adds them).
 
 ```bash
 V=v0.1.3; OS=linux; ARCH=amd64
@@ -1368,8 +1370,8 @@ event once.
 
 ### Example: publish a checkpoint to the witness and confirm it landed
 
-`witness.agentactioncapsule.org` is the live Action State Group Transparency
-Service; its `POST /checkpoints` route countersigns a signed CLL checkpoint and
+`witness.agentactioncapsule.org` is a public witness (a transparency service);
+its `POST /checkpoints` route countersigns a signed CLL checkpoint and
 returns a receipt. Configure the witness on the publishing profile. Two distinct
 keys are involved: your own checkpoint signer (its public key must be pinned in
 `--checkpoint-trusted-key`, mirroring producer trust) and the witness authority
