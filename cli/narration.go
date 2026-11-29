@@ -632,6 +632,14 @@ func NarrateByOutcome(cmd *cobra.Command, narrate func(c *cobra.Command, result 
 			_, werr := io.WriteString(out, text)
 			return errors.Join(err, werr)
 		}
+		// A result that already carries a voice was spoken by its producer,
+		// as a plugin forwarded to writes its own: it speaks for itself, so
+		// it passes through byte for byte and a second voice and say are
+		// never added (capsule-cli#679).
+		if _, spoken := result["voice"]; spoken {
+			_, werr := io.WriteString(out, text)
+			return errors.Join(err, werr)
+		}
 		fields, merr := json.Marshal(narrate(c, result, err))
 		if merr != nil {
 			return errors.Join(err, merr)

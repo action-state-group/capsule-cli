@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -106,4 +108,76 @@ func TestVerifyCapsuleKeepsRefusingAMixedFile(t *testing.T) {
 	_, err := invoke(t, "", "verify", "--profile", p.Name, "--capsule", path)
 	require.ErrorIs(t, err, ErrInput)
 	assert.Contains(t, SafeError(err), "is neither shape")
+}
+
+// pluginResultLine is the one-line result a stand-in plugin speaks for itself,
+// as the deal verifier does: its own voice and say, once.
+const pluginRefusalLine = `{"error":"sent file verification failed","hold":true,"say":"The plugin own words.","spec_version":"capsule-cli-result/v1","voice":"error"}`
+const pluginPassLine = `{"say":"The plugin own pass.","sent_pair":"passed","voice":"report"}`
+
+func speakingLauncher(name string) string {
+	return `#!/bin/sh
+if [ "$1" = "cli-plugin-metadata" ]; then
+  echo '{"name":"` + name + `","vendor":"action-state-group","version":"test","plugin_api":"cli-plugin/v1"}'
+  exit 0
+fi
+for a in "$@"; do
+  case "$a" in --capsule=*) f="${a#--capsule=}";; esac
+done
+if grep -q TAMPERED "$f"; then
+  echo '` + pluginRefusalLine + `'
+  exit 1
+fi
+echo '` + pluginPassLine + `'
+`
+}
+
+// memberCount counts a JSON object's top-level members by name, repeats
+// included, which decoding into a map would hide.
+func memberCount(t *testing.T, line string) map[string]int {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(line))
+	tok, err := dec.Token()
+	require.NoError(t, err)
+	require.Equal(t, json.Delim('{'), tok)
+	counts := map[string]int{}
+	for dec.More() {
+		key, err := dec.Token()
+		require.NoError(t, err)
+		counts[key.(string)]++
+		var skip json.RawMessage
+		require.NoError(t, dec.Decode(&skip))
+	}
+	return counts
+}
+
+// A forwarded verify prints what the plugin printed run directly: each
+// member once, byte for byte, for a refusal and for a pass (capsule-cli#679).
+func TestVerifyCapsuleForwardPrintsThePluginsOwnOutput(t *testing.T) {
+	root := pluginRoot(t)
+	writeLauncher(t, root, "capsulectl-deal", speakingLauncher("deal"), 0o755)
+	p := ownedProfile(t, "jsonl", "deal")
+	for name, tc := range map[string]struct {
+		extra, direct string
+		code          int
+	}{
+		"refusal": {"TAMPERED", pluginRefusalLine, 1},
+		"pass":    {"ok", pluginPassLine, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := sentPairFile(t, "offer", tc.extra)
+			out, err := invoke(t, "", "verify", "--profile", p.Name, "--capsule", file)
+			if tc.code == 0 {
+				require.NoError(t, err, out)
+			} else {
+				var exit *PluginExit
+				require.ErrorAs(t, err, &exit)
+				assert.Equal(t, tc.code, exit.Code)
+			}
+			assert.Equal(t, tc.direct+"\n", out)
+			for member, n := range memberCount(t, strings.TrimSpace(out)) {
+				assert.Equal(t, 1, n, "%s appears once", member)
+			}
+		})
+	}
 }
