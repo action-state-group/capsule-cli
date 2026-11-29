@@ -180,6 +180,9 @@ func ReadSettlementLeg(path string) (settlement.Leg, error) {
 	if err != nil {
 		return settlement.Leg{}, err
 	}
+	if shape == capsuleShapeSent {
+		return settlement.Leg{}, InputError("--leg " + path + " is a sent pair {record, agent_input}, which a profile's plugin writes and checks; a leg is " + capsuleShapesAccepted)
+	}
 	l := settlement.Leg{Label: path}
 	if shape == capsuleShapeRecord {
 		var r artifact.Record
