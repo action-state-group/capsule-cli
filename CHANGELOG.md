@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.1.3
+
+- **Fixed:** a refused plugin now says it could not complete its start-up check and names the next step: try the command again, then reinstall the plugin from its release with `capsulectl plugin install ./capsulectl-<name>` (`capsulectl plugin ls` lists every refused plugin); for a `plugin_api` or command-name mismatch it says to install a release of the plugin made for this capsulectl. Its narration says "The plugin for this command could not be used." instead of "Something in the request was not right." The exit code stays 2 (capsule-cli#668).
+
+- **Added:** the vendored Evidence Result v0 schema carries aac #674's optional claim member `subject_bundle` (spec section 4.5, aac `4ed9a4c6`), so `capsulectl result build` and the book plugin's `book result build` seal a Result whose claim names, by its bundle digest, the Evidence Bundle that shows the claim's subject. It is display-only: nothing in capsulectl reads it, it is not a citation (the named Bundle need not be in the log and is not among the sealed Capsule's references), and a malformed one (a bare digest, uppercase hex, another `digest_alg`, an extra member) is still refused (capsule-cli#473).
+
+- **Changed:** a JSON input with a field the command does not accept is refused with "(run the command with --help to see the fields it accepts)", not "(see the command's documented format)", which named a format the help did not hold (evidencebook#1119).
+
 ## v0.1.2
 
 - **Changed:** no command or library change since v0.1.1. This release exists so that evidencebook's `capsulectl/v0.1.2`, the one capsulectl release a person installs, can carry the book and deal plugins' changes since `capsulectl/v0.1.1`: its version is set by the capsule-cli release its `capsulectl/go.mod` requires (evidencebook `capsulectl/RELEASING.md`, "One release, one version"; action-state-group/evidencebook-skills#444). docs/RELEASING.md now says a release reviewer's coordinating agent may approve a release run on the reviewer's go (#663).
