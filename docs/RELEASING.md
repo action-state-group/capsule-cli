@@ -26,8 +26,10 @@ one the rc9 and rc10 cuts used.
    built against this capsulectl release;
 3. the companion plugin and skill, if you serve them.
 
-A tag can be cut and published while installs stay on the previous triple. A release is shipped
-when the install page moves to the new triple (step 7).
+GitHub Releases is the install source: installs resolve the latest published full release. A release
+is shipped when its tag is published on GitHub Releases, each plugin is released against it, and the
+checks in steps 4 and 7 pass. The install page on actionstate.ai is at most a mirror that follows
+the latest release; it is not part of shipping and nothing here waits for it.
 
 | Part | Where it comes from | What is verified |
 | --- | --- | --- |
@@ -37,7 +39,7 @@ when the install page moves to the new triple (step 7).
 
 ## Before the tag
 
-The checks before the tag are lettered A to C; the release steps after them are numbered 1 to 9.
+The checks before the tag are lettered A to C; the release steps after them are numbered 1 to 8.
 
 A. **Everything the tag must carry has merged.**
    - If the companion plugin embeds definitions this release depends on, their inputs are final
@@ -109,8 +111,8 @@ report that it waits, and no other agent asks for credentials or a token with wh
    done
    ```
 
-   Record the tag, its commit, each binary's SHA-256 and the attestation bundle's. The install
-   page and the companion releases compare against these values, not against a build. Each
+   Record the tag, its commit, each binary's SHA-256 and the attestation bundle's. Mirrors and the
+   companion releases compare against these values, not against a build. Each
    plugin and skill is verified the same way from its own release (that repository's release
    procedure).
 5. **Publish the reviewed release notes, the upgrade note and security first.** When the release
@@ -123,23 +125,28 @@ report that it waits, and no other agent asks for credentials or a token with wh
 ## After the tag
 
 6. **Release each plugin against this tag** (in its own repository: bump `go.mod` to the tag, merge, tag), and **re-cut the companion plugin and skill, if you serve them,** from their own
-   source. Hand over
-   each release's `.sha256` files with them, unregenerated, so the install page can compare them byte for
-   byte.
-7. **Re-aim the install page at the new triple.**
-   - Add the new version alongside the existing ones. Leave every older binary, plugin and skill
-     file untouched; a published version is frozen.
-   - Bind the page's check to the steps and digests it publishes.
-8. **Build the site image and run the render gate on real installs.** Render the reports that
-   fresh installs actually produce, on more than one base system (not a fixture). Check:
-   - the title and every row;
-   - no console error;
-   - a tampered copy reads as failing verification.
-9. **One deploy** (reviewer decision), held until A to C and steps 1 to 8 are reported.
+   source. Publish
+   each release's `.sha256` files with it, unregenerated, so anything that mirrors it can compare them
+   byte for byte.
+7. **Confirm the triple on GitHub Releases.** For a full release, the new tag is the latest release
+   (a pre-release, with a hyphen, is never marked the latest: `release.yml` lines 93-103). Each plugin
+   and skill release is published and verified as step 4 does. Leave every older binary, plugin and skill file untouched; a
+   published version is frozen.
+8. **The install-page mirror follows; it does not gate the release.** Per Steven Mih's 2026-11-29
+   ruling (action-state-ops 743e24e7), the actionstate.ai install page follows the latest release
+   through a refresh change in the site's own repository, with checksums from each release's
+   `SHA256SUMS`; that repository implements and owns it, not this one. Nothing in `release.yml` or
+   the scripts here reads or writes the page.
+   If the mirror and GitHub Releases ever differ, GitHub Releases is right: report the difference in
+   the site's repository.
 
 **Acceptance is a fresh install on a clean machine,** running a real deal check end to end against
 the new triple. It is a release reviewer's own run, not a fixture. If a previous release left profiles
-in an older layout, confirm such a profile does not block the install.
+in an older layout, confirm such a profile does not block the install. Also render the reports that
+fresh installs actually produce (not a fixture) on more than one base system, and check:
+- the title and every row;
+- no console error;
+- a tampered copy reads as failing verification.
 
 ## When it goes wrong
 
@@ -167,8 +174,8 @@ print what it would set, `--apply` to set it, and `--show` to print what GitHub 
   - "release tags: immutable": nobody may update, force-move or delete a release tag. It has no
     bypass actors, so admins are bound too.
 - **Immutable releases:** once a release is published, nobody can replace or remove its assets.
-  The install page relies on this: it pins the `SHA256SUMS` of the release it fetches
-  from (RELEASE-TRANSPARENCY.md, section 3). It covers releases published after it is turned on.
+  Installs rely on this: they check each file against the `SHA256SUMS` of the release they fetch
+  from GitHub Releases (RELEASE-TRANSPARENCY.md, section 3). It covers releases published after it is turned on.
 
 Each release reviewer watches the repository for releases (Watch, Custom, Releases), so GitHub
 tells them about every release published; that is how a release nobody meant gets noticed.

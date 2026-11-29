@@ -1,7 +1,7 @@
 # A test harness for deal installs
 
 A few disposable test accounts on an agent host, each installed fresh from the
-published install page and given the same small task every day, with the
+latest published GitHub release and given the same small task every day, with the
 verdict taken from outside: from the public witness and from the receipt the
 deal itself sends. Nothing here signs in to an account, operates one or spends
 money; the operator does that, and the harness makes each day's run mechanical
