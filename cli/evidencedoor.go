@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/checkpointed-local-log/go/checkpoint"
 	"github.com/spf13/cobra"
 )
@@ -200,35 +200,18 @@ func classifyAnswer(request, response []byte, kind, responderKey string) (eviden
 	}
 }
 
-// verifyRefusal checks the refusal's Ed25519 signature over the responder's
-// signing body: the three signed fields as sorted, compact, ASCII JSON, with
-// key_id the raw public key in hex. Values outside printable ASCII are
-// rejected rather than guessed at, since the two encoders escape them
-// differently.
+// verifyRefusal checks the refusal's signature with AAC's three-member refusal
+// check (interop-profile-v1 §5.1 and §6.3): strict Ed25519 over the JCS of
+// issued_at, reason and request_digest, under key_id as 64 lowercase hex.
 func verifyRefusal(r refusalWire) error {
-	for _, v := range []string{r.RequestDigest, r.Reason, r.IssuedAt} {
-		for i := 0; i < len(v); i++ {
-			if v[i] < 0x20 || v[i] > 0x7e {
-				return errors.New("refusal field is not printable ASCII")
-			}
-		}
+	refusal := map[string]interface{}{
+		"issued_at":      r.IssuedAt,
+		"reason":         r.Reason,
+		"request_digest": r.RequestDigest,
+		"key_id":         r.KeyID,
+		"sig":            r.Sig,
 	}
-	var body bytes.Buffer
-	enc := json.NewEncoder(&body)
-	enc.SetEscapeHTML(false)
-	if e := enc.Encode(struct {
-		IssuedAt      string `json:"issued_at"`
-		Reason        string `json:"reason"`
-		RequestDigest string `json:"request_digest"`
-	}{r.IssuedAt, r.Reason, r.RequestDigest}); e != nil {
-		return e
-	}
-	key, e := hex.DecodeString(r.KeyID)
-	sig, se := hex.DecodeString(r.Sig)
-	if e != nil || se != nil || len(key) != ed25519.PublicKeySize {
-		return errors.New("refusal key or signature is not hex Ed25519")
-	}
-	if !ed25519.Verify(ed25519.PublicKey(key), bytes.TrimSuffix(body.Bytes(), []byte("\n")), sig) {
+	if aacbundle.VerifyThreeMemberRefusal(refusal) != aacbundle.RefusalSignatureVerified {
 		return errors.New("refusal signature does not verify")
 	}
 	return nil
