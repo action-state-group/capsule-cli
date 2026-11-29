@@ -128,19 +128,25 @@ report that it waits, and no other agent asks for credentials or a token with wh
    source. Publish
    each release's `.sha256` files with it, unregenerated, so anything that mirrors it can compare them
    byte for byte.
-7. **Confirm the triple on GitHub Releases.** The new tag is the latest release (a hyphenated tag is a
-   pre-release and is never marked the latest, `release.yml` lines 93-103), and each plugin and skill release is
-   published and verified as step 4 does. Leave every older binary, plugin and skill file untouched; a
+7. **Confirm the triple on GitHub Releases.** For a full release, the new tag is the latest release
+   (a pre-release, with a hyphen, is never marked the latest: `release.yml` lines 93-103). Each plugin
+   and skill release is published and verified as step 4 does. Leave every older binary, plugin and skill file untouched; a
    published version is frozen.
-8. **The install-page mirror follows; it does not gate the release.** The actionstate.ai install page
-   follows the latest release through a refresh change in the site's own repository, with checksums
-   from each release's `SHA256SUMS`. Nothing in `release.yml` or the scripts here reads or writes it.
+8. **The install-page mirror follows; it does not gate the release.** Per Steven Mih's 2026-11-29
+   ruling (action-state-ops 743e24e7), the actionstate.ai install page follows the latest release
+   through a refresh change in the site's own repository, with checksums from each release's
+   `SHA256SUMS`; that repository implements and owns it, not this one. Nothing in `release.yml` or
+   the scripts here reads or writes the page.
    If the mirror and GitHub Releases ever differ, GitHub Releases is right: report the difference in
    the site's repository.
 
 **Acceptance is a fresh install on a clean machine,** running a real deal check end to end against
 the new triple. It is a release reviewer's own run, not a fixture. If a previous release left profiles
-in an older layout, confirm such a profile does not block the install.
+in an older layout, confirm such a profile does not block the install. Also render the reports that
+fresh installs actually produce (not a fixture) on more than one base system, and check:
+- the title and every row;
+- no console error;
+- a tampered copy reads as failing verification.
 
 ## When it goes wrong
 

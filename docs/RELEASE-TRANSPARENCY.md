@@ -55,9 +55,10 @@ controls are the ones on the release itself:
   asks for "the latest" does not take it.
 - **A published release cannot change** (GitHub's immutable releases setting,
   RELEASING.md, "Repository settings").
-- **The actionstate.ai install page is at most a mirror.** It follows the
-  latest release through a refresh change in the site's own repository, and
-  takes its checksums from each release's `SHA256SUMS`. It is not a pin and
+- **The actionstate.ai install page is at most a mirror.** Per Steven Mih's
+  2026-11-29 ruling (action-state-ops 743e24e7), it follows the latest release
+  through a refresh change in the site's own repository, and takes its
+  checksums from each release's `SHA256SUMS`. It is not a pin and
   not a source of a release's tag or checksums; where it and GitHub Releases
   differ, GitHub Releases is right. That repository owns the page, not this
   one.
