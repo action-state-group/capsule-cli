@@ -22,6 +22,11 @@ const (
 	// it: the capsule's own fields with an inline signature (the hex
 	// COSE_Sign1 producer envelope over capsule_id) and key_id.
 	capsuleShapeBare = "capsule"
+	// capsuleShapeSent is the sent pair `{record, agent_input}` a profile's
+	// plugin writes when a record leaves the shelf whole (the deal profile's
+	// offer, decline and cancellation files). The core reads no profile's
+	// records, so it never checks one itself (verifySentPair).
+	capsuleShapeSent = "sent-pair"
 )
 
 const capsuleShapesAccepted = "an artifact.Record (capsule_id, capsule, producer_envelope, artifacts: what `seal --output` and `get --raw` write) or a bare Agent Action Capsule (spec_version, format_version, capsule_id and the capsule's other fields, with an inline signature and key_id: what capsule-emit seals)"
@@ -49,6 +54,9 @@ func capsuleFileShape(path string, raw []byte) (string, error) {
 			}
 		}
 		return false
+	}
+	if len(members) == 2 && has("record", "agent_input") {
+		return capsuleShapeSent, nil
 	}
 	record := has("capsule_id", "capsule", "producer_envelope")
 	bare := has("capsule_id", "spec_version", "format_version")
@@ -140,4 +148,25 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		}
 	}
 	return fail("producer_signature_and_trust", "the signature verifies, but its key_id is not among the profile's trusted keys")
+}
+
+// verifySentPair never checks a sent pair here: what the pair means (which
+// record it carries, who may have signed it) belongs to the profile's plugin.
+// A profile whose log a plugin keeps hands the file to that plugin's own
+// verify, the one verifier of the pair, so the two cannot disagree; any other
+// profile, and the plugin's own process when it reaches this path, reports the
+// pair as not checked here and names the command that checks it, never as
+// passed.
+func verifySentPair(c *cobra.Command, p Profile, path string) error {
+	if owner := p.LogOwner(); owner != "" && owner != runningPlugin {
+		return forwardToPluginAs(c, owner, CommandLine(c, nil), p.Name)
+	}
+	if err := Output(c, map[string]string{
+		"shape":          capsuleShapeSent,
+		"sent_pair":      "not_performed: checked by capsulectl deal verify --capsule " + path + ", not here",
+		"business_truth": "not_performed",
+	}); err != nil {
+		return err
+	}
+	return ErrPartial
 }

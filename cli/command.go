@@ -523,6 +523,9 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		if e != nil {
 			return e
 		}
+		if shape == capsuleShapeSent {
+			return verifySentPair(c, p, path)
+		}
 		if shape == capsuleShapeBare {
 			return verifyBareCapsule(c, p, path, raw)
 		}
