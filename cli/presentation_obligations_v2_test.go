@@ -71,8 +71,10 @@ func TestPresentationBuildInterpretsAnObligationsV2FindingBlock(t *testing.T) {
 		t.Skip("CAPSULECTL_CHROME is not set")
 	}
 	opened := startHeadlessChrome(t, binary).open(t, "file://"+out, presentationViews[1])
+	// The runtime wraps each drawn value in <data> provenance elements, so a
+	// text is read from an element whose children are only <data>, once.
 	var drawn []string
-	opened.eval(t, `[...document.querySelectorAll("body *")].filter((e) => e.children.length === 0 && !/^(SCRIPT|STYLE)$/.test(e.tagName)).map((e) => e.textContent.trim()).filter((s) => /^(Finding F-07|1 of 4 sessions read not met\.|Example Org · 31 Oct 2026)$/.test(s))`, &drawn)
+	opened.eval(t, `[...new Set([...document.querySelectorAll("body *")].filter((e) => [...e.children].every((c) => c.tagName === "DATA") && !/^(SCRIPT|STYLE)$/.test(e.tagName)).map((e) => e.textContent.trim()).filter((s) => /^(Finding F-07|1 of 4 sessions read not met\.|Example Org · 31 Oct 2026)$/.test(s)))]`, &drawn)
 	assert.Equal(t, []string{"Finding F-07", "1 of 4 sessions read not met.", "Example Org · 31 Oct 2026"}, drawn)
 	var interpreted bool
 	opened.eval(t, `[...document.querySelectorAll("tr[data-semantics]")].some((r) => r.textContent.includes("`+obligationsV2Key+`") && r.dataset.semantics === "interpreted")`, &interpreted)
