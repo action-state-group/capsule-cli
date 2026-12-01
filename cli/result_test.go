@@ -552,7 +552,8 @@ func TestResultBuildSealsWhatTheCurrentSpecAllows(t *testing.T) {
 
 	// A revision (spec section 4.3): a claim in force from a later date is
 	// sealed and cited, but sits in no bucket and only in not_yet_in_force.
-	later := resultTestClaim("claim-2", "not_met", day1)
+	day2 := d.publish("day-2", `{"report":"day two"}`)
+	later := resultTestClaim("claim-2", "not_met", day2)
 	later["applies_from"] = "2027-08-02"
 	revision := resultTestDoc(met)
 	revision["claims"] = []any{met, later}
@@ -560,7 +561,7 @@ func TestResultBuildSealsWhatTheCurrentSpecAllows(t *testing.T) {
 	built, stdout, err = d.buildResult(revision)
 	require.NoError(t, err, stdout)
 	assert.Equal(t, 2, built.Claims)
-	assert.Equal(t, []string{day1}, built.Cites)
+	assert.Equal(t, []string{day1, day2}, built.Cites, "a later claim's records are cited too")
 
 	byValue := resultTestDoc(resultTestClaim("claim-1", "met", day1))
 	byValue["aggregate"].(map[string]any)["coverage"].(map[string]any)["evaluated_population"] = json.Number("1.0")
