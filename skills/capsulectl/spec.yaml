@@ -123,13 +123,12 @@ verbs:
       - "--profile NAME --result FILE"
       - "--profile NAME --result FILE --contract REF --out FILE --capsule-out FILE"
     when: >-
-      Seal a caller-supplied Evidence Result v0 into the profile's log as
-      the Capsule a Result page is rooted on, citing every record its claims
-      name. Refuses a document agent-action-capsule's Result gate refuses,
-      one that cites a record the profile's log and artifact store do not
-      hold, or one with a close or calibration claim, whose records a core
-      profile cannot supply. A repeat of the same document seals nothing
-      new.
+      Seal a caller-supplied, schema-valid Evidence Result v0 into the
+      profile's log as the Capsule a Result page is rooted on, citing every
+      record its claims name. Refuses a document whose headline values do
+      not recompute from its claims, or that cites a record the profile's
+      log and artifact store do not hold. A repeat of the same document
+      seals nothing new.
       On a book profile it is the book plugin's `book result build`.
     emits: (the Result's Capsule itself; --capsule-out writes it for verify)
     emission_mode: primary-action

@@ -234,19 +234,13 @@ capsulectl result build --profile NAME --result RESULT.json [--contract REF] [--
 ```
 
 RESULT is an Evidence Result v0 document (agent-action-capsule
-`spec/evidence-result-v0.md`); the skill never writes one -- it seals what a
-judging step produced. Checked before anything is sealed: agent-action-capsule's
-Result gate (`evidenceresult`: its schema, under which every claim cites at
-least one record, and its cross-element rules: unique claim ids, buckets,
-coverage counts, revisions, `requirements_covered`, `coverage_report`); every
-claim names `--contract`, when given; every record a claim cites is in the
-profile's log, and its Capsule in the artifact store; the document has a
-canonical (JCS) form, so counts are integers (`7`, not `7.0`); `generated_at`
-is an RFC 3339 date-time. A close or calibration claim is refused here: its
-rules read the records it cites, which the gate cannot yet read from Capsules
-(agent-action-capsule#742); seal such a Result with `book result build`.
-Everything else a claim states is sealed as stated. On success one Capsule
-whose payload is the Result is appended; it
+`schemas/evidence-result-v0.json`, vendored in the binary with its digest
+pinned); the skill never writes one -- it seals what a judging step
+produced. Checked before anything is sealed: the schema, under which every
+claim cites at least one record; every headline count recomputes from the
+claims (integer literals only: `7`, not `7.0` or `7e0`); every record a claim
+cites is in the profile's log, and its Capsule in the artifact store. Everything else a claim states is sealed as
+stated. On success one Capsule whose payload is the Result is appended; it
 cites every record the Result cites (`acted_on`), so a bundle rooted on it
 carries them. Next: `cll checkpoint create`, then `disclose --root` with the
 `capsule_id`, then `presentation build --bundle` for the Result page. A
