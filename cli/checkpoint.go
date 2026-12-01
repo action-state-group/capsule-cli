@@ -353,8 +353,9 @@ func withTimedOutAt(lastError string, at time.Time) string {
 // back, its answer need not wait out a backoff of up to an hour. Within
 // continuityRetryGap of the time its last attempt was recorded
 // (witnessTimedOutAt) the row is left as it is, so a caller that keeps
-// asking retries it at most once a minute; a row with no recorded time,
-// stored by an earlier build, is re-armed. A scheduled delivery (a tick)
+// asking brings its retry forward at most once a minute; a retry its
+// backoff already made due is not held back, and a row with no recorded
+// time, stored by an earlier build, is re-armed. A scheduled delivery (a tick)
 // does not call it and keeps the backoff, so a witness that stays down is
 // not tried at every tick. Any other row is returned unchanged.
 func RearmTimedOut(ctx context.Context, store cll.WitnessStateStore, state cll.WitnessState, now time.Time) (cll.WitnessState, error) {
@@ -937,8 +938,8 @@ func CutCheckpointAt(ctx context.Context, p Profile, log cll.Backend, at time.Ti
 // profile's witness service and returns the resulting persisted state. Each
 // witness request has the client's own 30 s bound; DeliverWitnessBy lets a
 // caller end the delivery sooner. It is a delivery on request: a row that
-// timed out after reaching the witness is tried again at once, at most once
-// a minute (RearmTimedOut).
+// timed out after reaching the witness is tried again without waiting out
+// its backoff, once a minute has passed since its last try (RearmTimedOut).
 func DeliverWitness(ctx context.Context, p Profile, store cll.WitnessStateStore, service string, size uint64) (cll.WitnessState, error) {
 	return deliverWitness(ctx, p, store, service, size, time.Time{}, true)
 }

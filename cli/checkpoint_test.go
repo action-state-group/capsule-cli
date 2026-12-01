@@ -300,3 +300,33 @@ func TestRearmTimedOutRowsUpToTheSelection(t *testing.T) {
 	require.NoError(t, e)
 	assert.Equal(t, later, newer.NextAttemptAt, "a newer row is left alone")
 }
+
+// Once the witness is back, a delivery on request delivers a timed-out
+// selection and the timed-out predecessor it chains on, oldest first, on a
+// store that cannot list its rows (a plugin's), as DeliverWitness composes
+// rearmTimedOutRows and deliverSelected.
+func TestTimedOutRowsDeliveredOnRequestAfterRecovery(t *testing.T) {
+	logStore, rows := checkpointRows(t, 2)
+	store := rowsOnly{logStore}
+	later := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	for _, r := range rows {
+		storeRow(t, logStore, r.CheckpointSize, func(w *cll.WitnessState) {
+			w.Attempts, w.NextAttemptAt = 1, later
+			w.LastError = withTimedOutAt(timedOutError, time.Now().UTC().Add(-2*continuityRetryGap))
+		})
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, rearmTimedOutRows(t.Context(), store, "service-test", rows[1].CheckpointSize, now))
+	submitter := &continuitySubmitter{t: t}
+	got, e := deliverSelected(t.Context(), store, "service-test", rows[1].CheckpointSize, submitter, acceptAll{}, nil, now, time.Time{})
+	require.NoError(t, e)
+	assert.Equal(t, [][]byte{rows[0].Checkpoint, rows[1].Checkpoint}, submitter.accepted)
+	for _, r := range rows {
+		saved, e := store.GetWitness(t.Context(), "service-test", r.CheckpointSize)
+		require.NoError(t, e)
+		require.NotNil(t, saved.Receipt, "size %d", r.CheckpointSize)
+		assert.Empty(t, saved.LastError, "no longer timed out")
+		assert.False(t, timedOutPending(saved))
+	}
+	assert.NotNil(t, got.Receipt)
+}
