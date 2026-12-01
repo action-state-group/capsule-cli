@@ -90,7 +90,8 @@ check "the tampered copy differs" differs report.html tampered.html
 render tampered.html
 check "the tampered page says verification failed" contains tampered.html.dom 'class="cv-pill" data-verify="failed"'
 check "the tampered page's banner says it did not verify" contains tampered.html.dom '>✗ This bundle did not verify: do not rely on it</span>'
-check "the tampered page renders no rows" lacks tampered.html.dom 'data-page="report-rows"'
+# The element, not the attribute: the runtime's own stylesheet in the page names [data-page="report-rows"].
+check "the tampered page renders no rows" lacks tampered.html.dom '<section data-page="report-rows"'
 permissions=$(jq -r '.disclosures | to_entries[] | select(.value.agent_input.check == "permissions") | .key' bundle.json)
 jq --arg id "$permissions" '.disclosures[$id].agent_input.result = "same"' bundle.json >tampered.json
 capsulectl verify --bundle tampered.json >tampered-verify.json 2>/dev/null && verdict=0 || verdict=$?
