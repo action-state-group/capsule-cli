@@ -237,6 +237,9 @@ func TestResultBuildRefusesWhatItCannotSeal(t *testing.T) {
 		"period": map[string]any{"start": "2026-10-06T00:00:00Z", "end": "2026-10-07T00:00:00Z"},
 	}
 
+	calibrationClaim := resultTestClaim("calibration-1", "met", day1)
+	calibrationClaim["type"] = evidenceresult.TypeCalibration
+
 	badCount := resultTestDoc(resultTestClaim("claim-1", "met", day1))
 	badCount["aggregate"].(map[string]any)["coverage"].(map[string]any)["evaluated_population"] = 2
 	noCoverage := resultTestDoc(resultTestClaim("claim-1", "met", day1))
@@ -246,13 +249,14 @@ func TestResultBuildRefusesWhatItCannotSeal(t *testing.T) {
 		args []string
 		want string
 	}{
-		"schema":           {noCoverage, nil, "does not satisfy evidence-result-v0"},
-		"cross-check":      {badCount, nil, "does not cross-check: evaluated_population 2, but 1 in-force claim(s)"},
-		"--contract":       {resultTestDoc(resultTestClaim("claim-1", "met", day1)), []string{"--contract", "ec:other@1"}, "not --contract ec:other@1"},
-		"not in the log":   {resultTestDoc(resultTestClaim("claim-1", "met", notInLog)), nil, "cites " + notInLog + ", which is not a record in this profile's log"},
-		"not in the store": {resultTestDoc(resultTestClaim("claim-1", "met", logOnly)), nil, "whose Capsule its artifact store does not hold"},
-		"a close claim":    {resultTestDoc(closeClaim), nil, "a core profile cannot supply the records a close or calibration claim cites"},
-		"not one object":   {[]any{1}, nil, "must be a JSON object"},
+		"schema":              {noCoverage, nil, "does not satisfy evidence-result-v0"},
+		"cross-check":         {badCount, nil, "does not cross-check: evaluated_population 2, but 1 in-force claim(s)"},
+		"--contract":          {resultTestDoc(resultTestClaim("claim-1", "met", day1)), []string{"--contract", "ec:other@1"}, "not --contract ec:other@1"},
+		"not in the log":      {resultTestDoc(resultTestClaim("claim-1", "met", notInLog)), nil, "cites " + notInLog + ", which is not a record in this profile's log"},
+		"not in the store":    {resultTestDoc(resultTestClaim("claim-1", "met", logOnly)), nil, "whose Capsule its artifact store does not hold"},
+		"a close claim":       {resultTestDoc(closeClaim), nil, "a core profile cannot supply the records a close or calibration claim cites"},
+		"a calibration claim": {resultTestDoc(calibrationClaim), nil, "a core profile cannot supply the records a close or calibration claim cites"},
+		"not one object":      {[]any{1}, nil, "must be a JSON object"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, out, err := d.buildResult(c.doc, c.args...)
@@ -542,6 +546,18 @@ func TestResultBuildSealsWhatTheCurrentSpecAllows(t *testing.T) {
 	aggregate["buckets"].(map[string]any)["out_of_scope"] = []any{"claim-2"}
 	aggregate["coverage"] = map[string]any{"evaluated_population": 2, "excluded_not_applicable": 1, "unknown_count": 0}
 	built, stdout, err := d.buildResult(scoped)
+	require.NoError(t, err, stdout)
+	assert.Equal(t, 2, built.Claims)
+	assert.Equal(t, []string{day1}, built.Cites)
+
+	// A revision (spec section 4.3): a claim in force from a later date is
+	// sealed and cited, but sits in no bucket and only in not_yet_in_force.
+	later := resultTestClaim("claim-2", "not_met", day1)
+	later["applies_from"] = "2027-08-02"
+	revision := resultTestDoc(met)
+	revision["claims"] = []any{met, later}
+	revision["aggregate"].(map[string]any)["coverage"].(map[string]any)["not_yet_in_force"] = 1
+	built, stdout, err = d.buildResult(revision)
 	require.NoError(t, err, stdout)
 	assert.Equal(t, 2, built.Claims)
 	assert.Equal(t, []string{day1}, built.Cites)

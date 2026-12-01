@@ -301,7 +301,7 @@ func resultBuildCommand() *cobra.Command {
 		// close or calibration claim is refused here.
 		checked, e := CheckResult(doc, contract, nil)
 		if e != nil {
-			if needsRecords(doc) {
+			if errors.Is(e, ErrInput) && needsRecords(doc) {
 				return Hint(ErrInput, SafeError(e)+"; a core profile cannot supply the records a close or calibration claim cites (agent-action-capsule#742): seal such a Result with `book result build` on a book profile")
 			}
 			return e
