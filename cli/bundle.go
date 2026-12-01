@@ -675,7 +675,12 @@ func bundleCommands() []*cobra.Command {
 				// capsule-viewer's page runtime (pageruntime), with
 				// agent-action-capsule's verifier, which checks it with no
 				// network when the page is opened.
-				page, err := emitter.EmitEvidenceGraphHTML(value, pageruntime.IIFE)
+				// The page names the command that re-checks this file offline
+				// (its "For checkers" section); the viewer core names none.
+				page, err := emitter.BuildOfflineHTML(value, pageruntime.IIFE, emitter.OfflineOptions{
+					Audience:     "*",
+					VerifierHint: "capsulectl verify --bundle " + shellQuote(htmlPath),
+				})
 				if err != nil {
 					return err
 				}
