@@ -406,10 +406,12 @@ Result v0 schema is still DRAFT, so this is a structural check, not schema
 validation, and it stands in for the `capsule-viewer` build. `result build`
 needs no plugin: it seals a caller-supplied Result v0 into the profile's log
 as one Capsule whose payload is the document and whose `references` cite,
-`acted_on`, every record the claims cite. It validates against the vendored
-`evidence-result-v0` schema (`cli/schemas/`, digest pinned in code),
-refuses headline values that do not recompute from the claims and a citation
-the profile's log and artifact store do not hold, and sealing the same
+`acted_on`, every record the claims cite. It checks the document with
+agent-action-capsule's Result gate (`evidenceresult`: the schema and its
+cross-element rules), refuses a citation the profile's log and artifact store
+do not hold, and checks a close or calibration claim against every record in
+the log, read by its Capsule ID with the payload original the artifact store holds for
+it, or as withheld, as a bundle over the log carries it. Sealing the same
 document again appends nothing. Then `cll checkpoint create`,
 `disclose --root <capsule_id>` and `presentation build --bundle` write the
 Result page. On a book profile it forwards to `book result build` until
