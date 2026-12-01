@@ -286,16 +286,16 @@ a check fails.
 Checked: agent-action-capsule's Evidence Result v0 gate (its schema, under
 which every claim cites at least one record, and its cross-element rules:
 unique claim ids, buckets, coverage counts, revisions, requirements_covered,
-coverage_report, and each close and calibration claim against the records
-it cites); the claims name --contract, when given; every record a
+coverage_report, and each close and calibration claim against every record
+in the log (below)); the claims name --contract, when given; every record a
 claim cites is in the profile's log and its artifact store; the document has
 a canonical (JCS) form, so counts are integers (7, not 7.0); generated_at is
 an RFC 3339 date-time, since it is the Capsule's time.
 
 A close or calibration claim is checked against the records a bundle over
 this log carries: every Capsule in the log, read by its Capsule ID, with the
-agent_input original the artifact store holds for it, or as withheld when it
-holds none. So a calibration claim needs its summary's original retained, and
+payload original (agent_input) the artifact store holds for it, or as
+withheld when it holds none. So a calibration claim needs its summary's original retained, and
 a Close's state is read from the links of every record in the log.
 
 The Capsule cites every record the Result cites (acted_on), so a bundle rooted
