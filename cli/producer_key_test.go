@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +227,13 @@ func TestBundleHTMLWritesASelfCheckingPage(t *testing.T) {
 	v := aacbundle.VerifyBundle(embeddedBundle(t, html))
 	assert.Equal(t, "pass", v.IntervalCoverage.Status, v.IntervalCoverage.Findings)
 	assert.Equal(t, "pass", v.PerRecordMembership.Status, v.PerRecordMembership.Findings)
+
+	// The page's bootstrap carries the command that re-checks this very file
+	// offline, and `verify --bundle` accepts that file.
+	hint := "capsulectl verify --bundle " + shellQuote(page)
+	assert.Contains(t, html, `"verifierHint":`+strconv.Quote(hint), "the page names the re-check command")
+	_, err = invoke(t, "", "verify", "--bundle", page)
+	require.NoError(t, err, "the command the page names runs")
 
 	// An existing file is never overwritten; a permalink and a deal take no --html.
 	_, err = invoke(t, "", "bundle", "--profile", p.Name, "--root", published.CapsuleID, "--html", page)
