@@ -108,7 +108,7 @@ func TestWitnessTimeoutAfterConnectingIsSlowNotConsent(t *testing.T) {
 			assert.NotContains(t, saved.LastError, WitnessNotReached)
 			reason, text := WitnessPendingReason(saved, testWitness)
 			assert.Equal(t, "witness_timeout", reason)
-			assert.Equal(t, "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; it is tried again on a later capsulectl run, after a wait that grows up to an hour. A delivery asked for outside the schedule tries it again without that wait, once a minute has passed since its last try.", text)
+			assert.Equal(t, "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; it is tried again on a later capsulectl run, after a wait that grows up to an hour. Publishing the checkpoint on request (for example `capsulectl cll checkpoint publish`) tries it again without that wait, once a minute has passed since the last try.", text)
 			assert.NotContains(t, text, "consent")
 		})
 	}

@@ -381,7 +381,9 @@ func RearmTimedOut(ctx context.Context, store cll.WitnessStateStore, state cll.W
 }
 
 // RearmTimedOutLog re-arms every timed-out delivery to service on log
-// (RearmTimedOut), for a caller that delivers on request.
+// (RearmTimedOut), of every checkpoint size, for a caller that delivers on
+// schedule (DeliverWitnessBy) and is asked for a delivery. DeliverWitness
+// re-arms only the rows up to the checkpoint it delivers.
 func RearmTimedOutLog(ctx context.Context, log cll.Backend, service string, now time.Time) error {
 	state, e := log.LoadCLL(ctx)
 	if e != nil {
@@ -434,7 +436,7 @@ const WitnessTimedOut = "witness reached but did not answer in time; response de
 // with its own trusted certificate and then held the request for consent
 // would also read as reached: this split cannot tell that case apart.
 func WitnessTimedOutText() string {
-	return "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; " + WitnessRetryText() + " A delivery asked for outside the schedule tries it again without that wait, once a minute has passed since its last try."
+	return "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; " + WitnessRetryText() + " Publishing the checkpoint on request (for example `capsulectl cll checkpoint publish`) tries it again without that wait, once a minute has passed since the last try."
 }
 
 // witnessSite is the site an agent host's per-site network grant names for

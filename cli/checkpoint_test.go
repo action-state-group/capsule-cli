@@ -254,7 +254,7 @@ func TestTimedOutRowRetriedAtMostOnceAMinute(t *testing.T) {
 }
 
 func TestWitnessTimedOutTextSaysARequestRetries(t *testing.T) {
-	assert.Equal(t, "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; "+WitnessRetryText()+" A delivery asked for outside the schedule tries it again without that wait, once a minute has passed since its last try.", WitnessTimedOutText())
+	assert.Equal(t, "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; "+WitnessRetryText()+" Publishing the checkpoint on request (for example `capsulectl cll checkpoint publish`) tries it again without that wait, once a minute has passed since the last try.", WitnessTimedOutText())
 }
 
 // timeoutSubmitter records each checkpoint it is given and times out on
