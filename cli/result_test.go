@@ -2,9 +2,12 @@ package cli
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/evidenceresult"
+	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -249,7 +253,7 @@ func TestResultBuildRefusesWhatItCannotSeal(t *testing.T) {
 		"--contract":                   {resultTestDoc(resultTestClaim("claim-1", "met", day1)), []string{"--contract", "ec:other@1"}, "not --contract ec:other@1"},
 		"not in the log":               {resultTestDoc(resultTestClaim("claim-1", "met", notInLog)), nil, "cites " + notInLog + ", which is not a record in this profile's log"},
 		"not in the store":             {resultTestDoc(resultTestClaim("claim-1", "met", logOnly)), nil, "whose Capsule its artifact store does not hold"},
-		"a log entry not in the store": {resultTestDoc(calibrationClaim), nil, "a record in this profile's log is not in its artifact store"},
+		"a log entry not in the store": {resultTestDoc(calibrationClaim), nil, "log entry 2 is checkpointed but not in this profile's store"},
 		"not one object":               {[]any{1}, nil, "must be a JSON object"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -612,6 +616,42 @@ func TestResultBuildChecksCloseAndCalibrationClaimsAgainstTheLog(t *testing.T) {
 	_, out, err = d.buildResult(resultTestDoc(resultTestCalibration(summary, rating)))
 	require.ErrorIs(t, err, ErrInput, out)
 	assert.Contains(t, SafeError(err), "cites 0 calibration-summary/v1 record(s)")
+}
+
+// A summary sealed as a disclosure capsule is withheld by every bundle over
+// the log (its input says what was disclosed to someone), so `result build`
+// reads it withheld too, and the calibration claim has no summary; a bundle
+// rooted on such a Result would refuse it the same way.
+func TestResultBuildWithholdsWhatABundleWithholds(t *testing.T) {
+	d := newDisclosureProfile(t)
+	rating := d.publish("rating", `{"record_version":"human-rating/v1","record_id":"rating-1"}`)
+	summary := d.publish(disclosureActionID, `{"record_version":"calibration-summary/v1","record_id":"cal-1"}`)
+	before := d.logIDs()
+	_, out, err := d.buildResult(resultTestDoc(resultTestCalibration(summary, rating)))
+	require.ErrorIs(t, err, ErrInput, out)
+	assert.Contains(t, SafeError(err), "cites 0 calibration-summary/v1 record(s)")
+	assert.Equal(t, before, d.logIDs(), "nothing is sealed")
+}
+
+// A store integrity failure reading any record in the log is the store's
+// error, not a withheld record or an input error, and nothing is sealed.
+func TestResultBuildFailsClosedOnACorruptRecord(t *testing.T) {
+	d := newDisclosureProfile(t)
+	summary := d.publish("summary", `{"record_version":"calibration-summary/v1","record_id":"cal-1"}`)
+	rating := d.publish("rating", `{"record_version":"human-rating/v1","record_id":"rating-1"}`)
+	uncited := d.publish("uncited", `{"note":"not cited"}`)
+	before := d.logIDs()
+	p, err := LoadProfile("rep")
+	require.NoError(t, err)
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: p.Connection.Database}).String())
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE capsule_store_artifacts SET content_bytes = ? WHERE capsule_id = ?`, []byte(`{"note":"tampered"}`), uncited)
+	require.NoError(t, errors.Join(err, db.Close()))
+
+	_, out, err := d.buildResult(resultTestDoc(resultTestCalibration(summary, rating)))
+	require.ErrorIs(t, err, artifact.ErrCorrupt, out)
+	assert.NotErrorIs(t, err, ErrInput)
+	assert.Equal(t, before, d.logIDs(), "nothing is sealed")
 }
 
 // What the owner's gate admits that the vendored copy refused: an

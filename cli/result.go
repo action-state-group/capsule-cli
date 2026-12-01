@@ -117,41 +117,40 @@ func needsRecords(doc map[string]interface{}) bool {
 	return false
 }
 
-// logRecords is every Capsule in t's log as a bundle over it carries it
-// (AssembleBundle carries every record in the log with its disclosures):
-// keyed by its Capsule ID, with the agent_input original DisclosureOverlay
-// discloses for it -- a present original bound to the Capsule's payload
-// digest, never one matched by name -- or withheld when the store holds
-// none. A Close's state is read from the links of every record, cited or
-// not, so none is left out (section 4.1). An entry the store does not hold
-// is refused, as a bundle over the log refuses it.
+// logRecords is every Capsule in t's log as a disclosing bundle over it
+// carries it: AssembleBundle carries every record in the log, with the
+// disclosures its own disclosures step reads, so this reuses that step and
+// its policy (an original bound to the Capsule's payload digest, never one
+// matched by name; a disclosure capsule's input withheld). Each record is
+// keyed by its Capsule ID with its disclosed agent_input, or withheld. A
+// Close's state is read from the links of every record, cited or not, so
+// none is left out (section 4.1). An entry the store does not hold is
+// refused, as a bundle over the log refuses it.
 func logRecords(ctx context.Context, t *Target) ([]evidenceresult.Record, error) {
-	var records []evidenceresult.Record
+	var leaves [][]byte
 	for after := uint64(0); ; {
 		page, err := t.Log.ScanEntries(ctx, after, storeScanPage)
 		if err != nil {
 			return nil, err
 		}
 		if len(page) == 0 {
-			return records, nil
+			break
 		}
-		ids := make([]string, len(page))
-		for i, entry := range page {
-			after, ids[i] = entry.Seq, hex.EncodeToString(entry.Value)
-		}
-		overlay, err := DisclosureOverlay(ctx, t.Artifacts, ids, nil, nil)
-		if errors.Is(err, artifact.ErrNotFound) {
-			return nil, Hint(ErrInput, "a record in this profile's log is not in its artifact store, so no bundle over the log can carry it, and the Result's close and calibration claims cannot be checked against it: "+err.Error())
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			members, _ := overlay[id].(map[string]interface{})
-			payload, disclosed := members["agent_input"]
-			records = append(records, evidenceresult.Record{Digest: id, Payload: payload, Withheld: !disclosed})
+		for _, entry := range page {
+			after, leaves = entry.Seq, append(leaves, entry.Value)
 		}
 	}
+	_, overlay, err := disclosures(ctx, t.Artifacts, leaves, "selected", BundleOptions{})
+	if err != nil {
+		return nil, err
+	}
+	records := make([]evidenceresult.Record, len(leaves))
+	for i, leaf := range leaves {
+		id := hex.EncodeToString(leaf)
+		payload, disclosed := overlay[id]["agent_input"]
+		records[i] = evidenceresult.Record{Digest: id, Payload: payload, Withheld: !disclosed}
+	}
+	return records, nil
 }
 
 // ResultStatement is the document in its canonical (JCS) form, the bytes
