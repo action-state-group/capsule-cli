@@ -312,6 +312,91 @@ func RearmRefused(ctx context.Context, store cll.WitnessStateStore, state cll.Wi
 	return next, nil
 }
 
+// witnessTimedOutAt marks a timed-out delivery with the time its outcome was
+// recorded (selectedWitness.CommitWitness), the only record of when it was
+// last tried: the runner's next-attempt time adds a random part of the
+// backoff, so the attempt's time cannot be read back from it.
+const witnessTimedOutAt = "; timed out at "
+
+// witnessTimedOutMark reads the witnessTimedOutAt time.
+var witnessTimedOutMark = regexp.MustCompile(`; timed out at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
+
+// timedOutPending reports a delivery that reached the witness but got no
+// answer in time and is still to be retried.
+func timedOutPending(state cll.WitnessState) bool {
+	return !state.Permanent && state.Receipt == nil && strings.Contains(state.LastError, WitnessTimedOut)
+}
+
+// withTimedOutAt is a timed-out delivery's error carrying the
+// witnessTimedOutAt mark for at, in place of any older one, within the
+// stored error's bound. An error too long to take it is replaced by the
+// timeout and the marks the continuity retry reads, so the row still reads
+// as timed out and keeps its retry history.
+func withTimedOutAt(lastError string, at time.Time) string {
+	lastError = witnessTimedOutMark.ReplaceAllString(lastError, "")
+	mark := witnessTimedOutAt + at.UTC().Format(time.RFC3339)
+	if len(lastError)+len(mark) > cll.MaxReasonBytes {
+		short := WitnessTimedOut
+		for _, kept := range []string{witnessRearmed, witnessResent} {
+			if strings.Contains(lastError, kept) {
+				short += kept
+			}
+		}
+		lastError = short
+	}
+	return lastError + mark
+}
+
+// RearmTimedOut makes a delivery that timed out after reaching the witness
+// (witness_timeout) due again at now, for a caller that delivers its
+// checkpoint on request rather than on a schedule: once the witness is
+// back, its answer need not wait out a backoff of up to an hour. Within
+// continuityRetryGap of the time its last attempt was recorded
+// (witnessTimedOutAt) the row is left as it is, so a caller that keeps
+// asking retries it at most once a minute; a row with no recorded time,
+// stored by an earlier build, is re-armed. A scheduled delivery (a tick)
+// does not call it and keeps the backoff, so a witness that stays down is
+// not tried at every tick. Any other row is returned unchanged.
+func RearmTimedOut(ctx context.Context, store cll.WitnessStateStore, state cll.WitnessState, now time.Time) (cll.WitnessState, error) {
+	if !timedOutPending(state) {
+		return state, nil
+	}
+	if m := witnessTimedOutMark.FindStringSubmatch(state.LastError); m != nil {
+		if at, e := time.Parse(time.RFC3339, m[1]); e == nil && now.Before(at.Add(continuityRetryGap)) {
+			return state, nil
+		}
+	}
+	// Whole seconds, as in RearmRefused.
+	due := now.Truncate(time.Second)
+	if !due.Before(state.NextAttemptAt) {
+		return state, nil
+	}
+	next := state
+	next.NextAttemptAt = due
+	if e := store.CommitWitness(ctx, state.Attempts, next); e != nil {
+		return state, e
+	}
+	return next, nil
+}
+
+// RearmTimedOutLog re-arms every timed-out delivery to service on log
+// (RearmTimedOut), for a caller that delivers on request.
+func RearmTimedOutLog(ctx context.Context, log cll.Backend, service string, now time.Time) error {
+	state, e := log.LoadCLL(ctx)
+	if e != nil {
+		return e
+	}
+	for _, w := range state.Witnesses {
+		if w.WitnessID != service {
+			continue
+		}
+		if _, e = RearmTimedOut(ctx, log, w, now); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 // RearmRefusedLog re-arms every refused delivery to service on log
 // (RearmRefused).
 func RearmRefusedLog(ctx context.Context, log cll.Backend, service string, now time.Time) error {
@@ -348,7 +433,7 @@ const WitnessTimedOut = "witness reached but did not answer in time; response de
 // with its own trusted certificate and then held the request for consent
 // would also read as reached: this split cannot tell that case apart.
 func WitnessTimedOutText() string {
-	return "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; " + WitnessRetryText()
+	return "pending: the witness was reached but its answer did not come in time, so the witness or the network to it is slow; " + WitnessRetryText() + " A delivery asked for outside the schedule tries it again without that wait, once a minute has passed since its last try."
 }
 
 // witnessSite is the site an agent host's per-site network grant names for
@@ -497,7 +582,9 @@ func (s selectedWitness) PendingWitnessesFor(ctx context.Context, id string, now
 // once however its retries end. A first continuity refusal is stored with a
 // next-attempt time no earlier than the moment it is recorded: the runner
 // counts its backoff from the start of its pass, which may be long before
-// the answer, and RearmRefused counts continuityRetryGap from that time.
+// the answer, and RearmRefused counts continuityRetryGap from that time. A
+// timed-out attempt is stored with the time it is recorded
+// (witnessTimedOutAt), which RearmTimedOut counts continuityRetryGap from.
 func (s selectedWitness) CommitWitness(ctx context.Context, expectedAttempts uint32, next cll.WitnessState) error {
 	if rearmable(next) && answeredStatus(next) == "409" {
 		if at := ceilSecond(witnessClock()); at.After(next.NextAttemptAt) {
@@ -514,6 +601,9 @@ func (s selectedWitness) CommitWitness(ctx context.Context, expectedAttempts uin
 		}
 		if e == nil && strings.Contains(current.LastError, witnessResent) {
 			next.LastError = withMark(next.LastError, witnessResent)
+		}
+		if next.Attempts > expectedAttempts && timedOutPending(next) {
+			next.LastError = withTimedOutAt(next.LastError, ceilSecond(witnessClock()))
 		}
 	}
 	return s.WitnessStateStore.CommitWitness(ctx, expectedAttempts, next)
@@ -846,13 +936,16 @@ func CutCheckpointAt(ctx context.Context, p Profile, log cll.Backend, at time.Ti
 // DeliverWitness makes one delivery attempt of the checkpoint at size to the
 // profile's witness service and returns the resulting persisted state. Each
 // witness request has the client's own 30 s bound; DeliverWitnessBy lets a
-// caller end the delivery sooner.
+// caller end the delivery sooner. It is a delivery on request: a row that
+// timed out after reaching the witness is tried again at once, at most once
+// a minute (RearmTimedOut).
 func DeliverWitness(ctx context.Context, p Profile, store cll.WitnessStateStore, service string, size uint64) (cll.WitnessState, error) {
-	return DeliverWitnessBy(ctx, p, store, service, size, time.Time{})
+	return deliverWitness(ctx, p, store, service, size, time.Time{}, true)
 }
 
 // DeliverWitnessBy is DeliverWitness with a deadline for the witness
-// requests of this call; the zero time is no deadline beyond each request's
+// requests of this call, for a scheduled delivery (a tick): a timed-out row
+// keeps its backoff, unless the caller re-armed it (RearmTimedOutLog); the zero time is no deadline beyond each request's
 // 30 s. A request still running at the deadline is ended and recorded like
 // any timed-out delivery: witness_timeout when it had reached the witness
 // (capsule-cli#644). A row whose request would start with less than
@@ -864,6 +957,12 @@ func DeliverWitness(ctx context.Context, p Profile, store cll.WitnessStateStore,
 // the attempt (the CLL runner returns ctx.Err() before it commits), while
 // the deadline ends only the witness requests and their attempts are kept.
 func DeliverWitnessBy(ctx context.Context, p Profile, store cll.WitnessStateStore, service string, size uint64, deadline time.Time) (cll.WitnessState, error) {
+	return deliverWitness(ctx, p, store, service, size, deadline, false)
+}
+
+// deliverWitness is DeliverWitness and DeliverWitnessBy; onRequest re-arms
+// the timed-out rows it delivers (RearmTimedOut).
+func deliverWitness(ctx context.Context, p Profile, store cll.WitnessStateStore, service string, size uint64, deadline time.Time, onRequest bool) (cll.WitnessState, error) {
 	token, e := p.Checkpoint.Token.resolve()
 	if e != nil {
 		return cll.WitnessState{}, e
@@ -872,7 +971,32 @@ func DeliverWitnessBy(ctx context.Context, p Profile, store cll.WitnessStateStor
 	if e != nil {
 		return cll.WitnessState{}, e
 	}
-	return deliverSelected(ctx, store, service, size, client, verifier, newReprover(p, store), time.Now().UTC(), deadline)
+	now := time.Now().UTC()
+	if onRequest {
+		if e = rearmTimedOutRows(ctx, store, service, size, now); e != nil {
+			return cll.WitnessState{}, e
+		}
+	}
+	return deliverSelected(ctx, store, service, size, client, verifier, newReprover(p, store), now, deadline)
+}
+
+// rearmTimedOutRows re-arms the timed-out rows deliverSelected would send
+// for the checkpoint at size: the selection and the older rows of the
+// witness (RearmTimedOut), read as deliverSelected reads them
+// (witnessRows).
+func rearmTimedOutRows(ctx context.Context, store cll.WitnessStateStore, service string, size uint64, now time.Time) error {
+	rows, e := witnessRows(ctx, store, service, size)
+	if e != nil {
+		return e
+	}
+	for _, w := range rows {
+		if w.WitnessID == service && w.CheckpointSize <= size {
+			if _, e = RearmTimedOut(ctx, store, w, now); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
 }
 
 // witnessBudgetFloor is the least time left before a DeliverWitnessBy
