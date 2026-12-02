@@ -4,7 +4,7 @@
 
 ## v0.1.4
 
-- **Changed:** the page runtime embedded in `bundle --html`, `disclose --html` and `report build` pages is capsule-viewer's `go/pageruntime` at viewer main `1fea76f8` (capsule-viewer#837, the fixes the evidencebook-skills#640 rerun needed), pinned by commit in `go.mod`. Pages built with a released capsulectl carry the report redesign merged in capsule-viewer since v0.1.3 and these fixes (capsule-cli#700).
+- **Changed:** the page runtime embedded in `bundle --html`, `disclose --html` and `report build` pages is capsule-viewer's `go/pageruntime` at capsule-viewer `go/v0.30.0` (commit `fdc83052`; it carries capsule-viewer#837, the fixes the evidencebook-skills#640 rerun needed, and the report redesign merged in capsule-viewer since v0.1.3), pinned in `go.mod`. Pages built with a released capsulectl carry it (capsule-cli#700).
 
 - Changed: the page `bundle --html` (and `disclose --html`) writes now names the command that re-checks the written file offline, `capsulectl verify --bundle <file>`, under "For checkers". The page is otherwise unchanged. This pins capsule-viewer/go to the SHA pseudo-version 611fae68 that carries `OfflineOptions.VerifierHint`; the one release replaces it with a tag ([#696](https://github.com/action-state-group/capsule-cli/issues/696)).
 
