@@ -1,1 +1,0 @@
-- Fixed: `verify --capsule` forwarded to a plugin no longer adds a second `voice` and `say` to the plugin's result. A result that already carries a voice is printed unchanged, so the forwarded output equals the plugin's own ([#679](https://github.com/action-state-group/capsule-cli/issues/679)).
