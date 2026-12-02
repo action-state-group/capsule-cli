@@ -1,0 +1,1 @@
+- **Changed:** the page runtime embedded in `bundle --html`, `disclose --html` and `report build` pages is capsule-viewer's `go/pageruntime` at viewer main `1fea76f8` (capsule-viewer#837, the fixes the evidencebook-skills#640 rerun needed), pinned by commit in `go.mod`. It replaces `2a5c9694d80b`, so a released v0.1.4 carries them (capsule-cli#700).
