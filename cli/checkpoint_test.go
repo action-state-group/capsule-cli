@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -329,4 +330,57 @@ func TestTimedOutRowsDeliveredOnRequestAfterRecovery(t *testing.T) {
 		assert.False(t, timedOutPending(saved))
 	}
 	assert.NotNil(t, got.Receipt)
+}
+
+// The answered status and the effective finality are read from a stored row
+// without parsing the pending text (capsule-cli#703). Finality is whether the
+// row is ever sent again, not the stored Permanent flag: a legacy 403 and a
+// first continuity refusal are stored as permanent and still retried.
+func TestWitnessAnsweredStatusAndNotRetried(t *testing.T) {
+	tip := fmt.Sprintf("; the witness last accepted mmr_size 7 root %s", strings.Repeat("ab", 32))
+	refused := "witness returned HTTP 400: " + WitnessFailureBody(409)
+	cases := []struct {
+		name       string
+		state      cll.WitnessState
+		status     int
+		notRetried bool
+	}{
+		{"not sent yet", cll.WitnessState{}, 0, false},
+		{"not reached", cll.WitnessState{Attempts: 1, LastError: "witness returned HTTP 503: " + WitnessNotReached}, 0, false},
+		{"timed out", cll.WitnessState{Attempts: 1, LastError: "witness returned HTTP 503: " + WitnessTimedOut}, 0, false},
+		{"retryable answer wrapped in a 503", cll.WitnessState{Attempts: 1, LastError: "witness returned HTTP 503: " + WitnessFailureBody(429)}, 429, false},
+		{"legacy pre-#335 text", cll.WitnessState{Attempts: 1, LastError: "the witness answered HTTP 500"}, 500, false},
+		{"legacy 403 stored as permanent", cll.WitnessState{Attempts: 1, Permanent: true, LastError: "witness returned HTTP 400: the witness answered HTTP 403"}, 403, false},
+		{"permanent without a status", cll.WitnessState{Attempts: 1, Permanent: true, LastError: "checkpoint delivery failed"}, 0, true},
+		{"permanent 400", cll.WitnessState{Attempts: 1, Permanent: true, LastError: "witness returned HTTP 400: " + WitnessFailureBody(400)}, 400, true},
+		{"first 409", cll.WitnessState{Attempts: 1, Permanent: true, LastError: refused + tip}, 409, false},
+		{"409 re-armed, due again", cll.WitnessState{Attempts: 1, LastError: refused + tip + witnessRearmed}, 409, false},
+		{"409 refused again, re-anchor due", cll.WitnessState{Attempts: 2, Permanent: true, LastError: refused + tip + witnessRearmed}, 409, false},
+		{"409 refused again, no tip to re-anchor from", cll.WitnessState{Attempts: 2, Permanent: true, LastError: refused + witnessRearmed}, 409, true},
+		{"409 sent again once its predecessor was taken", cll.WitnessState{Attempts: 2, LastError: refused + tip + witnessRearmed + witnessResent}, 409, false},
+		{"409 not re-anchored", cll.WitnessState{Attempts: 3, Permanent: true, LastError: refused + tip + witnessRearmed + witnessNotReanchored + "a later checkpoint was delivered."}, 409, true},
+		{"409 re-anchored", cll.WitnessState{Attempts: 3, Permanent: true, LastError: refused + tip + witnessRearmed + witnessReanchored}, 409, true},
+		{"delivered", cll.WitnessState{Attempts: 1, Permanent: true, LastError: refused, Receipt: &cll.WitnessReceiptState{}}, 409, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.status, WitnessAnsweredStatus(c.state))
+			assert.Equal(t, c.notRetried, WitnessNotRetried(c.state))
+			if c.state.Receipt != nil {
+				return
+			}
+			// For every row a delivery stores, the pending text says "not
+			// delivered" exactly when the row is not retried.
+			_, text := WitnessPendingReason(c.state, testWitness)
+			assert.Equal(t, c.notRetried, strings.HasPrefix(text, WitnessNotDelivered), text)
+		})
+	}
+}
+
+// A status the recorded error does not carry as three digits, or one of
+// 000, reads as none; the first recorded answer is the one read.
+func TestWitnessAnsweredStatusNone(t *testing.T) {
+	assert.Zero(t, WitnessAnsweredStatus(cll.WitnessState{LastError: "answered HTTP 42"}))
+	assert.Zero(t, WitnessAnsweredStatus(cll.WitnessState{LastError: "the witness answered HTTP 000"}))
+	assert.Equal(t, 409, WitnessAnsweredStatus(cll.WitnessState{LastError: WitnessFailureBody(409) + "; then answered HTTP 500"}), "the first recorded answer")
 }
