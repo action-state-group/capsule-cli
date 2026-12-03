@@ -377,10 +377,11 @@ func TestWitnessAnsweredStatusAndNotRetried(t *testing.T) {
 	}
 }
 
-// A status the recorded error does not carry as three digits, or one of
-// 000, reads as none; the first recorded answer is the one read.
+// A status the recorded error does not carry as exactly three digits, or one
+// outside 100-599, reads as none; the first recorded answer is the one read.
 func TestWitnessAnsweredStatusNone(t *testing.T) {
 	assert.Zero(t, WitnessAnsweredStatus(cll.WitnessState{LastError: "answered HTTP 42"}))
 	assert.Zero(t, WitnessAnsweredStatus(cll.WitnessState{LastError: "the witness answered HTTP 000"}))
+	assert.Zero(t, WitnessAnsweredStatus(cll.WitnessState{LastError: "the witness answered HTTP 4090"}))
 	assert.Equal(t, 409, WitnessAnsweredStatus(cll.WitnessState{LastError: WitnessFailureBody(409) + "; then answered HTTP 500"}), "the first recorded answer")
 }
