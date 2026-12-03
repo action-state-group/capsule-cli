@@ -622,6 +622,7 @@ func runCapsulectl(t *testing.T, args ...string) (int, string, string) {
 	var stderr bytes.Buffer
 	f, e := os.CreateTemp(t.TempDir(), "out")
 	require.NoError(t, e)
+	t.Cleanup(func() { _ = f.Close() })
 	code := runTo(t.Context(), root, "capsulectl", f, &stderr)
 	b, e := os.ReadFile(f.Name())
 	require.NoError(t, e)

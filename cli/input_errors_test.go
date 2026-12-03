@@ -46,8 +46,8 @@ func TestInputErrorsNameTheProblem(t *testing.T) {
 			msg := SafeError(err)
 			assert.NotEqual(t, ErrInput.Error(), msg, "the refusal must name the field, flag or file at fault")
 			var hint *hintError
-			assert.True(t, errors.As(err, &hint), "the refusal is a hint shown alone: %s", msg)
-			assert.NotContains(t, msg, ErrInput.Error(), "no class prefix before the reason")
+			require.True(t, errors.As(err, &hint), "the refusal is a hint: %s", msg)
+			assert.Equal(t, hint.message, msg, "the hint is shown alone, with no class before it")
 		})
 	}
 	t.Run("JSON input", func(t *testing.T) { jsonInputErrorCases(t, p) })

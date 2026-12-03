@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestDiscloseOntoAnExistingFileNamesItAndTheFix(t *testing.T) {
 					entries := len(d.logIDs())
 					code, out, stderr := runCapsulectl(t, args...)
 					assert.Equal(t, 2, code)
-					want := flag + " " + path + " already exists; nothing was written or recorded; remove it or pass another path"
+					want := flag + " " + path + " already exists; nothing was written or recorded; move it or pass another path"
 					assert.Equal(t, "capsulectl: "+want+"\n", stderr)
 					assert.Equal(t, want, printedErrorObject(t, out)["error"])
 					after, err := os.ReadFile(path)
@@ -69,18 +70,74 @@ func TestDiscloseOntoAnExistingFileNamesItAndTheFix(t *testing.T) {
 	assert.NotContains(t, stderr, "created by another process")
 }
 
+// bundle with a page the gate refuses still writes its JSON and exits with
+// the page refusal, whatever is at the --html path, since no page is written
+// there; disclose stops at the refusal. Outputs that overlap are refused
+// before anything is recorded (capsule-cli#707).
+func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
+	d := newDisclosureProfile(t)
+	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
+	d.checkpoint()
+	refusal := Hint(ErrPartial, "no page written: its report would show 0 of 1 rows, because the records its rows cite are not in this bundle")
+	gate := bundlePageGate
+	bundlePageGate = func(map[string]interface{}) error { return refusal }
+	t.Cleanup(func() { bundlePageGate = gate })
+
+	dir := t.TempDir()
+	html := filepath.Join(dir, "existing.html")
+	require.NoError(t, os.WriteFile(html, []byte("x"), 0o600))
+	out := filepath.Join(dir, "b.json")
+	code, stdout, stderr := runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", html, "--out", out)
+	assert.Equal(t, 3, code, stdout)
+	assert.Equal(t, "capsulectl: "+ErrPartial.Error()+": no page written: its report would show 0 of 1 rows, because the records its rows cite are not in this bundle\n", stderr)
+	assert.FileExists(t, out, "the JSON is still written")
+
+	entries := len(d.logIDs())
+	code, _, stderr = runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", html, "--out", filepath.Join(dir, "d.json"))
+	assert.Equal(t, 3, code)
+	assert.Contains(t, stderr, "no page written")
+	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
+	bundlePageGate = gate
+
+	for _, pair := range [][2]string{
+		{filepath.Join(dir, "same"), filepath.Join(dir, ".", "same")},
+		{filepath.Join(dir, "page"), filepath.Join(dir, "page", "b.json")},
+		{filepath.Join(dir, "json", "p.html"), filepath.Join(dir, "json")},
+	} {
+		code, stdout, stderr := runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", pair[0], "--out", pair[1])
+		assert.Equal(t, 2, code)
+		want := "--html " + pair[0] + " and --out " + pair[1] + " overlap; nothing was written or recorded; pass two separate files"
+		assert.Equal(t, "capsulectl: "+want+"\n", stderr)
+		assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
+		assert.NoFileExists(t, pair[0])
+		assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
+	}
+
+	// A file name with a newline or an escape is shown escaped: one line.
+	odd := filepath.Join(dir, "a\nb\x1b[31m")
+	require.NoError(t, os.WriteFile(odd, []byte("x"), 0o600))
+	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--out", odd)
+	assert.Equal(t, 2, code)
+	want := "--out " + strconv.Quote(odd) + " already exists; nothing was written or recorded; move it or pass another path"
+	assert.Equal(t, "capsulectl: "+want+"\n", stderr)
+	assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
+}
+
 // An output file another process creates after the check, before the write,
 // is named by the write's own refusal; other write errors pass through.
 func TestExistingOutputNamesOnlyTheRefusedLink(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "b.json")
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
-	err := existingOutput("--out", path, AtomicFile(path, []byte("y"), false))
+	err := existingOutput("--out", path, false, AtomicFile(path, []byte("y"), false))
 	assert.Equal(t, 2, ExitCode(err))
 	assert.Equal(t, "--out "+path+" was created by another process while this one ran; nothing was overwritten; pass another path", SafeError(err))
 
+	err = existingOutput("--out", path, true, AtomicFile(path, []byte("y"), false))
+	assert.Equal(t, "--out "+path+" was created by another process while this one ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another", SafeError(err))
+
 	other := &os.PathError{Op: "mkdir", Path: dir, Err: os.ErrExist}
-	assert.Same(t, error(other), existingOutput("--out", path, other))
+	assert.Same(t, error(other), existingOutput("--out", path, true, other))
 }
 
 // An input refusal names the input or profile setting at fault without the

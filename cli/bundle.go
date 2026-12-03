@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/action-state-group/capsule-viewer/go/emitter"
 	"github.com/action-state-group/capsule-viewer/go/pageruntime"
@@ -577,14 +580,17 @@ func bundleCommands() []*cobra.Command {
 			if htmlPath != "" && permalink {
 				return InputError("--html writes a page holding the bundle; a permalink carries the bundle in its link. Use `bundle --html FILE` or `disclose --html FILE` for a page")
 			}
-			// An output file that already exists is refused before anything is
-			// built or put on record, so a repeat with another path records no
-			// second disclosure.
-			for _, flag := range []string{"html", "out"} {
-				path, _ := c.Flags().GetString(flag)
-				if _, e := os.Lstat(path); path != "" && e == nil {
-					return Hint(ErrInput, fmt.Sprintf("--%s %s already exists; nothing was written or recorded; remove it or pass another path", flag, path))
-				}
+			// An --out file that already exists, or outputs that overlap, are
+			// refused before anything is built or put on record, so a repeat
+			// with another path records no second disclosure. --html is
+			// checked once the page gate passes (below): a refused page is
+			// never written, so its path does not matter then.
+			out, _ := c.Flags().GetString("out")
+			if err := outputsOverlap(htmlPath, out); err != nil {
+				return err
+			}
+			if err := refuseExisting("--out", out); err != nil {
+				return err
 			}
 			profile, err := Selected(c)
 			if err != nil {
@@ -648,12 +654,22 @@ func bundleCommands() []*cobra.Command {
 				if profile.HasPluginLog() {
 					pageErr = errJSONLPage
 				} else {
-					pageErr = PageGate(value)
+					pageErr = bundlePageGate(value)
 				}
 				if pageErr != nil && use == "disclose" {
 					return pageErr
 				}
+				// A plugin's log (target.Owned) always refuses the page, so
+				// nothing is on record yet when this runs.
+				if pageErr == nil {
+					if err := refuseExisting("--html", htmlPath); err != nil {
+						return err
+					}
+				}
 			}
+			// A disclose, and any bundle a plugin's log builds, is on record
+			// before its files are written.
+			recorded := use == "disclose" || target.Owned != nil
 			if use == "disclose" && target.Owned == nil {
 				// Every disclose act goes on record: sealed as a capsule and
 				// appended before the bundle is emitted, not merely alongside it.
@@ -695,17 +711,16 @@ func bundleCommands() []*cobra.Command {
 					return err
 				}
 				if err = AtomicFile(htmlPath, []byte(page), false); err != nil {
-					return existingOutput("--html", htmlPath, err)
+					return existingOutput("--html", htmlPath, recorded, err)
 				}
 			}
-			out, _ := c.Flags().GetString("out")
 			if encoded == nil {
 				if encoded, err = json.Marshal(value); err != nil {
 					return err
 				}
 			}
 			if out != "" {
-				return errors.Join(existingOutput("--out", out, AtomicFile(out, encoded, false)), pageErr)
+				return errors.Join(existingOutput("--out", out, recorded, AtomicFile(out, encoded, false)), pageErr)
 			}
 			_, err = c.OutOrStdout().Write(append(encoded, '\n'))
 			return errors.Join(err, pageErr)
@@ -750,14 +765,61 @@ func bundleCommands() []*cobra.Command {
 // capsulectl wrapped, the capsule the record's first payload carries.
 const InputOriginalsExtension = "capsulectl/agent-input-originals/v1"
 
+// bundlePageGate is PageGate, as bundle and disclose call it; a test makes
+// it refuse to reach the paths that follow a refused page.
+var bundlePageGate = PageGate
+
+// refuseExisting refuses a create-only output path that already exists,
+// naming it and the fix. The path is shown escaped when it holds a character
+// a terminal would act on.
+func refuseExisting(flag, path string) error {
+	if _, err := os.Lstat(path); path != "" && err == nil {
+		return Hint(ErrInput, fmt.Sprintf("%s %s already exists; nothing was written or recorded; move it or pass another path", flag, shownPath(path)))
+	}
+	return nil
+}
+
+// outputsOverlap refuses --html and --out that name the same file, or one
+// inside the other, which no check of either alone catches.
+func outputsOverlap(html, out string) error {
+	if html == "" || out == "" {
+		return nil
+	}
+	a, errA := filepath.Abs(html)
+	b, errB := filepath.Abs(out)
+	if errA != nil || errB != nil {
+		return nil // the write names its own error
+	}
+	if a == b || strings.HasPrefix(b, a+string(filepath.Separator)) || strings.HasPrefix(a, b+string(filepath.Separator)) {
+		return Hint(ErrInput, fmt.Sprintf("--html %s and --out %s overlap; nothing was written or recorded; pass two separate files", shownPath(html), shownPath(out)))
+	}
+	return nil
+}
+
 // existingOutput names a create-only output file that another process
 // created after the check before the build, for the link that refused it;
 // any other error, such as one making the file's directory, is returned as it
-// is. The path is the caller's own flag value.
-func existingOutput(flag, path string, err error) error {
+// is. recorded says the disclosure is already on record, so a repeat would
+// record another.
+func existingOutput(flag, path string, recorded bool, err error) error {
 	var link *os.LinkError
-	if errors.As(err, &link) && link.New == path && errors.Is(err, os.ErrExist) {
-		return Hint(ErrInput, fmt.Sprintf("%s %s was created by another process while this one ran; nothing was overwritten; pass another path", flag, path))
+	if !errors.As(err, &link) || link.New != path || !errors.Is(err, os.ErrExist) {
+		return err
 	}
-	return err
+	if recorded {
+		return Hint(ErrInput, fmt.Sprintf("%s %s was created by another process while this one ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another", flag, shownPath(path)))
+	}
+	return Hint(ErrInput, fmt.Sprintf("%s %s was created by another process while this one ran; nothing was overwritten; pass another path", flag, shownPath(path)))
+}
+
+// shownPath is a caller's path as an output refusal shows it: as typed, or
+// Go-quoted when it holds a control or non-printable character, so a file
+// name cannot forge a second diagnostic line or drive the terminal.
+func shownPath(path string) string {
+	for _, r := range path {
+		if !unicode.IsPrint(r) {
+			return strconv.Quote(path)
+		}
+	}
+	return path
 }
