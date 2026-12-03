@@ -219,7 +219,8 @@ func InputError(reason string) error { return Hint(ErrInput, reason) }
 
 // hintError is an error whose message tells the operator what to do next.
 // It holds no secret -- no key, credential, DSN or record content -- so
-// SafeError prints it after its class instead of the class alone.
+// SafeError prints it instead of the class alone (an input hint without the
+// class text, which names nothing).
 type hintError struct {
 	class   error
 	message string
@@ -282,7 +283,12 @@ func SafeError(err error) string {
 	var hintErr *hintError
 	switch {
 	case errors.As(err, &hintErr):
-		// Written to be shown: the class, then what to do about it.
+		// Written to be shown. An input refusal's hint names the input or
+		// profile setting at fault, so it stands alone (the exit code
+		// already says the class); another class leads with the class.
+		if errors.Is(hintErr.class, ErrInput) {
+			return hintErr.message
+		}
 		return hintErr.class.Error() + ": " + hintErr.message
 	case errors.As(err, &fileErr):
 		// The path is caller-supplied via a flag, so surfacing it discloses

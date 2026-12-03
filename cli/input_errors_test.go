@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -44,7 +45,9 @@ func TestInputErrorsNameTheProblem(t *testing.T) {
 			assert.Equal(t, 2, ExitCode(err))
 			msg := SafeError(err)
 			assert.NotEqual(t, ErrInput.Error(), msg, "the refusal must name the field, flag or file at fault")
-			assert.True(t, strings.HasPrefix(msg, ErrInput.Error()+": "), msg)
+			var hint *hintError
+			assert.True(t, errors.As(err, &hint), "the refusal is a hint shown alone: %s", msg)
+			assert.NotContains(t, msg, ErrInput.Error(), "no class prefix before the reason")
 		})
 	}
 	t.Run("JSON input", func(t *testing.T) { jsonInputErrorCases(t, p) })

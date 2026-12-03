@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -576,6 +577,15 @@ func bundleCommands() []*cobra.Command {
 			if htmlPath != "" && permalink {
 				return InputError("--html writes a page holding the bundle; a permalink carries the bundle in its link. Use `bundle --html FILE` or `disclose --html FILE` for a page")
 			}
+			// An output file that already exists is refused before anything is
+			// built or put on record, so a repeat with another path records no
+			// second disclosure.
+			for _, flag := range []string{"html", "out"} {
+				path, _ := c.Flags().GetString(flag)
+				if _, e := os.Lstat(path); path != "" && e == nil {
+					return Hint(ErrInput, fmt.Sprintf("--%s %s already exists; nothing was written or recorded; remove it or pass another path", flag, path))
+				}
+			}
 			profile, err := Selected(c)
 			if err != nil {
 				return err
@@ -685,7 +695,7 @@ func bundleCommands() []*cobra.Command {
 					return err
 				}
 				if err = AtomicFile(htmlPath, []byte(page), false); err != nil {
-					return err
+					return existingOutput("--html", htmlPath, err)
 				}
 			}
 			out, _ := c.Flags().GetString("out")
@@ -695,7 +705,7 @@ func bundleCommands() []*cobra.Command {
 				}
 			}
 			if out != "" {
-				return errors.Join(AtomicFile(out, encoded, false), pageErr)
+				return errors.Join(existingOutput("--out", out, AtomicFile(out, encoded, false)), pageErr)
 			}
 			_, err = c.OutOrStdout().Write(append(encoded, '\n'))
 			return errors.Join(err, pageErr)
@@ -739,3 +749,15 @@ func bundleCommands() []*cobra.Command {
 // book profile's own capsule is its record), or, for a capsule an older
 // capsulectl wrapped, the capsule the record's first payload carries.
 const InputOriginalsExtension = "capsulectl/agent-input-originals/v1"
+
+// existingOutput names a create-only output file that another process
+// created after the check before the build, for the link that refused it;
+// any other error, such as one making the file's directory, is returned as it
+// is. The path is the caller's own flag value.
+func existingOutput(flag, path string, err error) error {
+	var link *os.LinkError
+	if errors.As(err, &link) && link.New == path && errors.Is(err, os.ErrExist) {
+		return Hint(ErrInput, fmt.Sprintf("%s %s was created by another process while this one ran; nothing was overwritten; pass another path", flag, path))
+	}
+	return err
+}
