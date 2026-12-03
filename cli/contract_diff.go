@@ -798,7 +798,7 @@ func contractDiffCommand() *cobra.Command {
 			"2: an input is unreadable or invalid.",
 		Args: func(c *cobra.Command, args []string) error {
 			if len(args) != 2 {
-				return InputError(fmt.Sprintf("%s takes exactly two contract files, OLD and NEW (got %d)", c.CommandPath(), len(args)))
+				return InputError(fmt.Sprintf("%s takes exactly two contract files, OLD and NEW (got %d)", refusedCommand(c), len(args)))
 			}
 			return nil
 		},

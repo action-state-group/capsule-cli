@@ -98,18 +98,21 @@ func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
 	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
 	bundlePageGate = gate
 
-	// --html and --out naming one file: the page is written, then the JSON's
-	// own write names the file that appeared and what is already on record.
+	// --html and --out naming one file, through an alias too: the page is
+	// written, then the JSON's own write says so and what is on record.
 	same := filepath.Join(dir, "same")
-	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", same, "--out", same)
+	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", same, "--out", filepath.Join(dir, ".", "x", "..", "same"))
 	assert.Equal(t, 2, code)
-	want := "--out " + same + " appeared while this command ran; nothing was overwritten; pass another path"
+	want := "--out " + filepath.Join(dir, ".", "x", "..", "same") + " is the file --html just wrote the page to; the bundle JSON was not written; pass another path for --out"
 	assert.Equal(t, "capsulectl: "+want+"\n", stderr)
 	assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
+	page, err := os.ReadFile(same)
+	require.NoError(t, err)
+	assert.Contains(t, string(page), "<html", "the page is what was written there")
 	same = filepath.Join(dir, "same-disclosed")
 	code, _, stderr = runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", same, "--out", same)
 	assert.Equal(t, 2, code)
-	assert.Equal(t, "capsulectl: --out "+same+" appeared while this command ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another\n", stderr)
+	assert.Equal(t, "capsulectl: --out "+same+" is the file --html just wrote the page to; the bundle JSON was not written, but this disclosure is already on record; running it again records a second one; pass another path for --out\n", stderr)
 	assert.Len(t, d.logIDs(), entries+1, "the message says the disclosure is on record")
 
 	// A file name with a newline or an escape is shown escaped: one line.
@@ -132,15 +135,15 @@ func TestExistingOutputNamesOnlyTheRefusedLink(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "b.json")
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
-	err := existingOutput("--out", path, false, AtomicFile(path, []byte("y"), false))
+	err := existingOutput("--out", path, "", false, AtomicFile(path, []byte("y"), false))
 	assert.Equal(t, 2, ExitCode(err))
 	assert.Equal(t, "--out "+path+" appeared while this command ran; nothing was overwritten; pass another path", SafeError(err))
 
-	err = existingOutput("--out", path, true, AtomicFile(path, []byte("y"), false))
-	assert.Equal(t, "--out "+path+" appeared while this command ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another", SafeError(err))
+	err = existingOutput("--out", path, "", true, AtomicFile(path, []byte("y"), false))
+	assert.Equal(t, "--out "+path+" appeared while this command ran; nothing was overwritten, but this disclosure is already on record; running it again records a second one", SafeError(err))
 
 	other := &os.PathError{Op: "mkdir", Path: dir, Err: os.ErrExist}
-	assert.Same(t, error(other), existingOutput("--out", path, true, other))
+	assert.Same(t, error(other), existingOutput("--out", path, "", true, other))
 }
 
 // An input refusal names the input or profile setting at fault without the
@@ -151,7 +154,7 @@ func TestInputRefusalLeadsWithItsCause(t *testing.T) {
 	t.Setenv("CAPSULECTL_PLUGIN_API", "")
 	code, out, stderr := runCapsulectl(t, "get")
 	assert.Equal(t, 2, code)
-	want := "capsulectl get needs --profile NAME (see `capsulectl profile list`)"
+	want := "get needs --profile NAME (see `capsulectl profile list`)"
 	assert.Equal(t, "capsulectl: "+want+"\n", stderr)
 	obj := printedErrorObject(t, out)
 	assert.Equal(t, want, obj["error"])

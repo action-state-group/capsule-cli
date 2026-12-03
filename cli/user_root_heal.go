@@ -320,7 +320,7 @@ func forwardCadence(c *cobra.Command, args []string) error {
 	}
 	name := selectedProfileName(c, args)
 	if name == "" {
-		return InputError(c.CommandPath() + " needs --profile NAME (see `capsulectl profile list`)")
+		return InputError(refusedCommand(c) + " needs --profile NAME (see `capsulectl profile list`)")
 	}
 	p, err := LoadProfile(name)
 	if err != nil {

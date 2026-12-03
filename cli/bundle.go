@@ -708,7 +708,7 @@ func bundleCommands() []*cobra.Command {
 					return err
 				}
 				if err = AtomicFile(htmlPath, []byte(page), false); err != nil {
-					return existingOutput("--html", htmlPath, recorded, err)
+					return existingOutput("--html", htmlPath, "", recorded, err)
 				}
 			}
 			if encoded == nil {
@@ -717,7 +717,12 @@ func bundleCommands() []*cobra.Command {
 				}
 			}
 			if out != "" {
-				return errors.Join(existingOutput("--out", out, recorded, AtomicFile(out, encoded, false)), pageErr)
+				// The page, when one was written, is named if it took --out's file.
+				page := ""
+				if htmlPath != "" && pageErr == nil {
+					page = htmlPath
+				}
+				return errors.Join(existingOutput("--out", out, page, recorded, AtomicFile(out, encoded, false)), pageErr)
 			}
 			_, err = c.OutOrStdout().Write(append(encoded, '\n'))
 			return errors.Join(err, pageErr)
@@ -778,18 +783,32 @@ func refuseExisting(flag, path string) error {
 
 // existingOutput names a create-only output file that appeared after the
 // check before the build, for the link that refused it: another process
-// made it, or this command's own --html under the same name. Any other error,
-// such as one making the file's directory, is returned as it is. recorded
-// says the disclosure is already on record, so a repeat would record another.
-func existingOutput(flag, path string, recorded bool, err error) error {
+// made it, or this command's own page (page, the --html path it wrote) under
+// the same name. Any other error, such as one making the file's directory,
+// is returned as it is. recorded says the disclosure is already on record.
+func existingOutput(flag, path, page string, recorded bool, err error) error {
 	var link *os.LinkError
 	if !errors.As(err, &link) || link.New != path || !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	onRecord := ""
 	if recorded {
-		return Hint(ErrInput, fmt.Sprintf("%s %s appeared while this command ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another", flag, shownPath(path)))
+		onRecord = ", but this disclosure is already on record; running it again records a second one"
+	}
+	if page != "" && sameFile(page, path) {
+		return Hint(ErrInput, fmt.Sprintf("%s %s is the file --html just wrote the page to; the bundle JSON was not written%s; pass another path for %s", flag, shownPath(path), onRecord, flag))
+	}
+	if recorded {
+		return Hint(ErrInput, fmt.Sprintf("%s %s appeared while this command ran; nothing was overwritten%s", flag, shownPath(path), onRecord))
 	}
 	return Hint(ErrInput, fmt.Sprintf("%s %s appeared while this command ran; nothing was overwritten; pass another path", flag, shownPath(path)))
+}
+
+// sameFile reports whether a and b name one existing file, through any alias.
+func sameFile(a, b string) bool {
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
 // shownPath is a caller's path as an output refusal shows it: as typed, or

@@ -64,7 +64,7 @@ func DecodeJSONPreserveNumbers(label string, raw []byte, v any) error {
 
 func twoArgs(c *cobra.Command, args []string) error {
 	if len(args) != 2 {
-		return InputError(fmt.Sprintf("%s takes exactly two positional arguments (got %d): %s", c.CommandPath(), len(args), c.Use))
+		return InputError(fmt.Sprintf("%s takes exactly two positional arguments (got %d): %s", refusedCommand(c), len(args), c.Use))
 	}
 	return nil
 }
