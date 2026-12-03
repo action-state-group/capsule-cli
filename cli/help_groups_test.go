@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -153,8 +154,9 @@ func leaf(name, group string, hidden bool) *cobra.Command {
 	return &cobra.Command{Use: name, Short: name, GroupID: group, Hidden: hidden, RunE: func(*cobra.Command, []string) error { return nil }}
 }
 
-func TestAPluginGroupsItsSubcommandsThroughNewPluginCommand(t *testing.T) {
-	t.Cleanup(func() { runningPlugin = "" })
+// ledgerPlugin builds a fresh plugin tree each call: grouping writes GroupID
+// and groups into the commands it is given.
+func ledgerPlugin() *cobra.Command {
 	ledger := &cobra.Command{Use: "ledger", Short: "ledger"}
 	ledger.AddCommand(
 		leaf("history", groupShow, false),
@@ -162,20 +164,37 @@ func TestAPluginGroupsItsSubcommandsThroughNewPluginCommand(t *testing.T) {
 		leaf("open", "", false),          // no group: Expert
 		leaf("audit", groupVerify, true), // hidden and alone in Verify: no heading
 	)
-	root := NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t"}, ledger)
-	sections := helpSections(t, runHelp(t, root, "ledger"))
+	ledger.InitDefaultHelpCmd() // an initialized help child is listed under Expert
+	return NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t", Subcommands: []string{"history"}}, ledger)
+}
+
+func TestAPluginGroupsItsSubcommandsThroughNewPluginCommand(t *testing.T) {
+	oldRunning := runningPlugin
+	t.Cleanup(func() { runningPlugin = oldRunning })
+	sections := helpSections(t, runHelp(t, ledgerPlugin(), "ledger"))
 	assert.Equal(t, []helpSection{
 		{"Ask:", []string{"request"}},
 		{"Show:", []string{"history"}},
-		{"Expert:", []string{"open"}},
+		{"Expert:", []string{"help", "open"}},
 	}, sections)
 
 	// The plugin's root help keeps the core grouping, with its own command under Expert.
-	rootSections := helpSections(t, runHelp(t, NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t"}, ledger)))
+	rootSections := helpSections(t, runHelp(t, ledgerPlugin()))
 	require.NotEmpty(t, rootSections)
 	assert.Equal(t, "Expert:", rootSections[len(rootSections)-1].Title)
 	assert.Contains(t, rootSections[len(rootSections)-1].Commands, "ledger")
 	assertEachOnce(t, rootSections)
+
+	// A grouped plugin still answers the handshake, so discovery finds it.
+	root := ledgerPlugin()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"cli-plugin-metadata"})
+	require.NoError(t, root.ExecuteContext(t.Context()))
+	var info pluginInfo
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &info), buf.String())
+	assert.Equal(t, "ledger", info.Name)
+	assert.Equal(t, []string{"history"}, info.Subcommands)
 }
 
 func TestAHiddenChildAloneInTheDefaultGroupAddsNoHeading(t *testing.T) {
@@ -183,6 +202,16 @@ func TestAHiddenChildAloneInTheDefaultGroupAddsNoHeading(t *testing.T) {
 	parent.AddCommand(leaf("history", groupShow, false), leaf("internal", "", true))
 	out := runHelp(t, NewCommandWith(parent), "ledger")
 	assert.Equal(t, []helpSection{{"Show:", []string{"history"}}}, helpSections(t, out), out)
+}
+
+// An initialized help child, which cobra lists though it is not an
+// available command, keeps Expert when it is alone there.
+func TestAnInitializedHelpChildAloneUnderExpertIsListed(t *testing.T) {
+	parent := &cobra.Command{Use: "ledger", Short: "ledger"}
+	parent.AddCommand(leaf("history", groupShow, false))
+	parent.InitDefaultHelpCmd()
+	out := runHelp(t, NewCommandWith(parent), "ledger")
+	assert.Equal(t, []helpSection{{"Show:", []string{"history"}}, {"Expert:", []string{"help"}}}, helpSections(t, out), out)
 }
 
 func TestCallerGroupsWinOverTheCoreMap(t *testing.T) {

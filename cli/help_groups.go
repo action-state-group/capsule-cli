@@ -123,7 +123,9 @@ func groupChildren(parent *cobra.Command, path string, isRoot bool) {
 		if child.GroupID == "" {
 			child.GroupID = groupExpert
 		}
-		if child.IsAvailableCommand() {
+		// cobra's help template lists `help` though IsAvailableCommand
+		// leaves it out.
+		if child.IsAvailableCommand() || child.Name() == "help" {
 			visible[child.GroupID] = true
 		}
 	}

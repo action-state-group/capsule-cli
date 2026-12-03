@@ -392,10 +392,16 @@ argument, so the plugin prints that help itself, and the handshake's
 A Go plugin built on `cli.NewPluginCommand` groups its subcommands the same way
 by setting Cobra's own `GroupID` field on each one to `check`, `record`, `ask`,
 `verify`, `show` or `expert`; it does not call `AddGroup`. `NewPluginCommand`
-adds the headings that have a visible member, in that order, and puts any
-subcommand without a `GroupID` under Expert. A parent whose subcommands carry
-no `GroupID` keeps Cobra's plain list, and a parent on which the plugin called
-`AddGroup` itself is left exactly as the plugin set it. Group each command by
+adds the headings that have a visible member, in that order. A subcommand's
+group is decided in this order: a parent on which the plugin called `AddGroup`
+itself, before passing it in, is left exactly as the plugin set it; otherwise
+a subcommand's own `GroupID` wins; a command that replaces or is grafted onto a
+core path (`GraftCommand`) without one takes that core command's group (a
+grafted `cll append` stays under Record); and any other subcommand of a parent
+that has a grouped subcommand goes under Expert. A parent none of whose
+subcommands has a group keeps Cobra's plain list. Do not call `AddGroup` on a
+core command, such as one reached on the tree `NewPluginCommand` returns: the
+core has already added its headings there, and Cobra would list them twice. Group each command by
 what a person does with it: a command whose subcommands serve several verbs
 goes under Expert, and its own help is grouped by its subcommands.
 
