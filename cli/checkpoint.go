@@ -13,6 +13,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -231,7 +232,7 @@ func WitnessFailureBody(status int) string {
 
 // witnessAnswered reads the answered HTTP status from a delivery's recorded
 // error (safeSubmitter keeps it, never the response body).
-var witnessAnswered = regexp.MustCompile(`answered HTTP (\d{3})`)
+var witnessAnswered = regexp.MustCompile(`answered HTTP (\d{3})\b`)
 
 // answeredStatus is the HTTP status a delivery's recorded error says came
 // back, or "" when it records none.
@@ -240,6 +241,39 @@ func answeredStatus(state cll.WitnessState) string {
 		return m[1]
 	}
 	return ""
+}
+
+// WitnessAnsweredStatus is the HTTP status a delivery's recorded error says
+// came back (rows stored before capsule-cli#335 included), or 0 when it
+// records none: a delivery not yet sent, one that did not reach the witness
+// or timed out, or one without an error. The answer may come from a network
+// gate on this host rather than the witness: a 403 is read either way
+// (capsule-cli#335). Hosts read it instead of parsing the pending text
+// (capsule-cli#703).
+func WitnessAnsweredStatus(state cll.WitnessState) int {
+	n, e := strconv.Atoi(answeredStatus(state))
+	if e != nil || n < 100 || n > 599 {
+		return 0
+	}
+	return n
+}
+
+// WitnessNotRetried reports a delivery without a receipt that is never sent
+// again: failed for good after any re-arm and re-anchor (failedForGood), or
+// re-anchored, so later checkpoints may be delivered without it. It says
+// only whether this row is sent again, not whether a later one was. This is
+// the delivery's effective finality, not the stored Permanent flag, which is
+// also set on a 403 a build before capsule-cli#335 stored and on a first
+// continuity refusal (409), both sent again (RearmRefused). Hosts read it
+// instead of the "not retried" text (capsule-cli#703).
+func WitnessNotRetried(state cll.WitnessState) bool {
+	return state.Receipt == nil && (reanchored(state) || failedForGood(state))
+}
+
+// failedForGood reports a delivery stored as failed for good that neither a
+// re-arm nor a re-anchor will send again.
+func failedForGood(state cll.WitnessState) bool {
+	return state.Permanent && !rearmable(state) && !reanchorDue(state)
 }
 
 // witnessRearmed marks a delivery re-armed after a continuity refusal
@@ -652,7 +686,7 @@ func witnessResult(endpoint string, state cll.WitnessState) map[string]any {
 	switch {
 	case reanchored(state):
 		status = "re-anchored"
-	case state.Permanent && !rearmable(state) && !reanchorDue(state):
+	case failedForGood(state):
 		status = "failed"
 	}
 	if state.Receipt != nil {
@@ -861,7 +895,7 @@ func deliveryOutcome(state cll.WitnessState) error {
 	switch {
 	case state.Receipt != nil, reanchored(state):
 		return nil
-	case state.Permanent && !rearmable(state) && !reanchorDue(state):
+	case failedForGood(state):
 		return errors.New("checkpoint delivery permanently failed")
 	}
 	return ErrPending
