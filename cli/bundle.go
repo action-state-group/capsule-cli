@@ -8,9 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/action-state-group/capsule-viewer/go/emitter"
 	"github.com/action-state-group/capsule-viewer/go/pageruntime"
@@ -576,6 +581,21 @@ func bundleCommands() []*cobra.Command {
 			if htmlPath != "" && permalink {
 				return InputError("--html writes a page holding the bundle; a permalink carries the bundle in its link. Use `bundle --html FILE` or `disclose --html FILE` for a page")
 			}
+			// An --out file that already exists is refused before anything is
+			// built or put on record, so a repeat with another path records no
+			// second disclosure. --html is checked once the page gate passes
+			// (below): a refused page is never written, so its path does not
+			// matter then.
+			out, _ := c.Flags().GetString("out")
+			if err := refuseExisting("--out", out); err != nil {
+				return err
+			}
+			// Both flags naming one path can never both be written. Other
+			// names for one file (a link, ./x and x) reach the --out write,
+			// which says the page is there (existingOutput).
+			if htmlPath != "" && out != "" && filepath.Clean(htmlPath) == filepath.Clean(out) {
+				return Hint(ErrInput, fmt.Sprintf("--out and --html both name %s; nothing was written or recorded; give them different paths", shownPath(out)))
+			}
 			profile, err := Selected(c)
 			if err != nil {
 				return err
@@ -638,12 +658,22 @@ func bundleCommands() []*cobra.Command {
 				if profile.HasPluginLog() {
 					pageErr = errJSONLPage
 				} else {
-					pageErr = PageGate(value)
+					pageErr = bundlePageGate(value)
 				}
 				if pageErr != nil && use == "disclose" {
 					return pageErr
 				}
+				// A plugin's log (target.Owned) always refuses the page, so
+				// nothing is on record yet when this runs.
+				if pageErr == nil {
+					if err := refuseExisting("--html", htmlPath); err != nil {
+						return err
+					}
+				}
 			}
+			// A disclose, and any bundle a plugin's log builds, is on record
+			// before its files are written.
+			recorded := use == "disclose" || target.Owned != nil
 			if use == "disclose" && target.Owned == nil {
 				// Every disclose act goes on record: sealed as a capsule and
 				// appended before the bundle is emitted, not merely alongside it.
@@ -685,17 +715,21 @@ func bundleCommands() []*cobra.Command {
 					return err
 				}
 				if err = AtomicFile(htmlPath, []byte(page), false); err != nil {
-					return err
+					return existingOutput("--html", htmlPath, "", recorded, err)
 				}
 			}
-			out, _ := c.Flags().GetString("out")
 			if encoded == nil {
 				if encoded, err = json.Marshal(value); err != nil {
 					return err
 				}
 			}
 			if out != "" {
-				return errors.Join(AtomicFile(out, encoded, false), pageErr)
+				// The page, when one was written, is named if it took --out's file.
+				page := ""
+				if htmlPath != "" && pageErr == nil {
+					page = htmlPath
+				}
+				return errors.Join(existingOutput("--out", out, page, recorded, AtomicFile(out, encoded, false)), pageErr)
 			}
 			_, err = c.OutOrStdout().Write(append(encoded, '\n'))
 			return errors.Join(err, pageErr)
@@ -739,3 +773,63 @@ func bundleCommands() []*cobra.Command {
 // book profile's own capsule is its record), or, for a capsule an older
 // capsulectl wrapped, the capsule the record's first payload carries.
 const InputOriginalsExtension = "capsulectl/agent-input-originals/v1"
+
+// bundlePageGate is PageGate, as bundle and disclose call it; a test makes
+// it refuse to reach the paths that follow a refused page.
+var bundlePageGate = PageGate
+
+// refuseExisting refuses a create-only output path that already exists,
+// naming it and the fix. The path is shown escaped when it holds a character
+// a terminal would act on.
+func refuseExisting(flag, path string) error {
+	if _, err := os.Lstat(path); path != "" && err == nil {
+		return Hint(ErrInput, fmt.Sprintf("%s %s already exists; nothing was written or recorded; move it or pass another path", flag, shownPath(path)))
+	}
+	return nil
+}
+
+// existingOutput names a create-only output file that appeared after the
+// check before the build, for the link that refused it: another process
+// made it, or this command's own page (page, the --html path it wrote) under
+// the same name. Any other error, such as one making the file's directory,
+// is returned as it is. recorded says the disclosure is already on record.
+func existingOutput(flag, path, page string, recorded bool, err error) error {
+	var link *os.LinkError
+	if !errors.As(err, &link) || link.New != path || !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	onRecord := ""
+	if recorded {
+		onRecord = ", but this disclosure is already on record; running it again records a second one"
+	}
+	if page != "" && sameFile(page, path) {
+		return Hint(ErrInput, fmt.Sprintf("%s %s is where --html just wrote the page; the bundle JSON was not written%s; pass another path for %s", flag, shownPath(path), onRecord, flag))
+	}
+	if recorded {
+		return Hint(ErrInput, fmt.Sprintf("%s %s appeared while this command ran; nothing was overwritten%s", flag, shownPath(path), onRecord))
+	}
+	return Hint(ErrInput, fmt.Sprintf("%s %s appeared while this command ran; nothing was overwritten; pass another path", flag, shownPath(path)))
+}
+
+// sameFile reports whether a and b name one existing file, through any alias.
+func sameFile(a, b string) bool {
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
+}
+
+// shownPath is a caller's path as an output refusal shows it: as typed, or
+// Go-quoted when it is not UTF-8 (which JSON would change) or holds a control
+// or non-printable character, so a file name cannot forge a second
+// diagnostic line or drive the terminal, and stderr and JSON agree.
+func shownPath(path string) string {
+	if !utf8.ValidString(path) {
+		return strconv.Quote(path)
+	}
+	for _, r := range path {
+		if !unicode.IsPrint(r) {
+			return strconv.Quote(path)
+		}
+	}
+	return path
+}

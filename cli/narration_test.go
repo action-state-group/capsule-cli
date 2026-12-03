@@ -469,13 +469,13 @@ func TestTheErrorObjectSpeaksOnlyWhenNothingWasPrinted(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := exitTo(&stdout, &stderr, cmd, InputError("--deal is required"), "capsulectl-deal")
 	assert.Equal(t, 2, code)
-	assert.Equal(t, "capsulectl-deal: invalid input or profile configuration: --deal is required\n", stderr.String(), "the stderr line is unchanged")
+	assert.Equal(t, "capsulectl-deal: --deal is required\n", stderr.String(), "the stderr line names the refused input, with no class prefix")
 	var obj map[string]any
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &obj))
 	assert.Equal(t, "error", obj["voice"])
 	assert.Equal(t, true, obj["hold"])
 	assert.Equal(t, "capsule-cli-result/v1", obj["spec_version"])
-	assert.Equal(t, "invalid input or profile configuration: --deal is required", obj["error"], "the hint is for the agent, in error")
+	assert.Equal(t, "--deal is required", obj["error"], "the hint is for the agent, in error")
 	w := BuiltinWording()
 	assert.Equal(t, w.Entries["say.error.before"]+"\n"+w.Entries["say.error.cause.input"], obj["say"])
 	AssertPlainWords(t, "error say", obj["say"].(string))
@@ -663,7 +663,7 @@ func TestRunWritesOneObjectAtMost(t *testing.T) {
 
 	out, errLine, code := run(t, func(*cobra.Command) error { return InputError("--deal is required") })
 	assert.Equal(t, 2, code)
-	assert.Equal(t, "capsulectl: invalid input or profile configuration: --deal is required\n", errLine)
+	assert.Equal(t, "capsulectl: --deal is required\n", errLine)
 	var obj map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &obj), out)
 	assert.Equal(t, "error", obj["voice"])

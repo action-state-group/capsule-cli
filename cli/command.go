@@ -87,7 +87,7 @@ func selectedProfile(c *cobra.Command) (Profile, error) {
 		name = inheritedProfile()
 	}
 	if name == "" {
-		return Profile{}, InputError(c.CommandPath() + " needs --profile NAME (see `capsulectl profile list`)")
+		return Profile{}, InputError(refusedCommand(c) + " needs --profile NAME (see `capsulectl profile list`)")
 	}
 	p, err := LoadProfile(name)
 	if err != nil {
@@ -142,13 +142,13 @@ func flagError(c *cobra.Command, err error) error {
 	msg := err.Error()
 	switch {
 	case flagUnknown.MatchString(msg):
-		return InputError(fmt.Sprintf("%s has no flag %s; see --help", c.CommandPath(), flagUnknown.FindStringSubmatch(msg)[1]))
+		return InputError(fmt.Sprintf("%s has no flag %s; see --help", refusedCommand(c), flagUnknown.FindStringSubmatch(msg)[1]))
 	case flagNoValue.MatchString(msg):
 		return InputError(fmt.Sprintf("flag %s needs a value", flagNoValue.FindStringSubmatch(msg)[1]))
 	case flagBadValue.MatchString(msg):
 		return InputError(fmt.Sprintf("flag %s has a value of the wrong type; see --help for what it takes", flagBadValue.FindStringSubmatch(msg)[1]))
 	default:
-		return InputError(c.CommandPath() + ": a flag could not be parsed; see --help")
+		return InputError(refusedCommand(c) + ": a flag could not be parsed; see --help")
 	}
 }
 
@@ -219,7 +219,8 @@ func InputError(reason string) error { return Hint(ErrInput, reason) }
 
 // hintError is an error whose message tells the operator what to do next.
 // It holds no secret -- no key, credential, DSN or record content -- so
-// SafeError prints it after its class instead of the class alone.
+// SafeError prints it instead of the class alone (an input hint without the
+// class text, which names nothing).
 type hintError struct {
 	class   error
 	message string
@@ -232,15 +233,25 @@ func (h *hintError) Unwrap() error { return h.class }
 // or ErrConflict), which still decides the exit code.
 func Hint(class error, message string) error { return &hintError{class: class, message: message} }
 
+// refusedCommand names c in a refusal: its path below the root, since the
+// error line already starts with the program's name ("capsulectl: get needs
+// ..."). The root itself keeps its name.
+func refusedCommand(c *cobra.Command) string {
+	if !c.HasParent() {
+		return c.CommandPath()
+	}
+	return strings.TrimPrefix(c.CommandPath(), c.Root().Name()+" ")
+}
+
 func NoArgs(c *cobra.Command, args []string) error {
 	if len(args) != 0 {
-		return InputError(fmt.Sprintf("%s takes no positional arguments (got %d); every input is a --flag, see --help", c.CommandPath(), len(args)))
+		return InputError(fmt.Sprintf("%s takes no positional arguments (got %d); every input is a --flag, see --help", refusedCommand(c), len(args)))
 	}
 	return nil
 }
 func OneArg(c *cobra.Command, args []string) error {
 	if len(args) != 1 {
-		return InputError(fmt.Sprintf("%s takes exactly one positional argument (got %d): %s", c.CommandPath(), len(args), c.Use))
+		return InputError(fmt.Sprintf("%s takes exactly one positional argument (got %d): %s", refusedCommand(c), len(args), c.Use))
 	}
 	return nil
 }
@@ -282,7 +293,12 @@ func SafeError(err error) string {
 	var hintErr *hintError
 	switch {
 	case errors.As(err, &hintErr):
-		// Written to be shown: the class, then what to do about it.
+		// Written to be shown. An input refusal's hint names the input or
+		// profile setting at fault, so it stands alone (the exit code
+		// already says the class); another class leads with the class.
+		if errors.Is(hintErr.class, ErrInput) {
+			return hintErr.message
+		}
 		return hintErr.class.Error() + ": " + hintErr.message
 	case errors.As(err, &fileErr):
 		// The path is caller-supplied via a flag, so surfacing it discloses

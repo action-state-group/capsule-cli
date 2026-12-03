@@ -17,7 +17,7 @@ func TestServiceIDNamesMissingWitnessKey(t *testing.T) {
 	p.Checkpoint.Endpoint = "https://witness.example/checkpoints"
 	_, err := ServiceID(p)
 	require.ErrorIs(t, err, ErrInput)
-	assert.Equal(t, ErrInput.Error()+": checkpoint.public_key is required when checkpoint.endpoint is set: "+witnessKeyFix, SafeError(err))
+	assert.Equal(t, "checkpoint.public_key is required when checkpoint.endpoint is set: "+witnessKeyFix, SafeError(err))
 	assert.Equal(t, 2, ExitCode(err))
 
 	p.Checkpoint.PublicKey = "not-hex"

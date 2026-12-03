@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -44,7 +45,9 @@ func TestInputErrorsNameTheProblem(t *testing.T) {
 			assert.Equal(t, 2, ExitCode(err))
 			msg := SafeError(err)
 			assert.NotEqual(t, ErrInput.Error(), msg, "the refusal must name the field, flag or file at fault")
-			assert.True(t, strings.HasPrefix(msg, ErrInput.Error()+": "), msg)
+			var hint *hintError
+			require.True(t, errors.As(err, &hint), "the refusal is a hint: %s", msg)
+			assert.Equal(t, hint.message, msg, "the hint is shown alone, with no class before it")
 		})
 	}
 	t.Run("JSON input", func(t *testing.T) { jsonInputErrorCases(t, p) })

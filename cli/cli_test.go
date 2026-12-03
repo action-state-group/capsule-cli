@@ -515,12 +515,12 @@ func TestInputExitCodesAreDistinctAndRedacted(t *testing.T) {
 	_, e := invoke(t, "", "get")
 	require.Error(t, e)
 	assert.Equal(t, 2, ExitCode(e))
-	assert.Equal(t, "invalid input or profile configuration: capsulectl get needs --profile NAME (see `capsulectl profile list`)", SafeError(e))
+	assert.Equal(t, "get needs --profile NAME (see `capsulectl profile list`)", SafeError(e))
 	_, e = invoke(t, "", "get", "--mysql-password", "do-not-print-me")
 	require.Error(t, e)
 	assert.Equal(t, 2, ExitCode(e))
 	assert.NotContains(t, SafeError(e), "do-not-print-me")
-	assert.Equal(t, "invalid input or profile configuration: capsulectl get has no flag --mysql-password; see --help", SafeError(e))
+	assert.Equal(t, "get has no flag --mysql-password; see --help", SafeError(e))
 	_, e = invoke(t, "", "cll", "list", "--limit", "do-not-print-me")
 	require.Error(t, e)
 	assert.NotContains(t, SafeError(e), "do-not-print-me", "a mistyped value may be a secret: only the flag is named")
@@ -610,21 +610,27 @@ func TestCheckpointHexKeyCaseIsNotDifferentIdentity(t *testing.T) {
 	assert.Equal(t, a, b)
 }
 
+// runCapsulectl runs the whole path the binary's main takes (cli.Run): the
+// exit code, what went to stdout (a result, or the error object) and stderr.
+func runCapsulectl(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	oldArgs := os.Args
+	os.Args = append([]string{"capsulectl"}, args...)
+	defer func() { os.Args = oldArgs }()
+	root := NewCommand()
+	root.SetArgs(args)
+	var stderr bytes.Buffer
+	f, e := os.CreateTemp(t.TempDir(), "out")
+	require.NoError(t, e)
+	t.Cleanup(func() { _ = f.Close() })
+	code := runTo(t.Context(), root, "capsulectl", f, &stderr)
+	b, e := os.ReadFile(f.Name())
+	require.NoError(t, e)
+	return code, string(b), stderr.String()
+}
+
 func TestUnknownCommandIsSpecificAndValueFree(t *testing.T) {
-	run := func(args ...string) (int, string, string) {
-		oldArgs := os.Args
-		os.Args = append([]string{"capsulectl"}, args...)
-		defer func() { os.Args = oldArgs }()
-		root := NewCommand()
-		root.SetArgs(args)
-		var stderr bytes.Buffer
-		f, e := os.CreateTemp(t.TempDir(), "out")
-		require.NoError(t, e)
-		code := runTo(t.Context(), root, "capsulectl", f, &stderr)
-		b, e := os.ReadFile(f.Name())
-		require.NoError(t, e)
-		return code, string(b), stderr.String()
-	}
+	run := func(args ...string) (int, string, string) { return runCapsulectl(t, args...) }
 	code, out, errOut := run("version")
 	assert.Equal(t, 2, code)
 	assert.Contains(t, errOut+out, `unknown command "version"`)
