@@ -18,7 +18,7 @@ var publicKeyHexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // settlementCommands is `capsulectl settlement`: the settlement leg records of
 // draft-mih-agent-settlement-records-00, read and checked offline.
 func settlementCommands() *cobra.Command {
-	group := &cobra.Command{Use: "settlement", Short: "Check settlement leg records and derive their payment and delivery states"}
+	group := &cobra.Command{Use: "settlement", Short: "Verify settlement leg records offline and derive their payment and delivery states"}
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Verify settlement leg records offline and derive each settlement's payment and delivery state",
