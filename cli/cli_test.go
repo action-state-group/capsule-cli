@@ -12,6 +12,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -452,9 +453,32 @@ func TestKeyGenerateRefusesToClobber(t *testing.T) {
 	_, e = invoke(t, "", "key", "generate", "--output", path)
 	require.ErrorIs(t, e, ErrInput)
 	assert.Equal(t, 2, ExitCode(e))
+	// The refusal names the path as typed, so a person with several seed
+	// files can tell which one was refused.
+	assert.Equal(t, "signing key output path already exists: "+path, SafeError(e))
 	after, e := os.ReadFile(path)
 	require.NoError(t, e)
 	assert.Equal(t, before, after)
+}
+
+func TestKeyGenerateRefusalQuotesAControlCharacterPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "k\tseed")
+	require.NoError(t, os.WriteFile(path, []byte("existing"), 0o600))
+	_, e := invoke(t, "", "key", "generate", "--output", path)
+	require.ErrorIs(t, e, ErrInput)
+	assert.Equal(t, 2, ExitCode(e))
+	assert.Equal(t, "signing key output path already exists: "+strconv.Quote(path), SafeError(e))
+	after, e := os.ReadFile(path)
+	require.NoError(t, e)
+	assert.Equal(t, []byte("existing"), after)
+}
+
+func TestKeyGenerateOtherCreateFailureKeepsItsRefusal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing-dir", "k.ed25519")
+	_, e := invoke(t, "", "key", "generate", "--output", path)
+	require.ErrorIs(t, e, ErrInput)
+	assert.Equal(t, 2, ExitCode(e))
+	assert.Equal(t, "cannot create signing key file (it must not already exist)", SafeError(e))
 }
 
 func TestKeyShowPublicDerivesFromSeedFile(t *testing.T) {

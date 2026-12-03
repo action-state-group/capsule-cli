@@ -35,6 +35,12 @@ func keyCommands() *cobra.Command {
 		// O_EXCL: never clobber an existing signing key, and guarantee the seed
 		// is created owner-only (0600 applies only on create).
 		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(e, os.ErrExist) {
+			// "path", not "file": O_EXCL also refuses a directory or a dangling
+			// symlink there. Named as typed, so a person with several seed files
+			// sees which one was refused.
+			return InputError("signing key output path already exists: " + shownPath(path))
+		}
 		if e != nil {
 			return InputError("cannot create signing key file (it must not already exist)")
 		}
