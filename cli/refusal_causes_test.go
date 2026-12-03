@@ -100,20 +100,37 @@ func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
 
 	// --html and --out naming one file, through an alias too: the page is
 	// written, then the JSON's own write says so and what is on record.
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink(".", link))
 	same := filepath.Join(dir, "same")
-	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", same, "--out", filepath.Join(dir, ".", "x", "..", "same"))
+	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", same, "--out", filepath.Join(link, "same"))
 	assert.Equal(t, 2, code)
-	want := "--out " + filepath.Join(dir, ".", "x", "..", "same") + " is the file --html just wrote the page to; the bundle JSON was not written; pass another path for --out"
+	want := "--out " + filepath.Join(link, "same") + " is where --html just wrote the page; the bundle JSON was not written; pass another path for --out"
 	assert.Equal(t, "capsulectl: "+want+"\n", stderr)
 	assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
 	page, err := os.ReadFile(same)
 	require.NoError(t, err)
 	assert.Contains(t, string(page), "<html", "the page is what was written there")
-	same = filepath.Join(dir, "same-disclosed")
-	code, _, stderr = runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", same, "--out", same)
+	// Through a link, after a disclose: the disclosure is on record.
+	page2 := filepath.Join(dir, "same-disclosed")
+	code, _, stderr = runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", page2, "--out", filepath.Join(link, "same-disclosed"))
 	assert.Equal(t, 2, code)
-	assert.Equal(t, "capsulectl: --out "+same+" is the file --html just wrote the page to; the bundle JSON was not written, but this disclosure is already on record; running it again records a second one; pass another path for --out\n", stderr)
+	assert.Equal(t, "capsulectl: --out "+filepath.Join(link, "same-disclosed")+" is where --html just wrote the page; the bundle JSON was not written, but this disclosure is already on record; running it again records a second one; pass another path for --out\n", stderr)
 	assert.Len(t, d.logIDs(), entries+1, "the message says the disclosure is on record")
+
+	// The same path in both flags is refused before anything runs, page
+	// refused or not.
+	for _, verb := range []string{"bundle", "disclose"} {
+		both := filepath.Join(dir, verb+"-both")
+		spelled := dir + "/./" + verb + "-both"
+		code, stdout, stderr = runCapsulectl(t, verb, "--profile", "rep", "--root", root, "--html", both, "--out", spelled)
+		assert.Equal(t, 2, code)
+		want = "--out and --html both name " + spelled + "; nothing was written or recorded; give them different paths"
+		assert.Equal(t, "capsulectl: "+want+"\n", stderr)
+		assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
+		assert.NoFileExists(t, both)
+		assert.Len(t, d.logIDs(), entries+1, "no second disclosure goes on record")
+	}
 
 	// A file name with a newline or an escape is shown escaped: one line.
 	odd := filepath.Join(dir, "a\nb\x1b[31m")

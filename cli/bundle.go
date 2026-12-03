@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -589,6 +590,12 @@ func bundleCommands() []*cobra.Command {
 			if err := refuseExisting("--out", out); err != nil {
 				return err
 			}
+			// Both flags naming one path can never both be written. Other
+			// names for one file (a link, ./x and x) reach the --out write,
+			// which says the page is there (existingOutput).
+			if htmlPath != "" && out != "" && filepath.Clean(htmlPath) == filepath.Clean(out) {
+				return Hint(ErrInput, fmt.Sprintf("--out and --html both name %s; nothing was written or recorded; give them different paths", shownPath(out)))
+			}
 			profile, err := Selected(c)
 			if err != nil {
 				return err
@@ -796,7 +803,7 @@ func existingOutput(flag, path, page string, recorded bool, err error) error {
 		onRecord = ", but this disclosure is already on record; running it again records a second one"
 	}
 	if page != "" && sameFile(page, path) {
-		return Hint(ErrInput, fmt.Sprintf("%s %s is the file --html just wrote the page to; the bundle JSON was not written%s; pass another path for %s", flag, shownPath(path), onRecord, flag))
+		return Hint(ErrInput, fmt.Sprintf("%s %s is where --html just wrote the page; the bundle JSON was not written%s; pass another path for %s", flag, shownPath(path), onRecord, flag))
 	}
 	if recorded {
 		return Hint(ErrInput, fmt.Sprintf("%s %s appeared while this command ran; nothing was overwritten%s", flag, shownPath(path), onRecord))
