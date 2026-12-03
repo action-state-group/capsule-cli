@@ -1,0 +1,205 @@
+package cli
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type helpSection struct {
+	Title    string
+	Commands []string
+}
+
+// helpSections reads the command headings of a help text, in order, with the
+// command names listed under each. It reads every heading that lists
+// commands, cobra's own "Available Commands:" and "Additional Commands:"
+// included, so a command outside the verb groups shows up.
+func helpSections(t *testing.T, out string) []helpSection {
+	t.Helper()
+	var sections []helpSection
+	var current *helpSection
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case line == "":
+			current = nil
+		case !strings.HasPrefix(line, " ") && strings.HasSuffix(line, ":") && line != "Usage:" && !strings.HasSuffix(line, "Flags:"):
+			sections = append(sections, helpSection{Title: line})
+			current = &sections[len(sections)-1]
+		case current != nil && strings.HasPrefix(line, "  "):
+			current.Commands = append(current.Commands, strings.Fields(line)[0])
+		}
+	}
+	return sections
+}
+
+var coreRootRecord = []string{"emit", "publish", "result", "seal"}
+var coreRootVerify = []string{"settlement", "verify"}
+var coreRootShow = []string{"disclose", "get", "permalink", "presentation"}
+
+func coreRootExpert(extra ...string) []string {
+	names := []string{"bundle", "calibration", "cll", "commitment", "completion", "contract", "countersign",
+		"discover", "doctor", "help", "judge", "key", "mailbox", "map", "plugin", "profile", "store"}
+	names = append(names, extra...)
+	slices.Sort(names)
+	return names
+}
+
+func assertEachOnce(t *testing.T, sections []helpSection) {
+	t.Helper()
+	seen := map[string]int{}
+	for _, s := range sections {
+		for _, name := range s.Commands {
+			seen[name]++
+		}
+	}
+	for name, n := range seen {
+		assert.Equal(t, 1, n, "%s is listed once", name)
+	}
+}
+
+func TestRootHelpGroupsByVerbWithoutPlugins(t *testing.T) {
+	pluginRoot(t)
+	out, err := invoke(t, "", "--help")
+	require.NoError(t, err)
+	sections := helpSections(t, out)
+	assert.Equal(t, []helpSection{
+		{"Record:", coreRootRecord},
+		{"Verify:", coreRootVerify},
+		{"Show:", coreRootShow},
+		{"Expert:", coreRootExpert()},
+	}, sections, out)
+	assertEachOnce(t, sections)
+}
+
+func TestRootHelpGroupsDiscoveredPluginsUnderExpert(t *testing.T) {
+	root := pluginRoot(t)
+	for _, name := range []string{"book", "deal", "ledger"} {
+		writeLauncher(t, root, "capsulectl-"+name, strings.Replace(fakePlugin, `"name":"guard"`, `"name":"`+name+`"`, 1), 0o755)
+	}
+	// A launcher whose handshake is refused still answers its name.
+	writeLauncher(t, root, "capsulectl-stale", strings.Replace(strings.Replace(fakePlugin, `"name":"guard"`, `"name":"stale"`, 1), "cli-plugin/v1", "cli-plugin/v2", 1), 0o755)
+
+	out, err := invoke(t, "", "--help")
+	require.NoError(t, err)
+	sections := helpSections(t, out)
+	assert.Equal(t, []helpSection{
+		{"Record:", coreRootRecord},
+		{"Verify:", coreRootVerify},
+		{"Show:", coreRootShow},
+		{"Expert:", coreRootExpert("book", "deal", "ledger", "stale")},
+	}, sections, out)
+	assertEachOnce(t, sections)
+
+	// book, deal and ledger are the discovered plugins, not refusals.
+	c := NewCommand()
+	for _, cmd := range c.Commands() {
+		switch cmd.Name() {
+		case "book", "deal", "ledger":
+			assert.Equal(t, cmd.Name(), cmd.Annotations[pluginAnnotation])
+		case "stale":
+			assert.Empty(t, cmd.Annotations[pluginAnnotation])
+		}
+	}
+}
+
+// Every core command at the root is placed by coreHelpGroup, so a new command
+// is put under a verb or Expert on purpose, not by the Expert default.
+func TestEveryCoreRootCommandHasAHelpGroup(t *testing.T) {
+	for _, cmd := range newCommand(false, nil).Commands() {
+		if cmd.Hidden {
+			continue
+		}
+		assert.Contains(t, coreHelpGroup, cmd.Name(), "place %s in coreHelpGroup", cmd.Name())
+	}
+}
+
+func TestMixedVerbParentsGroupTheirOwnHelp(t *testing.T) {
+	pluginRoot(t)
+	cases := map[string][]helpSection{
+		"cll":         {{"Record:", []string{"append"}}, {"Verify:", []string{"verify"}}, {"Show:", []string{"list"}}, {"Expert:", []string{"checkpoint"}}},
+		"commitment":  {{"Ask:", []string{"find"}}, {"Expert:", []string{"publish"}}},
+		"countersign": {{"Ask:", []string{"request"}}, {"Verify:", []string{"verify"}}},
+		"mailbox":     {{"Ask:", []string{"ask", "inbox", "poll", "reply"}}, {"Expert:", []string{"key"}}},
+		// A parent of one verb keeps cobra's plain list.
+		"result":  {{"Available Commands:", []string{"build"}}},
+		"profile": {{"Available Commands:", []string{"create", "list", "retire", "show", "update"}}},
+	}
+	for parent, want := range cases {
+		t.Run(parent, func(t *testing.T) {
+			out, err := invoke(t, "", parent, "--help")
+			require.NoError(t, err)
+			assert.Equal(t, want, helpSections(t, out), out)
+		})
+	}
+}
+
+func runHelp(t *testing.T, root *cobra.Command, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append(args, "--help"))
+	require.NoError(t, root.ExecuteContext(t.Context()))
+	return out.String()
+}
+
+func leaf(name, group string, hidden bool) *cobra.Command {
+	return &cobra.Command{Use: name, Short: name, GroupID: group, Hidden: hidden, RunE: func(*cobra.Command, []string) error { return nil }}
+}
+
+func TestAPluginGroupsItsSubcommandsThroughNewPluginCommand(t *testing.T) {
+	t.Cleanup(func() { runningPlugin = "" })
+	ledger := &cobra.Command{Use: "ledger", Short: "ledger"}
+	ledger.AddCommand(
+		leaf("history", groupShow, false),
+		leaf("request", groupAsk, false),
+		leaf("open", "", false),          // no group: Expert
+		leaf("audit", groupVerify, true), // hidden and alone in Verify: no heading
+	)
+	root := NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t"}, ledger)
+	sections := helpSections(t, runHelp(t, root, "ledger"))
+	assert.Equal(t, []helpSection{
+		{"Ask:", []string{"request"}},
+		{"Show:", []string{"history"}},
+		{"Expert:", []string{"open"}},
+	}, sections)
+
+	// The plugin's root help keeps the core grouping, with its own command under Expert.
+	rootSections := helpSections(t, runHelp(t, NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t"}, ledger)))
+	require.NotEmpty(t, rootSections)
+	assert.Equal(t, "Expert:", rootSections[len(rootSections)-1].Title)
+	assert.Contains(t, rootSections[len(rootSections)-1].Commands, "ledger")
+	assertEachOnce(t, rootSections)
+}
+
+func TestAHiddenChildAloneInTheDefaultGroupAddsNoHeading(t *testing.T) {
+	parent := &cobra.Command{Use: "ledger", Short: "ledger"}
+	parent.AddCommand(leaf("history", groupShow, false), leaf("internal", "", true))
+	out := runHelp(t, NewCommandWith(parent), "ledger")
+	assert.Equal(t, []helpSection{{"Show:", []string{"history"}}}, helpSections(t, out), out)
+}
+
+func TestCallerGroupsWinOverTheCoreMap(t *testing.T) {
+	// An explicit GroupID on a replacement wins; a replacement without one
+	// takes the core command's place.
+	getAsExpert := leaf("get", groupExpert, false)
+	out := runHelp(t, NewCommandWith(getAsExpert, leaf("seal", "", false)))
+	sections := helpSections(t, out)
+	require.NotEmpty(t, sections)
+	assert.Contains(t, sections[len(sections)-1].Commands, "get")
+	assert.Equal(t, helpSection{"Record:", coreRootRecord}, sections[0])
+	assertEachOnce(t, sections)
+
+	// Groups a caller registered with AddGroup are kept as it set them.
+	parent := &cobra.Command{Use: "ledger", Short: "ledger"}
+	parent.AddGroup(&cobra.Group{ID: "mine", Title: "Mine:"})
+	parent.AddCommand(leaf("history", "mine", false), leaf("open", "", false))
+	out = runHelp(t, NewCommandWith(parent), "ledger")
+	assert.Equal(t, []helpSection{{"Mine:", []string{"history"}}, {"Additional Commands:", []string{"open"}}}, helpSections(t, out), out)
+}

@@ -782,6 +782,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		}
 		return target.Help()
 	}})
+	applyHelpGroups(root)
 	return root
 }
 

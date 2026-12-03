@@ -379,6 +379,34 @@ A plugin builds against capsule-cli's host package,
 `github.com/action-state-group/capsule-cli/cli`, required at a capsulectl
 release: build it in its own repository, or install its release assets.
 
+## Help groups
+
+`capsulectl --help` groups commands under the five verbs the skills teach, in
+the order Check, Record, Ask, Verify, Show, then Expert for every other command;
+nothing is hidden and a heading with no command is left out. A discovered
+plugin's top-level entry is always under Expert. Its own subcommands are the
+launcher's: `capsulectl <name> --help` is passed to the launcher like any other
+argument, so the plugin prints that help itself, and the handshake's
+`subcommands` stay a hint.
+
+A Go plugin built on `cli.NewPluginCommand` groups its subcommands the same way
+by setting Cobra's own `GroupID` field on each one to `check`, `record`, `ask`,
+`verify`, `show` or `expert`; it does not call `AddGroup`. `NewPluginCommand`
+adds the headings that have a visible member, in that order, and puts any
+subcommand without a `GroupID` under Expert. A parent whose subcommands carry
+no `GroupID` keeps Cobra's plain list, and a parent on which the plugin called
+`AddGroup` itself is left exactly as the plugin set it. Group each command by
+what a person does with it: a command whose subcommands serve several verbs
+goes under Expert, and its own help is grouped by its subcommands.
+
+```go
+history := &cobra.Command{Use: "history", GroupID: "show", RunE: runHistory}
+request := &cobra.Command{Use: "request", GroupID: "ask", RunE: runRequest}
+ledger := &cobra.Command{Use: "ledger", Short: "Ledger commands"}
+ledger.AddCommand(history, request)
+root := cli.NewPluginCommand(cli.PluginMetadata{Name: "ledger", Vendor: "ACME"}, ledger)
+```
+
 ## Reserved verbs
 
 A plugin can never shadow a core verb. `capsulectl`'s reserved names are:

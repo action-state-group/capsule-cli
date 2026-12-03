@@ -392,6 +392,13 @@ capsulectl deal canary watch --log-id ID --expect-every DURATION [--witness URL]
 `capsulectl <command> --help` gives every flag; this list is the shape of each
 command, not its full flag set.
 
+`capsulectl --help` lists the commands under the five verbs the skills teach,
+in the order Check, Record, Ask, Verify, Show, then every other command under
+Expert; nothing is hidden, and a verb with no command is left out. A command
+whose subcommands serve several verbs, such as `cll` (append records, list
+shows, verify verifies), is under Expert and groups its own `--help` the same
+way. Discovered plugins are under Expert at the top level.
+
 `emit` is `seal`'s v4 name: the same seal/prepare/self-verify/write-to-file
 operation, offered under both names (`seal` stays for existing callers).
 `doctor` never opens a database connection or requires a profile; it reports
