@@ -67,13 +67,12 @@ func TestDiscloseOntoAnExistingFileNamesItAndTheFix(t *testing.T) {
 	code, out, stderr := runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--out", filepath.Join(dangling, "b.json"))
 	assert.Equal(t, 1, code, out)
 	assert.NotContains(t, stderr, "already exists")
-	assert.NotContains(t, stderr, "created by another process")
+	assert.NotContains(t, stderr, "appeared while this command ran")
 }
 
 // bundle with a page the gate refuses still writes its JSON and exits with
 // the page refusal, whatever is at the --html path, since no page is written
-// there; disclose stops at the refusal. Outputs that overlap are refused
-// before anything is recorded (capsule-cli#707).
+// there; disclose stops at the refusal. (capsule-cli#707).
 func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
 	d := newDisclosureProfile(t)
 	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
@@ -99,28 +98,32 @@ func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
 	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
 	bundlePageGate = gate
 
-	for _, pair := range [][2]string{
-		{filepath.Join(dir, "same"), filepath.Join(dir, ".", "same")},
-		{filepath.Join(dir, "page"), filepath.Join(dir, "page", "b.json")},
-		{filepath.Join(dir, "json", "p.html"), filepath.Join(dir, "json")},
-	} {
-		code, stdout, stderr := runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", pair[0], "--out", pair[1])
-		assert.Equal(t, 2, code)
-		want := "--html " + pair[0] + " and --out " + pair[1] + " overlap; nothing was written or recorded; pass two separate files"
-		assert.Equal(t, "capsulectl: "+want+"\n", stderr)
-		assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
-		assert.NoFileExists(t, pair[0])
-		assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
-	}
+	// --html and --out naming one file: the page is written, then the JSON's
+	// own write names the file that appeared and what is already on record.
+	same := filepath.Join(dir, "same")
+	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", same, "--out", same)
+	assert.Equal(t, 2, code)
+	want := "--out " + same + " appeared while this command ran; nothing was overwritten; pass another path"
+	assert.Equal(t, "capsulectl: "+want+"\n", stderr)
+	assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
+	same = filepath.Join(dir, "same-disclosed")
+	code, _, stderr = runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", same, "--out", same)
+	assert.Equal(t, 2, code)
+	assert.Equal(t, "capsulectl: --out "+same+" appeared while this command ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another\n", stderr)
+	assert.Len(t, d.logIDs(), entries+1, "the message says the disclosure is on record")
 
 	// A file name with a newline or an escape is shown escaped: one line.
 	odd := filepath.Join(dir, "a\nb\x1b[31m")
 	require.NoError(t, os.WriteFile(odd, []byte("x"), 0o600))
 	code, stdout, stderr = runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--out", odd)
 	assert.Equal(t, 2, code)
-	want := "--out " + strconv.Quote(odd) + " already exists; nothing was written or recorded; move it or pass another path"
+	want = "--out " + strconv.Quote(odd) + " already exists; nothing was written or recorded; move it or pass another path"
 	assert.Equal(t, "capsulectl: "+want+"\n", stderr)
 	assert.Equal(t, want, printedErrorObject(t, stdout)["error"])
+
+	// A name that is not UTF-8 is quoted too, so the JSON shows the same text.
+	assert.Equal(t, `"a\xffb"`, shownPath("a\xffb"))
+	assert.Equal(t, "plain report.json", shownPath("plain report.json"))
 }
 
 // An output file another process creates after the check, before the write,
@@ -131,10 +134,10 @@ func TestExistingOutputNamesOnlyTheRefusedLink(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
 	err := existingOutput("--out", path, false, AtomicFile(path, []byte("y"), false))
 	assert.Equal(t, 2, ExitCode(err))
-	assert.Equal(t, "--out "+path+" was created by another process while this one ran; nothing was overwritten; pass another path", SafeError(err))
+	assert.Equal(t, "--out "+path+" appeared while this command ran; nothing was overwritten; pass another path", SafeError(err))
 
 	err = existingOutput("--out", path, true, AtomicFile(path, []byte("y"), false))
-	assert.Equal(t, "--out "+path+" was created by another process while this one ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another", SafeError(err))
+	assert.Equal(t, "--out "+path+" appeared while this command ran; nothing was overwritten, but this disclosure is already on record, and a repeat records another", SafeError(err))
 
 	other := &os.PathError{Op: "mkdir", Path: dir, Err: os.ErrExist}
 	assert.Same(t, error(other), existingOutput("--out", path, true, other))
