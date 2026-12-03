@@ -9,7 +9,7 @@ import (
 // commitmentCommands is the `commitment` group: what an asker does with an
 // advertised evidence commitment before it asks or pays.
 func commitmentCommands() *cobra.Command {
-	group := &cobra.Command{Use: "commitment", Short: "Find and check an advertised evidence commitment from a carrier"}
+	group := &cobra.Command{Use: "commitment", Short: "Find and verify an advertised evidence commitment, or publish your own"}
 	find := &cobra.Command{Use: "find", Short: "Find an advertised evidence commitment from a directory record, an A2A card or a Nostr relay, and check it", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		var in findInput
 		in.Directories, _ = c.Flags().GetStringArray("directory")

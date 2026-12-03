@@ -643,7 +643,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}}
 	publish.Flags().String("request", "", "capsule-seal-request/v1 JSON file")
 	root.AddCommand(publish)
-	logs := &cobra.Command{Use: "cll", Short: "Inspect and append to the profile's checkpointed log"}
+	logs := &cobra.Command{Use: "cll", Short: "Append to, list and verify the profile's checkpointed log"}
 	root.AddCommand(logs)
 	list := &cobra.Command{Use: "list", Short: "List CLL entries in sequence order", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) (err error) {
 		p, e := Selected(c)
@@ -782,6 +782,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		}
 		return target.Help()
 	}})
+	applyHelpGroups(root)
 	return root
 }
 
