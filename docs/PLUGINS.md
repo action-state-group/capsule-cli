@@ -399,9 +399,9 @@ a subcommand's own `GroupID` wins; a command that replaces or is grafted onto a
 core path (`GraftCommand`) without one takes that core command's group (a
 grafted `cll append` stays under Record); and any other subcommand of a parent
 that has a grouped subcommand goes under Expert. A parent none of whose
-subcommands has a group keeps Cobra's plain list. Do not call `AddGroup` on a
-core command, such as one reached on the tree `NewPluginCommand` returns: the
-core has already added its headings there, and Cobra would list them twice. Group each command by
+subcommands has a group keeps Cobra's plain list. On the tree `NewPluginCommand`
+returns, do not add a group ID a core command already has: Cobra appends
+groups, so that heading and its commands would be listed twice. Group each command by
 what a person does with it: a command whose subcommands serve several verbs
 goes under Expert, and its own help is grouped by its subcommands.
 
