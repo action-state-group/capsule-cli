@@ -3,6 +3,7 @@
 This repository will contain a CLI wrapper over emit, artifact storage, and CLL.
 
 - Keep reusable storage in capsule-emit/go/artifact, not in this CLI repository.
+- Before adding a new component, page, pack, format or pin, name the existing one it extends. If none fits, say why in the PR; a new kind of thing needs the product owner's approval.
 - Reuse emit and CLL libraries; do not reimplement AAC digest/signature rules.
 - Preserve exact bytes and explicit digest bindings; unbound attachments are not
   authenticated Capsule content. Trusted keys come from deployment policy.
