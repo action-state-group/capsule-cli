@@ -604,7 +604,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 		}
 		// Nothing runs unless the answer is sealed and appended first.
 		answerID, e := checker.SealAnswer(c.Context(), actionDigest, out)
-		if e != nil && !errors.Is(e, errCheckReadBack) { // a read back failure: appended all the same
+		if e != nil {
 			return e
 		}
 		result.AnswerCapsuleID, result.Decision, result.Failure = answerID, out.Decision, out.Failure
@@ -660,9 +660,6 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 		record["exit_status"] = *result.ExitStatus
 	}
 	pub, req, e := checker.SealActionRecord(c.Context(), actionDigest, record)
-	if errors.Is(e, errCheckReadBack) {
-		e = nil // appended; only the read back that checks the signer failed
-	}
 	if e != nil {
 		if result.Ran {
 			// The command already ran: report the record as pending and

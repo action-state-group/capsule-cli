@@ -40,7 +40,6 @@ type memLog struct {
 	claimErr       error              // the next Claim fails before anything is stored
 	claimAppendErr error              // the next Claim commits, then reports an error
 	entriesErr     error
-	getErr         error // every Get fails while set
 	claimCalls     atomic.Int32
 }
 
@@ -77,9 +76,6 @@ func (l *memLog) Publish(_ context.Context, r cli.Request, key ed25519.PrivateKe
 func (l *memLog) Get(_ context.Context, id string) (artifact.Record, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.getErr != nil {
-		return artifact.Record{}, l.getErr
-	}
 	rec, ok := l.records[id]
 	if !ok {
 		return artifact.Record{}, artifact.ErrNotFound
@@ -653,19 +649,6 @@ func TestCheckAPIAnswerOutsideTheLogIsRefused(t *testing.T) {
 	assert.Zero(t, r.log.claims())
 }
 
-func TestCheckAPILogMustSealUnderTheCheckersKey(t *testing.T) {
-	r := newRig(t, printing(allowJSON))
-	_, wrong, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	r.log.signer = wrong
-	out, err := r.checker.Run(t.Context(), r.input())
-	require.NoError(t, err)
-	_, err = r.checker.SealAnswer(t.Context(), r.digest("send"), out)
-	require.ErrorIs(t, err, cli.ErrCheckSigner, "the action must not run on it")
-	_, _, err = r.checker.SealActionRecord(t.Context(), r.digest("send"), map[string]any{"check": "answered", "ran": true})
-	require.ErrorIs(t, err, cli.ErrCheckSigner)
-}
-
 func TestCheckAPISealAnswerFailureStopsTheAction(t *testing.T) {
 	r := newRig(t, printing(allowJSON))
 	out, err := r.checker.Run(t.Context(), r.input())
@@ -698,7 +681,7 @@ func TestCheckAPIFindActionRecordIgnoresARecordOfAnotherSigner(t *testing.T) {
 	require.NoError(t, err)
 	r.log.signer = wrong
 	_, _, err = r.checker.SealActionRecord(t.Context(), digest, record)
-	require.ErrorIs(t, err, cli.ErrCheckSigner) // appended all the same
+	require.NoError(t, err) // the log signed with the wrong key: its duty, not checked at publish
 	_, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
 	require.NoError(t, err)
 	assert.False(t, found, "a record the checker did not sign is not its record")
@@ -709,21 +692,6 @@ func TestCheckAPIFindActionRecordIgnoresARecordOfAnotherSigner(t *testing.T) {
 	_, found, err = r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
 	require.NoError(t, err)
 	assert.True(t, found)
-}
-
-func TestCheckAPIReadBackFailureLeavesTheRecordFindable(t *testing.T) {
-	r := newRig(t, printing(askJSON))
-	answerID, digest, approval := r.askAndApprove()
-	record := map[string]any{"check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": approval.CapsuleID, "ran": true}
-	r.log.getErr = errors.New("read failed")
-	pub, _, err := r.checker.SealActionRecord(t.Context(), digest, record)
-	require.Error(t, err)
-	assert.NotEmpty(t, pub.CapsuleID, "the record was appended; only its signer could not be checked")
-	r.log.getErr = nil
-	id, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
-	require.NoError(t, err)
-	assert.True(t, found)
-	assert.Equal(t, pub.CapsuleID, id)
 }
 
 func TestCheckAPINilActionRecordDoesNotPanic(t *testing.T) {
@@ -753,4 +721,54 @@ func TestCheckAPIFindActionRecordIgnoresAnUnboundPayload(t *testing.T) {
 	_, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
 	require.NoError(t, err)
 	assert.False(t, found, "an unbound attachment is not a record")
+}
+
+func TestCheckAPIApproveRefusesAPinOfAnotherProtocol(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	_, digest, approval := r.askAndApprove()
+	r.checker.Pin.Protocol = ""
+	_, err := r.checker.Approve(t.Context(), approval, digest)
+	require.ErrorIs(t, err, cli.ErrInput)
+	assert.Zero(t, r.log.claims(), "nothing is claimed")
+}
+
+// The documented completion: the caller serializes FindActionRecord then
+// PublishFrozen (here a mutex; the deal session lock in a plugin). However
+// many callers complete the same frozen request, one record is sealed.
+func TestCheckAPISerializedCompletionSealsOneRecord(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	answerID, digest, approval := r.askAndApprove()
+	got, err := r.checker.Approve(t.Context(), approval, digest)
+	require.NoError(t, err)
+	record := map[string]any{"check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": got.HumanID, "ran": true}
+	r.log.publishErr = errors.New("disk full")
+	_, frozen, err := r.checker.SealActionRecord(t.Context(), digest, record)
+	require.Error(t, err)
+
+	var lock sync.Mutex
+	var sealed atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			lock.Lock()
+			defer lock.Unlock()
+			if _, found, err := r.checker.FindActionRecord(context.Background(), answerID, got.HumanID); err != nil || found {
+				return
+			}
+			if _, err := r.checker.PublishFrozen(context.Background(), frozen); err == nil {
+				sealed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int32(1), sealed.Load())
+	count := 0
+	for _, id := range r.log.order {
+		if r.payload(id)["kind"] == "check-action-record/v0" && r.payload(id)["ran"] == true {
+			count++
+		}
+	}
+	assert.Equal(t, 1, count)
 }

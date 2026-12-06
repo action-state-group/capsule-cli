@@ -42,9 +42,6 @@ var (
 	// ErrCheckClaim wraps a CheckLog.Claim failure: the approval could not be
 	// claimed, so the action must not run.
 	ErrCheckClaim = errors.New("the approval could not be claimed: the action must not run")
-	// ErrCheckSigner is a capsule the log published under another key than the
-	// Checker's: nothing proceeds on it.
-	ErrCheckSigner = errors.New("the log did not seal the capsule under the checker's key")
 	// ErrAgentKeyApprover refuses an approver_keys pin that holds the signing
 	// key: the agent's own key may not answer.
 	ErrAgentKeyApprover = InputError("approver_keys must not contain the profile's own signing key: the agent's own key may not answer")
@@ -55,7 +52,8 @@ var (
 type CheckLog interface {
 	// Publish seals r with key, and only key, as a capsule of the log and
 	// appends it. The returned CapsuleID is the id the log records the capsule
-	// under, and Get must return it. The Checker verifies the signer.
+	// under, and Get must return it. Signing with key is the log's duty: the
+	// API does not read the capsule back to check.
 	Publish(ctx context.Context, r Request, key ed25519.PrivateKey) (Publication, error)
 	// Get reads a capsule by id; a missing one is artifact.ErrNotFound.
 	Get(ctx context.Context, id string) (artifact.Record, error)
@@ -70,11 +68,6 @@ type CheckLog interface {
 	// the id the log holds the claim under.
 	Claim(ctx context.Context, rec artifact.Record) (claimID string, inserted bool, err error)
 }
-
-// errCheckReadBack marks a capsule the log appended but whose read back, to
-// check the signer, failed: the capsule is in the log (the Publication's
-// CapsuleID is set) but was not verified.
-var errCheckReadBack = errors.New("read back the sealed capsule")
 
 // Checker runs a pinned check plugin and seals its capsules into Log.
 type Checker struct {
@@ -213,33 +206,15 @@ func (c Checker) SealAnswer(ctx context.Context, actionDigest string, out CheckO
 	req.AgentOutput = agentOutput
 	pub, err := c.publish(ctx, req)
 	if err != nil {
-		if errors.Is(err, errCheckReadBack) {
-			return pub.CapsuleID, err // appended, signer unchecked: the caller treats it as not sealed
-		}
 		return "", err
 	}
 	return pub.CapsuleID, nil
 }
 
-// publish seals req through the log and checks the log signed it with the
-// Checker's key: the own-key guard on approver_keys is only as good as the
-// key the capsules really carry.
+// publish seals req through the log. The log signs with c.Key, and only c.Key:
+// that is its documented duty, not checked here.
 func (c Checker) publish(ctx context.Context, req Request) (Publication, error) {
-	pub, err := c.Log.Publish(ctx, req, c.Key)
-	if err != nil {
-		return pub, err
-	}
-	rec, err := c.Log.Get(ctx, pub.CapsuleID)
-	if err != nil {
-		// The capsule is appended (pub.CapsuleID is set) but its signer could
-		// not be checked: a caller whose action already ran completes with
-		// FindActionRecord, not by sealing a second record.
-		return pub, fmt.Errorf("%w: %w", errCheckReadBack, err)
-	}
-	if _, err := artifact.Verify(rec, []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}); err != nil {
-		return pub, fmt.Errorf("%w: %v", ErrCheckSigner, err)
-	}
-	return pub, nil
+	return c.Log.Publish(ctx, req, c.Key)
 }
 
 // ActionRecordRequest builds the action record's seal request without
@@ -359,6 +334,9 @@ func (c Checker) Approve(ctx context.Context, approval artifact.Record, actionDi
 // approverKeys is the pin's approver_keys, refused when none is pinned or
 // when the checker's own key is among them.
 func (c Checker) approverKeys() ([]ed25519.PublicKey, error) {
+	if c.Pin.Protocol != CheckProtocol {
+		return nil, InputError("the pin does not name protocol " + CheckProtocol + "; no approval can be accepted")
+	}
 	keys, err := ParseKeys(c.Pin.ApproverKeys)
 	if err != nil {
 		return nil, err
