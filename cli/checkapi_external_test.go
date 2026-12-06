@@ -794,3 +794,19 @@ func TestCheckAPIFindActionRecordFindsAReleaseRecordAfterAPurge(t *testing.T) {
 	_, found, _ = r.checker.FindActionRecord(t.Context(), answerID, "")
 	assert.False(t, found)
 }
+
+func TestCheckAPIFindActionRecordNamesThePersonsApproval(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	answerID, digest, first := r.askAndApprove()
+	second := r.approval(r.approver, answerID, digest, cli.DecisionAllow)
+	require.NotEqual(t, first.CapsuleID, second.CapsuleID)
+	_, _, err := r.checker.SealActionRecord(t.Context(), digest, map[string]any{
+		"check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": first.CapsuleID, "ran": true})
+	require.NoError(t, err)
+	_, found, err := r.checker.FindActionRecord(t.Context(), answerID, first.CapsuleID)
+	require.NoError(t, err)
+	assert.True(t, found)
+	_, found, err = r.checker.FindActionRecord(t.Context(), answerID, second.CapsuleID)
+	require.NoError(t, err)
+	assert.False(t, found, "a run on another approval is not this one's record")
+}

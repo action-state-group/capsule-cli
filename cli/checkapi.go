@@ -253,36 +253,40 @@ func (c Checker) PublishFrozen(ctx context.Context, req Request) (Publication, e
 // plugin's own answer and names the person's answer for a release record. A
 // completion looks here first so it does not seal a second record. A record
 // that says approval_spent is not the action's record. Only a record signed
-// by Key counts. A release record is found by the check-release marker in its
-// signed action_id, so it is found after its payload is purged; any other
-// record is found through its payload, which must be the original the
-// signature commits to, so a purged one is not found.
+// by Key counts, and its payload, when readable, must be the original the
+// signature commits to and name exactly these ids. A release record whose
+// payload is purged is found by the check-release marker in its signed
+// action_id alone, which names the answer but not the person's approval; any
+// other record with no readable payload is not found.
 func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAnswerCapsuleID string) (id string, found bool, err error) {
 	own := []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}
 	err = checkScan(ctx, c.Log, func(rid string, rec artifact.Record, _ map[string]any) bool {
-		if humanAnswerCapsuleID != "" {
-			if _, verr := artifact.Verify(rec, own); verr != nil {
-				return false
-			}
-			capsule, derr := emit.DecodePayload(rec.Capsule)
-			if derr != nil {
-				return false
-			}
-			if aid, _ := capsule["action_id"].(string); strings.HasPrefix(aid, checkReleasePrefix+answerCapsuleID+":") {
-				id, found = rid, true
-				return true
-			}
-			return false
-		}
 		m, verr := verifiedPayload(rec, own)
-		if verr != nil {
+		if verr == nil {
+			human, _ := m["human_answer_capsule_id"].(string)
+			if m["kind"] != checkRecordKind || m["check"] != "answered" || m["answer_capsule_id"] != answerCapsuleID || human != humanAnswerCapsuleID {
+				return false
+			}
+			id, found = rid, true
+			return true
+		}
+		if humanAnswerCapsuleID == "" {
 			return false
 		}
-		if m["kind"] != checkRecordKind || m["check"] != "answered" || m["answer_capsule_id"] != answerCapsuleID || m["human_answer_capsule_id"] != nil {
+		// No verified payload: a purged release record still carries the
+		// marker in its signed capsule.
+		if _, verr := artifact.Verify(rec, own); verr != nil {
 			return false
 		}
-		id, found = rid, true
-		return true
+		capsule, derr := emit.DecodePayload(rec.Capsule)
+		if derr != nil {
+			return false
+		}
+		if aid, _ := capsule["action_id"].(string); strings.HasPrefix(aid, checkReleasePrefix+answerCapsuleID+":") {
+			id, found = rid, true
+			return true
+		}
+		return false
 	})
 	return id, found, err
 }
