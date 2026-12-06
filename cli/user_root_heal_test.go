@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("HOME", home)
 	code := m.Run()
 	os.RemoveAll(home)
+	removePresentationBinary()
 	os.Exit(code)
 }
 

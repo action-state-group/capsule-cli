@@ -139,6 +139,11 @@ func unknownCommandError(root *cobra.Command, name string, err error) error {
 	if near := root.SuggestionsFor(word); len(near) > 0 {
 		msg += "; did you mean " + strings.Join(near, ", ")
 	}
+	if word == "presentation" {
+		// The page renderer's own commands (capsule-cli#719).
+		msg += "; presentation build and list are the presentation plugin's: install it with `capsulectl plugin install ./capsulectl-presentation` (the capsulectl-presentation file of the release that carries this capsulectl)"
+		return InputError(msg + "; " + help)
+	}
 	msg += "; a plugin's verb needs its plugin: `capsulectl plugin ls` lists the installed ones and `capsulectl plugin install ./<plugin file>` installs one"
 	return InputError(msg + "; " + help)
 }
@@ -246,7 +251,21 @@ func refusedCommand(c *cobra.Command) string {
 	if !c.HasParent() {
 		return c.CommandPath()
 	}
-	return strings.TrimPrefix(c.CommandPath(), c.Root().Name()+" ")
+	// A plugin's root is named by its display name in the path ("capsulectl
+	// presentation"): `capsulectl presentation build` keeps its plugin word,
+	// and a page line the core forwarded (`bundle`, `disclose`) is named as
+	// the core named it.
+	path := c.CommandPath()
+	for _, name := range []string{c.Root().Name(), "capsulectl"} {
+		if trimmed := strings.TrimPrefix(path, name+" "); trimmed != path {
+			path = trimmed
+			break
+		}
+	}
+	if runningPlugin != "" && os.Getenv(pageLineEnv) != "" {
+		path = strings.TrimPrefix(path, runningPlugin+" ")
+	}
+	return path
 }
 
 func NoArgs(c *cobra.Command, args []string) error {
@@ -429,7 +448,6 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	root.AddCommand(calibrationCommands())
 	root.AddCommand(resultCommand())
 	root.AddCommand(settlementCommands())
-	root.AddCommand(presentationCommands())
 	store := &cobra.Command{Use: "store", Short: "Initialize and verify the profile's artifact and CLL store"}
 	init := &cobra.Command{Use: "init", Short: "Initialize the store and pin its store_id into the profile", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) (err error) {
 		p, e := Selected(c)
@@ -775,6 +793,30 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}
 	replaceCommands(root, extra)
 	applyGrafts(root)
+	if hideCoreInHelp {
+		own := map[string]bool{}
+		for _, c := range extra {
+			own[c.Name()] = true
+		}
+		hidden := map[string]bool{}
+		for _, c := range root.Commands() {
+			if !own[c.Name()] {
+				c.Hidden, hidden[c.Name()] = true, true
+			}
+		}
+		// A hidden core command runs only on a line the core forwarded for a
+		// page (pageLineEnv): the plugin's public commands are its own.
+		root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+			top := c
+			for top.HasParent() && top.Parent().HasParent() {
+				top = top.Parent()
+			}
+			if hidden[top.Name()] && !(os.Getenv(pageLineEnv) != "" && pageLineCommands[top.Name()]) {
+				return InputError(fmt.Sprintf("%s is not a command of %s; run `%s --help` for its commands", top.Name(), root.DisplayName(), root.DisplayName()))
+			}
+			return nil
+		}
+	}
 	root.SetHelpCommand(&cobra.Command{Use: "help [command]", Short: "Help about any command", RunE: func(c *cobra.Command, args []string) error {
 		target, _, e := root.Find(args)
 		if e != nil {

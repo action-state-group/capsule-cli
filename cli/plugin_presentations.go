@@ -61,31 +61,31 @@ func builtinPluginRoots() []string {
 	return roots
 }
 
-// presentationRefusal is why a plugin's presentations were refused: a
+// PresentationRefusal is why a plugin's presentations were refused: a
 // machine-readable reason, the file it concerns (when one), and the detail.
 // The reasons: untrusted_root, invalid_manifest, invalid_files,
 // unsupported_carrier, duplicate_id, path_escape, not_regular_file, writable,
 // missing_file, oversize, digest_mismatch, invalid_wording, unreadable.
-type presentationRefusal struct {
+type PresentationRefusal struct {
 	Reason string `json:"reason"`
 	File   string `json:"file,omitempty"`
 	Detail string `json:"detail"`
 }
 
-func (r *presentationRefusal) Error() string { return r.Detail }
+func (r *PresentationRefusal) Error() string { return r.Detail }
 
 func refuse(reason, file, format string, args ...interface{}) error {
-	return &presentationRefusal{Reason: reason, File: file, Detail: fmt.Sprintf(format, args...)}
+	return &PresentationRefusal{Reason: reason, File: file, Detail: fmt.Sprintf(format, args...)}
 }
 
 // asRefusal is err as a refusal; an error loadPresentations did not classify
 // (the launcher could not be resolved, the schema could not be read) is
 // "unreadable".
-func asRefusal(err error) *presentationRefusal {
-	if r, ok := err.(*presentationRefusal); ok {
+func asRefusal(err error) *PresentationRefusal {
+	if r, ok := err.(*PresentationRefusal); ok {
 		return r
 	}
-	return &presentationRefusal{Reason: "unreadable", Detail: err.Error()}
+	return &PresentationRefusal{Reason: "unreadable", Detail: err.Error()}
 }
 
 // PluginPresentation is one module a plugin offers, as its handshake states
@@ -105,20 +105,21 @@ type PluginPresentationFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-// presentationModule is a presentation a plugin contributed, checked: only
+// PresentationModule is a presentation a plugin contributed, checked: only
 // loadPresentations makes one. Its files are the bytes capsulectl read and
 // hashed, by role.
-type presentationModule struct {
+type PresentationModule struct {
 	ID         string
 	TrustClass string
 	Manifest   map[string]interface{}
-	Script     *presentationFile
-	Styles     []presentationFile
-	Wording    *presentationFile
-	plugin     string
+	Script     *PresentationFile
+	Styles     []PresentationFile
+	Wording    *PresentationFile
+	Plugin     string
 }
 
-type presentationFile struct {
+// PresentationFile is one file of a module, as read and hashed.
+type PresentationFile struct {
 	SHA256 string
 	Bytes  []byte
 }
@@ -156,7 +157,7 @@ func PresentationSchema(def string) (*jsonschema.Schema, error) {
 
 // loadPresentations checks a plugin's presentations against its launcher's
 // directory. It returns them all, or none and the reason.
-func loadPresentations(info pluginInfo) ([]presentationModule, error) {
+func loadPresentations(info pluginInfo) ([]PresentationModule, error) {
 	if len(info.Presentations) == 0 {
 		return nil, nil
 	}
@@ -171,11 +172,11 @@ func loadPresentations(info pluginInfo) ([]presentationModule, error) {
 	}
 	dir := filepath.Dir(launcher)
 	seen := map[string]bool{}
-	var out []presentationModule
+	var out []PresentationModule
 	for i, p := range info.Presentations {
 		m, err := loadPresentation(dir, p)
 		if err != nil {
-			if r, ok := err.(*presentationRefusal); ok {
+			if r, ok := err.(*PresentationRefusal); ok {
 				r.Detail = fmt.Sprintf("presentation %d: %s", i, r.Detail)
 			}
 			return nil, err
@@ -184,7 +185,7 @@ func loadPresentations(info pluginInfo) ([]presentationModule, error) {
 			return nil, refuse("duplicate_id", "", "presentation %d: the module id %s is given twice", i, m.ID)
 		}
 		seen[m.ID] = true
-		m.plugin = info.Name
+		m.Plugin = info.Name
 		out = append(out, m)
 	}
 	return out, nil
@@ -203,8 +204,8 @@ func rootOf(path string, roots []string) string {
 	return ""
 }
 
-func loadPresentation(dir string, p PluginPresentation) (presentationModule, error) {
-	var m presentationModule
+func loadPresentation(dir string, p PluginPresentation) (PresentationModule, error) {
+	var m PresentationModule
 	schema, err := PresentationSchema("manifest")
 	if err != nil {
 		return m, err
@@ -248,22 +249,22 @@ func loadPresentation(dir string, p PluginPresentation) (presentationModule, err
 			return m, refuse("invalid_files", "", "%s: unknown file role %q", m.ID, role)
 		}
 	}
-	read := func(f PluginPresentationFile) (presentationFile, error) {
+	read := func(f PluginPresentationFile) (PresentationFile, error) {
 		if !lowerHexDigest.MatchString(f.SHA256) {
-			return presentationFile{}, refuse("invalid_files", f.Path, "%s: %s's sha256 is not 64 lowercase hex", m.ID, f.Path)
+			return PresentationFile{}, refuse("invalid_files", f.Path, "%s: %s's sha256 is not 64 lowercase hex", m.ID, f.Path)
 		}
 		bytes, err := readPresentationFile(dir, f.Path)
 		if err != nil {
-			if r, ok := err.(*presentationRefusal); ok {
+			if r, ok := err.(*PresentationRefusal); ok {
 				r.Detail = m.ID + ": " + r.Detail
 			}
-			return presentationFile{}, err
+			return PresentationFile{}, err
 		}
 		sum := sha256.Sum256(bytes)
 		if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
-			return presentationFile{}, refuse("digest_mismatch", f.Path, "%s: %s hashes to %s, not the %s it states", m.ID, f.Path, got, f.SHA256)
+			return PresentationFile{}, refuse("digest_mismatch", f.Path, "%s: %s hashes to %s, not the %s it states", m.ID, f.Path, got, f.SHA256)
 		}
-		return presentationFile{SHA256: f.SHA256, Bytes: bytes}, nil
+		return PresentationFile{SHA256: f.SHA256, Bytes: bytes}, nil
 	}
 
 	// The script: exactly one for a module-slot module, none otherwise.
@@ -372,4 +373,26 @@ func readPresentationFile(dir, rel string) ([]byte, error) {
 		return nil, refuse("oversize", rel, "%s is larger than %d bytes", rel, presentationFileLimit)
 	}
 	return data, nil
+}
+
+// PluginPresentations is one discovered plugin's checked presentation modules,
+// or why they were refused. The page builder, which runs in the presentation
+// plugin's process, reads them through DiscoverPresentations; the trust checks
+// stay in loadPresentations.
+type PluginPresentations struct {
+	Plugin  string
+	Modules []PresentationModule
+	Refusal *PresentationRefusal
+}
+
+// DiscoverPresentations lists the installed plugins that ship presentation
+// modules, or were refused for them, in discovery order.
+func DiscoverPresentations() []PluginPresentations {
+	var out []PluginPresentations
+	for _, p := range discoverPlugins() {
+		if p.refusal != nil || len(p.presentations) > 0 {
+			out = append(out, PluginPresentations{Plugin: p.Name, Modules: p.presentations, Refusal: p.refusal})
+		}
+	}
+	return out
 }

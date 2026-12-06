@@ -1,9 +1,10 @@
-package cli
+package presentationplugin
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/action-state-group/capsule-cli/cli"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,8 +201,8 @@ func TestPresentationListNamesAnAmbiguity(t *testing.T) {
 	presentationPlugin(t, root, "other", other)
 	stdout, err := invoke(t, "", "presentation", "list", "--bundle", presentationBuildBundle, "--audience", "keep")
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrInput))
-	assert.Equal(t, 2, ExitCode(err))
+	assert.True(t, errors.Is(err, cli.ErrInput))
+	assert.Equal(t, 2, cli.ExitCode(err))
 	l := decodeList(t, stdout)
 	assert.Equal(t, "ambiguous", l.Resolution)
 	assert.Nil(t, l.Selected)
@@ -251,13 +252,13 @@ func TestPresentationListMatchesNothingForABundleThatDoesNotVerify(t *testing.T)
 	pluginRoot(t)
 	raw, err := os.ReadFile(presentationBuildBundle)
 	require.NoError(t, err)
-	value, err := DecodeBundleJSON(raw)
+	value, err := cli.DecodeBundleJSON(raw)
 	require.NoError(t, err)
 	value["root"] = strings.Repeat("0", 64)
 	stdout, err := invoke(t, "", "presentation", "list", "--bundle", writeBundle(t, value))
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrBundleInvalid))
-	assert.Equal(t, 1, ExitCode(err))
+	assert.True(t, errors.Is(err, cli.ErrBundleInvalid))
+	assert.Equal(t, 1, cli.ExitCode(err))
 	l := decodeList(t, stdout)
 	assert.Equal(t, "refusal", l.Resolution)
 	assert.False(t, l.Descriptor.Verified)
@@ -306,13 +307,13 @@ func TestPresentationListRejectsAnUnknownFormat(t *testing.T) {
 // resolver's own, byte for byte.
 func TestPresentationListUsesThePagesRuntimeAndBuiltins(t *testing.T) {
 	assert.Equal(t, aacpresentation.ReferenceRuntime(), presentationListRuntime())
-	entries, err := builtinPresentationFS.ReadDir("assets/presentation/builtin")
+	entries, err := builtinPresentationFS.ReadDir("assets/builtin")
 	require.NoError(t, err)
 	want, err := aacpresentation.BuiltinManifests()
 	require.NoError(t, err)
 	require.Len(t, entries, len(want))
 	for _, e := range entries {
-		vendored, err := builtinPresentationFS.ReadFile("assets/presentation/builtin/" + e.Name())
+		vendored, err := builtinPresentationFS.ReadFile("assets/builtin/" + e.Name())
 		require.NoError(t, err)
 		m, err := aacpresentation.ParseManifest(vendored)
 		require.NoError(t, err, e.Name())
@@ -347,7 +348,7 @@ func TestPresentationListShowsARegistrationRefusal(t *testing.T) {
 			presentationPlugin(t, root, "dealview", p)
 			stdout, err := invoke(t, "", "presentation", "list", "--bundle", presentationListGenericBundle)
 			require.Error(t, err)
-			assert.Equal(t, 2, ExitCode(err))
+			assert.Equal(t, 2, cli.ExitCode(err))
 			assert.Contains(t, err.Error(), tc.detail)
 			l := decodeList(t, stdout)
 			assert.Equal(t, "registration_refused", l.Resolution)

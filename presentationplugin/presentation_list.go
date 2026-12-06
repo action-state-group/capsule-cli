@@ -1,9 +1,10 @@
-package cli
+package presentationplugin
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/action-state-group/capsule-cli/cli"
 	"io"
 	"path"
 	"strings"
@@ -47,12 +48,12 @@ var presentationListCandidates = presentationCandidates
 // modules, in that order, and the plugins whose presentations were refused.
 func presentationCandidates() ([]presentationCandidate, []presentationRefusedPlugin, error) {
 	var out []presentationCandidate
-	entries, err := builtinPresentationFS.ReadDir("assets/presentation/builtin")
+	entries, err := builtinPresentationFS.ReadDir("assets/builtin")
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, entry := range entries {
-		raw, err := builtinPresentationFS.ReadFile(path.Join("assets/presentation/builtin", entry.Name()))
+		raw, err := builtinPresentationFS.ReadFile(path.Join("assets/builtin", entry.Name()))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -65,12 +66,12 @@ func presentationCandidates() ([]presentationCandidate, []presentationRefusedPlu
 	}
 	var plugins []presentationCandidate
 	var refused []presentationRefusedPlugin
-	for _, p := range discoverPlugins() {
-		if p.refusal != nil {
-			refused = append(refused, presentationRefusedPlugin{Plugin: p.Name, presentationRefusal: p.refusal})
+	for _, p := range cli.DiscoverPresentations() {
+		if p.Refusal != nil {
+			refused = append(refused, presentationRefusedPlugin{Plugin: p.Plugin, PresentationRefusal: p.Refusal})
 			continue
 		}
-		for _, module := range p.presentations {
+		for _, module := range p.Modules {
 			raw, err := json.Marshal(module.Manifest)
 			if err != nil {
 				return nil, nil, err
@@ -79,9 +80,9 @@ func presentationCandidates() ([]presentationCandidate, []presentationRefusedPlu
 			if err != nil {
 				// The registry's structural rules (a dead manifest, say) are
 				// stricter than the schema the plugin loader checks.
-				return nil, refused, &presentationListRegistration{Module: module.ID, Plugin: p.Name, err: err}
+				return nil, refused, &presentationListRegistration{Module: module.ID, Plugin: p.Plugin, err: err}
 			}
-			plugins = append(plugins, presentationCandidate{manifest: m, source: "plugin", plugin: p.Name})
+			plugins = append(plugins, presentationCandidate{manifest: m, source: "plugin", plugin: p.Plugin})
 		}
 	}
 	return append(out, plugins...), refused, nil
@@ -252,7 +253,7 @@ func listPresentations(value map[string]interface{}, audience string, format aac
 		result.Detail = fmt.Sprintf("no presentation module matches the bundle for audience %s, format %s; a page shows its \"no presentation\" notice", audience, format)
 	case aacpresentation.ResolutionRefusal:
 		result.Detail = "the bundle does not pass the viewer's verification gate, so no presentation module is matched; run `capsulectl verify --bundle` for why"
-		return result, Hint(ErrBundleInvalid, "no presentation: "+result.Detail)
+		return result, cli.Hint(cli.ErrBundleInvalid, "no presentation: "+result.Detail)
 	}
 	return result, nil
 }
@@ -261,14 +262,14 @@ func ambiguous(result presentationListResult, stage string, err *aacpresentation
 	result.Resolution = "ambiguous"
 	result.Ambiguity = &presentationListAmbiguity{Stage: stage, Modules: err.IDs, Detail: err.Error()}
 	result.Detail = err.Error()
-	return result, Hint(ErrInput, "no presentation resolved: "+err.Error())
+	return result, cli.Hint(cli.ErrInput, "no presentation resolved: "+err.Error())
 }
 
 func registrationRefused(result presentationListResult, r *presentationListRegistration) (presentationListResult, error) {
 	result.Resolution = "registration_refused"
 	result.Registration = r
 	result.Detail = r.Error()
-	return result, Hint(ErrInput, "no presentation resolved: "+r.Error())
+	return result, cli.Hint(cli.ErrInput, "no presentation resolved: "+r.Error())
 }
 
 // printPresentationList is the short human form of a result.
@@ -319,12 +320,12 @@ func moduleLine(m presentationListModule) string {
 }
 
 func presentationListCommand() *cobra.Command {
-	list := &cobra.Command{Use: "list", Short: "Say which presentation module a bundle resolves to, among the built-ins and the plugins' modules, and which packagings `presentation build` writes for it", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	list := &cobra.Command{Use: "list", Short: "Say which presentation module a bundle resolves to, among the built-ins and the plugins' modules, and which packagings `presentation build` writes for it", Args: cli.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		bundlePath, _ := c.Flags().GetString("bundle")
 		format, _ := c.Flags().GetString("format")
 		text, _ := c.Flags().GetBool("text")
 		if bundlePath == "" {
-			return Hint(ErrInput, "--bundle is required")
+			return cli.Hint(cli.ErrInput, "--bundle is required")
 		}
 		s, err := readPresentationSettings(c)
 		if err != nil {
@@ -339,13 +340,13 @@ func presentationListCommand() *cobra.Command {
 			known = known || string(f) == format
 		}
 		if !known {
-			return Hint(ErrInput, fmt.Sprintf("--format %s is not a presentation format (html, fragment, embedded)", format))
+			return cli.Hint(cli.ErrInput, fmt.Sprintf("--format %s is not a presentation format (html, fragment, embedded)", format))
 		}
-		raw, err := ReadBundleInput(bundlePath)
+		raw, err := cli.ReadBundleInput(bundlePath)
 		if err != nil {
 			return err
 		}
-		value, err := DecodeBundleJSON(raw)
+		value, err := cli.DecodeBundleJSON(raw)
 		if err != nil {
 			return err
 		}
@@ -358,7 +359,7 @@ func presentationListCommand() *cobra.Command {
 		}
 		if text {
 			printPresentationList(c.OutOrStdout(), result)
-		} else if err := Output(c, result); err != nil {
+		} else if err := cli.Output(c, result); err != nil {
 			return err
 		}
 		return listErr

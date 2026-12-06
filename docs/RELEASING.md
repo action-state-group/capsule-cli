@@ -105,7 +105,7 @@ report that it waits, and no other agent asks for credentials or a token with wh
    V=vX.Y.Z; R=action-state-group/capsule-cli
    gh release download "$V" --repo "$R"
    sha256sum -c SHA256SUMS
-   for f in capsulectl-"$V"-*-*; do
+   for f in capsulectl-"$V"-*-* capsulectl-presentation-"$V"-*-*; do
      gh attestation verify "$f" --bundle "capsulectl-$V.sigstore.json" --repo "$R" \
        --signer-workflow "$R/.github/workflows/release.yml"
    done

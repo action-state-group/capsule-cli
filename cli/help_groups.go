@@ -39,16 +39,15 @@ var helpGroups = []cobra.Group{
 // keeps one plain list. Any child left out of a grouped parent, a discovered
 // plugin included, is put under Expert.
 var coreHelpGroup = map[string]string{
-	"publish":      groupRecord,
-	"emit":         groupRecord,
-	"seal":         groupRecord,
-	"result":       groupRecord, // result build
-	"verify":       groupVerify,
-	"settlement":   groupVerify, // settlement status
-	"get":          groupShow,
-	"disclose":     groupShow,
-	"permalink":    groupShow,
-	"presentation": groupShow, // presentation build, list
+	"publish":    groupRecord,
+	"emit":       groupRecord,
+	"seal":       groupRecord,
+	"result":     groupRecord, // result build
+	"verify":     groupVerify,
+	"settlement": groupVerify, // settlement status
+	"get":        groupShow,
+	"disclose":   groupShow,
+	"permalink":  groupShow,
 
 	"bundle":      groupExpert,
 	"discover":    groupExpert,

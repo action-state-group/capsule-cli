@@ -1,4 +1,4 @@
-package cli
+package presentationplugin
 
 import (
 	"encoding/json"

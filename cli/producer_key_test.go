@@ -1,26 +1,20 @@
 package cli
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/action-state-group/capsule-viewer/go/pageruntime"
-
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -187,70 +181,4 @@ func TestBundleCommandDeclaresProducerKeyOnSQLite(t *testing.T) {
 	require.NoError(t, err)
 	verified := aacbundle.VerifyBundle(bundle)
 	assert.Equal(t, "pass", verified.PerRecordMembership.Status)
-}
-
-// bundle --html writes the bundle as one self-contained page: the bundle
-// embedded and capsule-viewer's page runtime, which checks it offline.
-func TestBundleHTMLWritesASelfCheckingPage(t *testing.T) {
-	// A sqlite profile: a jsonl profile writes no page (page_gate_test.go).
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	p, key := profileFixture(t)
-	p.Type = "sqlite"
-	p.Connection.Database = filepath.Join(t.TempDir(), "store.db")
-	require.NoError(t, SaveProfile(p, false))
-	_, err := invoke(t, "", "store", "init", "--profile", p.Name)
-	require.NoError(t, err)
-	request, err := ParseRequest(requestFixture(t))
-	require.NoError(t, err)
-	target, err := OpenTarget(t.Context(), p, UsePublication)
-	require.NoError(t, err)
-	published, err := target.Publish(t.Context(), request, key)
-	require.NoError(t, err)
-	require.NoError(t, target.Close())
-	_, err = invoke(t, "", "cll", "checkpoint", "create", "--profile", p.Name)
-	require.NoError(t, err)
-
-	page := filepath.Join(t.TempDir(), "bundle.html")
-	out, err := invoke(t, "", "bundle", "--profile", p.Name, "--root", published.CapsuleID, "--html", page)
-	require.NoError(t, err)
-	raw, err := os.ReadFile(page)
-	require.NoError(t, err)
-	html := string(raw)
-	assert.Contains(t, html, string(pageruntime.IIFE), "the verifier is in the page")
-	assert.NotRegexp(t, regexp.MustCompile(`(?i)<(script|link|img|iframe)[^>]+(src|href)=`), html, "nothing is fetched")
-	embedded, err := json.Marshal(embeddedBundle(t, html))
-	require.NoError(t, err)
-	var stdout, inPage map[string]any
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(out)), &stdout))
-	require.NoError(t, json.Unmarshal(embedded, &inPage))
-	assert.Equal(t, stdout["records"], inPage["records"], "the page holds the bundle the command wrote")
-	v := aacbundle.VerifyBundle(embeddedBundle(t, html))
-	assert.Equal(t, "pass", v.IntervalCoverage.Status, v.IntervalCoverage.Findings)
-	assert.Equal(t, "pass", v.PerRecordMembership.Status, v.PerRecordMembership.Findings)
-
-	// The page's bootstrap carries the command that re-checks this very file
-	// offline, and `verify --bundle` accepts that file.
-	hint := "capsulectl verify --bundle " + shellQuote(page)
-	assert.Contains(t, html, `"verifierHint":`+strconv.Quote(hint), "the page names the re-check command")
-	_, err = invoke(t, "", "verify", "--bundle", page)
-	require.NoError(t, err, "the command the page names runs")
-
-	// An existing file is never overwritten; a permalink and a deal take no --html.
-	_, err = invoke(t, "", "bundle", "--profile", p.Name, "--root", published.CapsuleID, "--html", page)
-	require.Error(t, err)
-	_, err = invoke(t, "", "permalink", "--profile", p.Name, "--root", published.CapsuleID, "--html", filepath.Join(t.TempDir(), "x.html"))
-	require.ErrorIs(t, err, ErrInput)
-}
-
-// embeddedBundle recovers the bundle the emitter embedded in the page.
-func embeddedBundle(t *testing.T, html string) map[string]interface{} {
-	t.Helper()
-	text, ok, err := receiptBundleJSON([]byte(html))
-	require.NoError(t, err)
-	require.True(t, ok, "the page carries its bundle in a JSON element")
-	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(text))
-	require.NoError(t, err)
-	b, ok := v.(map[string]interface{})
-	require.True(t, ok)
-	return b
 }

@@ -30,12 +30,13 @@ func buildOutputs(body string) []string {
 	return outs
 }
 
-// releaseArtifact is the one allowed capsulectl-* build output: the versioned
-// release download, capsulectl-<version>-<os>-<arch>. It is installed under the
-// name `capsulectl` and never placed on a plugin root; renaming it would change
+// releaseArtifact is the allowed capsulectl-* build output: the versioned
+// release download, capsulectl-<version>-<os>-<arch>, and the presentation
+// plugin's, capsulectl-presentation-<version>-<os>-<arch>. Each is installed
+// under its bare name and never placed on a plugin root as built; renaming it would change
 // the published release format that checksums, attestations and `release
 // watch` all name.
-var releaseArtifact = regexp.MustCompile(`^capsulectl-\$VERSION-\$os-\$arch$`)
+var releaseArtifact = regexp.MustCompile(`^capsulectl(-presentation)?-\$VERSION-\$os-\$arch$`)
 
 // TestNoBuildOutputIsNamedLikeAPluginLauncher keeps every binary this repository
 // builds from taking the capsulectl-<name> form that plugin discovery reserves

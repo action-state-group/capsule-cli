@@ -347,7 +347,14 @@ added, so the core can hand it a core command it cannot run itself:
   `BundleExtension`'s `Flags` must skip a flag the command already defines
   because defining one twice panics. Its `Run` runs
   after the flags are parsed and before the command's own checks, and the
-  first extension that reports the command handled ends it. `GraftCommand`
+  first extension that reports the command handled ends it. Its `Page` builds
+  the page `--html` writes (the presentation plugin registers one); a process
+  that registers none forwards every `--html` line on a core-kept profile to the
+  `presentation` plugin, so a plugin that embeds the core needs no renderer of its
+  own, and a profile whose log or store a plugin keeps is never forwarded
+  (its owner answers). `PluginMetadata.OwnCommandsOnly` lists only the
+  plugin's own commands in its help; the embedded core commands still run
+  on a line the core forwarded. `GraftCommand`
   takes a function that builds the command, called for each tree the process
   builds (a command keeps the flag values of its last run), replaces a child
   of the same name, needs a non-empty path of core commands,
@@ -370,7 +377,10 @@ added, so the core can hand it a core command it cannot run itself:
   `update` may bring a profile in line with it.
 
 This hand-over is the one place the core calls into a plugin for a core
-verb, and it goes only to the plugin the selected profile names. The core finds it
+verb, with one more exception: `bundle --html` and `disclose --html` (a page) go
+to the `presentation` plugin, the page renderer, on the raw command line and
+before anything is read, written or recorded (`routeToPresentation`). Otherwise it
+goes only to the plugin the selected profile names. The core finds it
 as it finds any plugin, by name on a trusted root, with no vendor check: the
 trusted roots' ownership and permission checks are what keep a lookalike
 out. `verify` and `countersign verify` are never handed over.

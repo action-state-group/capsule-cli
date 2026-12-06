@@ -1,9 +1,10 @@
-package cli
+package presentationplugin
 
 import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/action-state-group/capsule-cli/cli"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -129,7 +130,7 @@ func TestPresentationBuildWithoutModulesWritesTheDefaultPage(t *testing.T) {
 	assert.Empty(t, b.Modules)
 	raw, err := os.ReadFile(presentationBuildBundle)
 	require.NoError(t, err)
-	value, err := DecodeBundleJSON(raw)
+	value, err := cli.DecodeBundleJSON(raw)
 	require.NoError(t, err)
 	want, err := emitter.EmitEvidenceGraphHTML(value, pageruntime.IIFE)
 	require.NoError(t, err)
@@ -162,7 +163,7 @@ func TestPresentationBuildCarriesAPluginsModule(t *testing.T) {
 	// and stylesheet: the same build with no module, plus those two.
 	raw, err := os.ReadFile(presentationBuildBundle)
 	require.NoError(t, err)
-	value, err := DecodeBundleJSON(raw)
+	value, err := cli.DecodeBundleJSON(raw)
 	require.NoError(t, err)
 	base, err := emitter.BuildOfflineHTML(value, pageruntime.IIFE, emitter.OfflineOptions{Audience: "*",
 		Wording: &emitter.Wording{Pack: string(fixtureWording), SHA256: hexSHA256(fixtureWording)}})
@@ -223,7 +224,7 @@ func TestPresentationBuildRefusesAModuleThePagesRuntimeWouldRefuse(t *testing.T)
 			out := presentationOut(t)
 			stdout, err := invoke(t, "", "presentation", "build", "--bundle", presentationBuildBundle, "--out", out)
 			require.Error(t, err)
-			assert.ErrorIs(t, err, ErrInput)
+			assert.ErrorIs(t, err, cli.ErrInput)
 			b := decodeBuild(t, stdout)
 			assert.Equal(t, "not written", b.Page)
 			assert.Equal(t, tc.reason, b.Refusal["reason"])
@@ -247,7 +248,7 @@ func TestPresentationBuildRefusesAnAmbiguousModule(t *testing.T) {
 	presentationPlugin(t, root, "dealview", fixture)
 	out := presentationOut(t)
 	stdout, err := invoke(t, "", "presentation", "build", "--bundle", presentationBuildBundle, "--out", out)
-	require.ErrorIs(t, err, ErrInput)
+	require.ErrorIs(t, err, cli.ErrInput)
 	b := decodeBuild(t, stdout)
 	assert.Equal(t, "ambiguous", b.Refusal["reason"])
 	assert.Equal(t, "specific", b.Refusal["tier"])
@@ -267,7 +268,7 @@ func TestPresentationBuildRefusesADuplicateIdAndADeadManifest(t *testing.T) {
 	trustPresentationsIn(t, filepath.Dir(root))
 	presentationPlugin(t, other, "dealview2", exampleDealFixture(t))
 	stdout, err := invoke(t, "", "presentation", "build", "--bundle", presentationBuildBundle, "--out", presentationOut(t))
-	require.ErrorIs(t, err, ErrInput)
+	require.ErrorIs(t, err, cli.ErrInput)
 	assert.Equal(t, "duplicate_id", decodeBuild(t, stdout).Refusal["reason"])
 
 	dead := exampleDealManifest(strings.Repeat("0", 64))
@@ -287,7 +288,7 @@ func TestPresentationBuildRefusesADuplicateIdAndADeadManifest(t *testing.T) {
 // runtime_too_old.
 func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
 	load := func(name string) map[string]interface{} {
-		raw, err := os.ReadFile(filepath.Join("testdata/presentation-manifests", name+".json"))
+		raw, err := os.ReadFile(filepath.Join("../cli/testdata/presentation-manifests", name+".json"))
 		require.NoError(t, err)
 		var m map[string]interface{}
 		require.NoError(t, json.Unmarshal(raw, &m))
@@ -324,7 +325,7 @@ func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
 			}
 			forbids := m["forbids"].(map[string]interface{})
 			var kept []interface{}
-			for _, token := range AsList(forbids[drop.field]) {
+			for _, token := range cli.AsList(forbids[drop.field]) {
 				if token == drop.token {
 					removed = true
 					continue
@@ -375,11 +376,11 @@ func TestThePresentationRuntimeDeclarationIsTheRuntimes(t *testing.T) {
 		"builtin-result-outcome-report.json":    "6c15efd773dd13075fe23ffc204eb2540594765b47b6ee42a1280d9b30511547",
 		"builtin-result.json":                   "5a92f4b1c595488b48fb6b5db3ccd9f69e9d6eb10b41431cf0f3d1471a293650",
 	}
-	entries, err := builtinPresentationFS.ReadDir("assets/presentation/builtin")
+	entries, err := builtinPresentationFS.ReadDir("assets/builtin")
 	require.NoError(t, err)
 	got := map[string]string{}
 	for _, e := range entries {
-		raw, err := builtinPresentationFS.ReadFile("assets/presentation/builtin/" + e.Name())
+		raw, err := builtinPresentationFS.ReadFile("assets/builtin/" + e.Name())
 		require.NoError(t, err)
 		got[e.Name()] = hexSHA256(raw)
 	}
@@ -497,7 +498,7 @@ func TestPresentationBuildLeavesOutAModuleForAnotherAudience(t *testing.T) {
 	// Byte for byte the counterparty page with no plugin module at all.
 	raw, err := os.ReadFile(presentationBuildBundle)
 	require.NoError(t, err)
-	value, err := DecodeBundleJSON(raw)
+	value, err := cli.DecodeBundleJSON(raw)
 	require.NoError(t, err)
 	bare, err := emitter.BuildOfflineHTML(value, pageruntime.IIFE, emitter.OfflineOptions{Audience: "counterparty", CoreRuntimeSHA256: pageruntime.SHA256})
 	require.NoError(t, err)
@@ -511,7 +512,7 @@ func TestPresentationBuildLeavesOutAModuleForAnotherAudience(t *testing.T) {
 
 	refused := presentationOut(t)
 	_, err = invoke(t, "", "presentation", "build", "--bundle", presentationBuildBundle, "--out", refused, "--audience", "counterparty", "--module", id)
-	require.ErrorIs(t, err, ErrInput)
+	require.ErrorIs(t, err, cli.ErrInput)
 	assert.ErrorContains(t, err, "--module "+id+": the module is for audiences keep, not --audience counterparty")
 	assert.NoFileExists(t, refused)
 
@@ -595,7 +596,7 @@ func TestPresentationBuildChecksOnlyTheModulesThePageCarries(t *testing.T) {
 	presentationPlugin(t, root, "dealkeep", keepOnlyDealFixture(t, keepID))
 
 	stdout, err := invoke(t, "", "presentation", "build", "--bundle", presentationBuildBundle, "--out", presentationOut(t), "--audience", "keep")
-	require.ErrorIs(t, err, ErrInput)
+	require.ErrorIs(t, err, cli.ErrInput)
 	b := decodeBuild(t, stdout)
 	assert.Equal(t, "ambiguous", b.Refusal["reason"])
 	assert.ElementsMatch(t, []any{"org.example.deal-view/v0", keepID}, b.Refusal["modules"])
@@ -621,7 +622,7 @@ func TestPresentationBuildWritesNoPageForABundleThatDoesNotVerify(t *testing.T) 
 	pluginRoot(t)
 	raw, err := os.ReadFile(presentationBuildBundle)
 	require.NoError(t, err)
-	value, err := DecodeBundleJSON(raw)
+	value, err := cli.DecodeBundleJSON(raw)
 	require.NoError(t, err)
 	value["root"] = strings.Repeat("0", 64)
 	bundle := writeBundle(t, value)

@@ -436,8 +436,8 @@ type pluginInfo struct {
 	// to that file.
 	checked string
 	// presentations are the checked modules, or refusal why there are none.
-	presentations []presentationModule
-	refusal       *presentationRefusal
+	presentations []PresentationModule
+	refusal       *PresentationRefusal
 }
 
 // pluginMetadata runs the launcher's cli-plugin-metadata handshake. A launcher
@@ -589,7 +589,7 @@ func execPlugin(c *cobra.Command, info pluginInfo, args []string) error {
 
 // execPluginAs is execPlugin with the profile the plugin inherits named, for a
 // caller that read the selection with the command's own flags.
-func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile string) error {
+func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile string, extraEnv ...string) error {
 	checked, err := CheckedTrustedPath(info.path)
 	if err != nil {
 		return InputError("refusing to run plugin from an untrusted path")
@@ -604,7 +604,7 @@ func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile stri
 	// (profileInArgs): a CAPSULECTL_PROFILE exported in the operator's shell
 	// never reaches it, or the plugin would read it as selected.
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, ProfileEnv+"=")
+		return strings.HasPrefix(kv, ProfileEnv+"=") || strings.HasPrefix(kv, pageLineEnv+"=")
 	}), "CAPSULECTL_PLUGIN_API="+PluginAPI)
 	// The profile this command line selects goes with it, so a command the
 	// plugin runs back in the core uses the same one. --profile anywhere in
@@ -612,6 +612,7 @@ func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile stri
 	if profile != "" {
 		cmd.Env = append(cmd.Env, ProfileEnv+"="+profile)
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	// A plugin that calls core back (sealing, verify, profile show) needs to
 	// find this binary; on a host whose PATH lacks the install folder (a hosted
 	// chat never has ~/.local/bin on it) a bare "capsulectl" fails. Core knows

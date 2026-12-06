@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ func printedErrorObject(t *testing.T, out string) map[string]any {
 // name and say what to do, before anything is built or put on record, and
 // leave its bytes as they were (capsule-cli#707).
 func TestDiscloseOntoAnExistingFileNamesItAndTheFix(t *testing.T) {
+	installPresentationPlugin(t) // --html is the presentation plugin's
 	d := newDisclosureProfile(t)
 	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
 	d.checkpoint()
@@ -81,6 +83,12 @@ func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
 	gate := bundlePageGate
 	bundlePageGate = func(map[string]interface{}) error { return refusal }
 	t.Cleanup(func() { bundlePageGate = gate })
+	// The gate is the core's and is injected in process, so this part runs
+	// with a stub page builder registered here: the process is then its own
+	// renderer and forwards nothing to the presentation plugin.
+	extensions := bundleExtensions
+	bundleExtensions = append(slices.Clone(extensions), BundleExtension{Page: func(map[string]interface{}, string) ([]byte, error) { return []byte("<html>"), nil }})
+	t.Cleanup(func() { bundleExtensions = extensions })
 
 	dir := t.TempDir()
 	html := filepath.Join(dir, "existing.html")
@@ -97,6 +105,8 @@ func TestBundleOutputChecksKeepThePageRefusalFallback(t *testing.T) {
 	assert.Contains(t, stderr, "no page written")
 	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
 	bundlePageGate = gate
+	bundleExtensions = extensions
+	installPresentationPlugin(t) // the page below is the plugin's
 
 	// --html and --out naming one file, through an alias too: the page is
 	// written, then the JSON's own write says so and what is on record.

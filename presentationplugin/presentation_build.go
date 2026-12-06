@@ -1,10 +1,11 @@
-package cli
+package presentationplugin
 
 import (
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/action-state-group/capsule-cli/cli"
 	"os"
 	"path"
 	"slices"
@@ -47,9 +48,9 @@ var presentationRuntime = struct {
 
 // The page registry's built-in manifests, agent-action-capsule's
 // schemas/examples/presentation-manifest-v0/builtin-*.json (see
-// assets/presentation/README.md).
+// presentationplugin/assets/README.md).
 //
-//go:embed assets/presentation/builtin/*.json
+//go:embed assets/builtin/*.json
 var builtinPresentationFS embed.FS
 
 // contractReportBuiltinID is agent-action-capsule's built-in manifest for a
@@ -72,13 +73,13 @@ func pageModuleID(id string) string {
 }
 
 func BuiltinPresentationManifests() ([]map[string]interface{}, error) {
-	entries, err := builtinPresentationFS.ReadDir("assets/presentation/builtin")
+	entries, err := builtinPresentationFS.ReadDir("assets/builtin")
 	if err != nil {
 		return nil, err
 	}
 	var out []map[string]interface{}
 	for _, entry := range entries {
-		raw, err := builtinPresentationFS.ReadFile(path.Join("assets/presentation/builtin", entry.Name()))
+		raw, err := builtinPresentationFS.ReadFile(path.Join("assets/builtin", entry.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +119,7 @@ func ManifestString(m map[string]interface{}, key string) string {
 
 func ManifestSet(v interface{}) map[string]bool {
 	out := map[string]bool{}
-	for _, item := range AsList(v) {
+	for _, item := range cli.AsList(v) {
 		if s, ok := item.(string); ok {
 			out[s] = true
 		}
@@ -318,7 +319,7 @@ type presentationNotIncluded struct {
 
 type presentationRefusedPlugin struct {
 	Plugin string `json:"plugin"`
-	*presentationRefusal
+	*cli.PresentationRefusal
 }
 
 type presentationBuildResult struct {
@@ -357,7 +358,7 @@ func excludesAudience(m map[string]interface{}, audience string) bool {
 
 func audienceList(m map[string]interface{}) string {
 	var out []string
-	for _, a := range AsList(m["audiences"]) {
+	for _, a := range cli.AsList(m["audiences"]) {
 		if s, ok := a.(string); ok {
 			out = append(out, s)
 		}
@@ -371,34 +372,34 @@ func audienceList(m map[string]interface{}) string {
 // why. A module for other audiences is left out, so its script never reaches
 // a page built for someone it is not for; naming one with --module is
 // refused.
-func presentationSelection(only []string, audience string) ([]presentationModule, presentationBuildResult, error) {
+func presentationSelection(only []string, audience string) ([]cli.PresentationModule, presentationBuildResult, error) {
 	var result presentationBuildResult
 	want := map[string]bool{}
 	for _, id := range only {
 		want[id] = true
 	}
 	found := map[string]bool{}
-	var modules []presentationModule
-	for _, p := range discoverPlugins() {
-		if p.refusal != nil {
-			result.PluginsRefused = append(result.PluginsRefused, presentationRefusedPlugin{Plugin: p.Name, presentationRefusal: p.refusal})
+	var modules []cli.PresentationModule
+	for _, p := range cli.DiscoverPresentations() {
+		if p.Refusal != nil {
+			result.PluginsRefused = append(result.PluginsRefused, presentationRefusedPlugin{Plugin: p.Plugin, PresentationRefusal: p.Refusal})
 			continue
 		}
-		for _, m := range p.presentations {
+		for _, m := range p.Modules {
 			if len(want) > 0 && !want[m.ID] {
 				continue
 			}
 			found[m.ID] = true
 			if excludesAudience(m.Manifest, audience) {
 				if want[m.ID] {
-					return nil, result, Hint(ErrInput, fmt.Sprintf("--module %s: the module is for audiences %s, not --audience %s; no page written", m.ID, audienceList(m.Manifest), audience))
+					return nil, result, cli.Hint(cli.ErrInput, fmt.Sprintf("--module %s: the module is for audiences %s, not --audience %s; no page written", m.ID, audienceList(m.Manifest), audience))
 				}
-				result.NotIncluded = append(result.NotIncluded, presentationNotIncluded{ID: m.ID, Plugin: p.Name,
+				result.NotIncluded = append(result.NotIncluded, presentationNotIncluded{ID: m.ID, Plugin: p.Plugin,
 					Reason: fmt.Sprintf("the module is for audiences %s, not %s, so the page leaves it out", audienceList(m.Manifest), audience)})
 				continue
 			}
 			if m.Script == nil {
-				result.NotIncluded = append(result.NotIncluded, presentationNotIncluded{ID: m.ID, Plugin: p.Name,
+				result.NotIncluded = append(result.NotIncluded, presentationNotIncluded{ID: m.ID, Plugin: p.Plugin,
 					Reason: "a declarative module has no script for the page's module slots, and this tool does not yet package one"})
 				continue
 			}
@@ -407,7 +408,7 @@ func presentationSelection(only []string, audience string) ([]presentationModule
 	}
 	for _, id := range only {
 		if !found[id] {
-			return nil, result, Hint(ErrInput, fmt.Sprintf("--module %s: no installed plugin offers a presentation module with that id that loaded (see `capsulectl plugin ls`)", id))
+			return nil, result, cli.Hint(cli.ErrInput, fmt.Sprintf("--module %s: no installed plugin offers a presentation module with that id that loaded (see `capsulectl plugin ls`)", id))
 		}
 	}
 	return modules, result, nil
@@ -462,12 +463,12 @@ func readPresentationSettings(c *cobra.Command) (presentationSettings, error) {
 	s.maxFragmentLength, _ = c.Flags().GetInt("max-fragment-length")
 	s.viewerURL, _ = c.Flags().GetString("viewer-url")
 	if s.audience == "" {
-		return s, Hint(ErrInput, "--audience must not be empty; \"*\" is no particular audience")
+		return s, cli.Hint(cli.ErrInput, "--audience must not be empty; \"*\" is no particular audience")
 	}
 	switch s.depth {
 	case "", "L0", "L1", "L2":
 	default:
-		return s, Hint(ErrInput, "--depth must be L0, L1 or L2")
+		return s, cli.Hint(cli.ErrInput, "--depth must be L0, L1 or L2")
 	}
 	return s, nil
 }
@@ -477,10 +478,10 @@ func readPresentationSettings(c *cobra.Command) (presentationSettings, error) {
 // malformed one is a malformed request for its fragment row.
 func checkFragmentSettings(s presentationSettings) error {
 	if s.maxFragmentLength < 0 || s.maxFragmentLength > emitter.FragmentTokenMaxLength {
-		return Hint(ErrInput, fmt.Sprintf("--max-fragment-length must be 0 (the default budget, %d) or from 1 to %d", emitter.FragmentTokenDefaultBudget, emitter.FragmentTokenMaxLength))
+		return cli.Hint(cli.ErrInput, fmt.Sprintf("--max-fragment-length must be 0 (the default budget, %d) or from 1 to %d", emitter.FragmentTokenDefaultBudget, emitter.FragmentTokenMaxLength))
 	}
 	if strings.Contains(s.viewerURL, "#") {
-		return Hint(ErrInput, "--viewer-url must not already carry a fragment")
+		return cli.Hint(cli.ErrInput, "--viewer-url must not already carry a fragment")
 	}
 	return nil
 }
@@ -526,7 +527,7 @@ func preparePresentationPage(s presentationSettings, readBundle func() (map[stri
 	}
 	// The page checks itself; it is written only when `verify --bundle`
 	// calls the bundle VALID, as for every page this tool writes.
-	if err := PageGate(value); err != nil {
+	if err := cli.PageGate(value); err != nil {
 		return nil, options, &pageGateRefusal{err}
 	}
 	// One wording pack per page: with one module, its own; with several
@@ -535,7 +536,7 @@ func preparePresentationPage(s presentationSettings, readBundle func() (map[stri
 	slots := make([]emitter.Module, 0, len(modules))
 	slotOf := map[string]int{} // script digest -> index in slots
 	for _, m := range modules {
-		row := presentationBuildModule{ID: m.ID, Plugin: m.plugin, ScriptSHA256: m.Script.SHA256, StyleSHA256: []string{}, Wording: "none"}
+		row := presentationBuildModule{ID: m.ID, Plugin: m.Plugin, ScriptSHA256: m.Script.SHA256, StyleSHA256: []string{}, Wording: "none"}
 		for _, st := range m.Styles {
 			row.StyleSHA256 = append(row.StyleSHA256, st.SHA256)
 		}
@@ -612,12 +613,12 @@ func packagePresentation(value map[string]interface{}, options emitter.OfflineOp
 
 func presentationCommands() *cobra.Command {
 	group := &cobra.Command{Use: "presentation", Short: "Build pages with the installed plugins' presentation modules, and say which module a bundle resolves to and which packagings are available"}
-	build := &cobra.Command{Use: "build", Short: "Write a bundle's page as an offline file, a fragment permalink or an embedded snippet, with the plugins' presentation modules in its module slots", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	build := &cobra.Command{Use: "build", Short: "Write a bundle's page as an offline file, a fragment permalink or an embedded snippet, with the plugins' presentation modules in its module slots", Args: cli.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		bundlePath, _ := c.Flags().GetString("bundle")
 		out, _ := c.Flags().GetString("out")
 		format, _ := c.Flags().GetString("format")
 		if bundlePath == "" || out == "" {
-			return Hint(ErrInput, "--bundle and --out are required")
+			return cli.Hint(cli.ErrInput, "--bundle and --out are required")
 		}
 		s, err := readPresentationSettings(c)
 		if err != nil {
@@ -630,30 +631,30 @@ func presentationCommands() *cobra.Command {
 				return err
 			}
 		case "static":
-			return Hint(ErrInput, "--"+noDocumentMessage)
+			return cli.Hint(cli.ErrInput, "--"+noDocumentMessage)
 		default:
-			return Hint(ErrInput, fmt.Sprintf("--format %s is not a packaging target (html, fragment, embedded, static)", format))
+			return cli.Hint(cli.ErrInput, fmt.Sprintf("--format %s is not a packaging target (html, fragment, embedded, static)", format))
 		}
 		result := presentationBuildResult{Format: format, Audience: s.audience, Depth: s.depth, Runtime: presentationRuntime,
 			Page: "not written", Modules: []presentationBuildModule{}}
 		value, options, err := preparePresentationPage(s, func() (map[string]interface{}, error) {
-			raw, err := ReadBundleInput(bundlePath)
+			raw, err := cli.ReadBundleInput(bundlePath)
 			if err != nil {
 				return nil, err
 			}
-			return DecodeBundleJSON(raw)
+			return cli.DecodeBundleJSON(raw)
 		}, &result)
 		var refusal *presentationBuildRefusal
 		var gate *pageGateRefusal
 		switch {
 		case errors.As(err, &refusal):
 			result.Refusal = refusal
-			if err := Output(c, result); err != nil {
+			if err := cli.Output(c, result); err != nil {
 				return err
 			}
-			return Hint(ErrInput, refusal.Error())
+			return cli.Hint(cli.ErrInput, refusal.Error())
 		case errors.As(err, &gate):
-			if outErr := Output(c, result); outErr != nil {
+			if outErr := cli.Output(c, result); outErr != nil {
 				return outErr
 			}
 			return gate.err
@@ -664,20 +665,20 @@ func presentationCommands() *cobra.Command {
 		var unavailable *packagingReason
 		if errors.As(err, &unavailable) {
 			result.Unavailable = unavailable
-			if err := Output(c, result); err != nil {
+			if err := cli.Output(c, result); err != nil {
 				return err
 			}
-			return Hint(ErrInput, fmt.Sprintf("--format %s is unavailable (%s): %s; nothing written", format, unavailable.Code, unavailable.Message))
+			return cli.Hint(cli.ErrInput, fmt.Sprintf("--format %s is unavailable (%s): %s; nothing written", format, unavailable.Code, unavailable.Message))
 		} else if err != nil {
-			return Hint(ErrInput, "no page written: "+err.Error())
+			return cli.Hint(cli.ErrInput, "no page written: "+err.Error())
 		}
-		if err = AtomicFile(out, page, false); errors.Is(err, os.ErrExist) {
-			return Hint(ErrInput, fmt.Sprintf("--out %s already exists (or was created by another process while this one ran); nothing was overwritten; pass another path", out))
+		if err = cli.AtomicFile(out, page, false); errors.Is(err, os.ErrExist) {
+			return cli.Hint(cli.ErrInput, fmt.Sprintf("--out %s already exists (or was created by another process while this one ran); nothing was overwritten; pass another path", out))
 		} else if err != nil {
 			return err
 		}
 		result.Page, result.Out = "written", out
-		return Output(c, result)
+		return cli.Output(c, result)
 	}}
 	build.Flags().String("bundle", "", "A held, disclosed Evidence Bundle (the page is written only when `verify --bundle` calls it VALID)")
 	build.Flags().String("out", "", "Write the page here (new file): the offline .html, the fragment token (or URL) with a newline, or the embedded snippet")

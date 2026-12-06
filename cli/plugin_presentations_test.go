@@ -312,7 +312,7 @@ func TestAnOlderHostIgnoresPresentations(t *testing.T) {
 }
 
 // The vendored manifest schema is agent-action-capsule's, unmodified, as of
-// the release go.mod pins (assets/presentation/README.md).
+// the release go.mod pins (presentationplugin/assets/README.md).
 func TestThePresentationSchemaIsPinned(t *testing.T) {
 	assert.Equal(t, "0dd26b529332eaefeffde39fd474da1707b46d686cb4199b771b45c37b18a6be", hexSHA256(presentationManifestSchema), "refresh from agent-action-capsule at the pinned release; never hand-edit")
 }
@@ -455,7 +455,7 @@ func TestPresentationsLoadBesideTheCheckedLauncher(t *testing.T) {
 	// Without a checked path nothing is resolved again: the refusal says so
 	// (a fallback re-resolving name would reach b/ and refuse on a digest).
 	_, err = loadPresentations(pluginInfo{path: name, Presentations: info.Presentations})
-	var refusal *presentationRefusal
+	var refusal *PresentationRefusal
 	require.ErrorAs(t, err, &refusal, "no checked path, no presentations")
 	assert.Equal(t, "unreadable", refusal.Reason)
 }
