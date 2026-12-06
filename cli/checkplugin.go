@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
+	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	"github.com/spf13/cobra"
 )
 
@@ -41,6 +41,7 @@ const (
 	// checkReleasePrefix starts the signed action_id of an action record that
 	// ran on a person's answer; the answer's capsule id follows it.
 	checkReleasePrefix = "check-release:"
+	checkClaimKind     = "check-claim/v0"
 	checkNoneConfig    = "none_configured"
 	checkMaxOutput     = RulesMaxOutput
 	checkMaxContext    = 64 << 10
@@ -513,52 +514,57 @@ func checkAnswerReleased(ctx context.Context, t *Target, answerID string) (bool,
 	return used, err
 }
 
-// checkClaimRoot, when set, replaces the claims directory (tests only).
-var checkClaimRoot string
+// errApprovalSpent is a person's answer that was already used: its claim
+// is in the log, or an action record already ran on it. The command did not run.
+var errApprovalSpent = InputError("approval used, command did not run, ask again: a new check answer is needed")
 
-// checkClaimDir is where one-time claims live: under the home directory the
-// account database names, not $HOME, which the caller's environment could
-// point somewhere else.
-func checkClaimDir() (string, error) {
-	if checkClaimRoot != "" {
-		return checkClaimRoot, nil
+// claim takes the one-time claim on a person's answer before the action
+// starts, as an entry of the profile's own CLL. The claim capsule is
+// deterministic (its content depends only on the ask_human answer: fixed
+// action id, operator and developer, and the answer's own timestamp), so
+// every claimant seals the same capsule id, and the log's Append says whether
+// this call inserted it first. Only the first inserter may start the action;
+// a repeat, a retry after a crash and another profile or user sharing the log
+// all find it already there. A crash after the claim leaves the answer spent:
+// a new check answer is needed.
+func (s checkSealer) claim(ctx context.Context, answer artifact.Record) (claimID string, err error) {
+	capsule, err := emit.DecodePayload(answer.Capsule)
+	if err != nil {
+		return "", err
 	}
-	home := ""
-	if u, err := user.Current(); err == nil {
-		home = u.HomeDir
+	ts, _ := capsule["timestamp"].(string)
+	at, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return "", InputError("the check answer carries no readable timestamp")
 	}
-	if home == "" {
-		var err error
-		if home, err = os.UserHomeDir(); err != nil {
+	body, _ := json.Marshal(map[string]any{"kind": checkClaimKind, "answer_capsule_id": answer.CapsuleID})
+	record, err := Seal(Request{
+		Version: "capsule-seal-request/v1",
+		Capsule: emit.Input{ActionID: "check-claim:" + answer.CapsuleID, ActionType: emit.ActionTypeFYI, Operator: "capsulectl", Developer: "capsulectl", Timestamp: at},
+		Payload: body,
+	}, s.key)
+	if err != nil {
+		return "", err
+	}
+	if _, err = s.t.Artifacts.Get(ctx, record.CapsuleID); errors.Is(err, artifact.ErrNotFound) {
+		if err = s.t.Artifacts.Put(ctx, record); err != nil {
 			return "", err
 		}
+	} else if err != nil {
+		return "", err
 	}
-	return filepath.Join(home, ".capsule", "check-claims"), nil
-}
-
-// claimAnswer takes the one-time claim on a person's answer before the
-// action starts: an exclusive file under the user's home, so two processes of
-// one OS user cannot both run on one answer, and a crash after the claim
-// leaves the answer spent (a new one is needed) rather than reusable.
-func claimAnswer(p Profile, answerID string) error {
-	dir, err := checkClaimDir()
+	id, err := hex.DecodeString(record.CapsuleID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	// One claim per log and answer, and one per OS user whichever config
-	// directory or artifact namespace the profile was loaded with.
-	key := checkSHA256Hex([]byte(p.LogID + "\x00" + answerID))
-	f, err := os.OpenFile(filepath.Join(dir, key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return InputError("this ask_human answer was already claimed by a run of the approved action; a new answer is needed")
-	}
+	res, err := s.t.Log.Append(ctx, cll.AppendInput{Value: id, AppendedAt: time.Now().UTC()})
 	if err != nil {
-		return err
+		return "", ErrPending
 	}
-	return f.Close()
+	if res.Outcome != cll.AppendInserted {
+		return record.CapsuleID, errApprovalSpent
+	}
+	return record.CapsuleID, nil
 }
 
 // NewRecordCommand is `record`: the governed action and the person's
@@ -685,10 +691,22 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	case c.Flags().Changed("approval"):
 		// A person answered a held ask_human: the plugin is not asked again.
 		path, _ := c.Flags().GetString("approval")
-		decision, answerID, humanID, e := checkApproval(c, t, pin, path, actionDigest)
+		appr, e := checkApproval(c, t, sealer, pin, path, actionDigest)
+		if errors.Is(e, errApprovalSpent) {
+			// Say so on the record when we can: the command did not run, and
+			// the claim (or the earlier run) that spent the approval is cited.
+			spent := map[string]any{"action_name": name, "payload_digest": payloadDigest, "action_digest": actionDigest, "argv_digest": argvDigest,
+				"check": "approval_spent", "answer_capsule_id": appr.AnswerID, "claim_capsule_id": appr.ClaimID, "ran": false}
+			if req, rerr := sealer.request(checkRecordKind, actionDigest, spent); rerr == nil {
+				if pub, perr := sealer.publish(c.Context(), req); perr == nil {
+					fmt.Fprintln(c.ErrOrStderr(), "recorded as not run: "+pub.CapsuleID)
+				}
+			}
+		}
 		if e != nil {
 			return e
 		}
+		decision, answerID, humanID := appr.Decision, appr.AnswerID, appr.HumanID
 		record["check"], record["answer_capsule_id"], record["human_answer_capsule_id"] = "answered", answerID, humanID
 		result.AnswerCapsuleID = answerID
 		if decision == DecisionAllow {
@@ -820,64 +838,72 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 // asking the plugin again: it is signed by a pinned approver key, answers an
 // ask_human check answer this profile's own log holds (signed by a trusted
 // key, for the same action digest), and no earlier action record cites it.
-func checkApproval(c *cobra.Command, t *Target, pin ProfileRulesChecker, path, actionDigest string) (decision, answerID, humanID string, err error) {
+// approvalResult is what a verified approval releases: the person's decision,
+// the ask_human answer and approval it rests on, and the claim that spent it.
+type approvalResult struct {
+	Decision, AnswerID, HumanID, ClaimID string
+}
+
+func checkApproval(c *cobra.Command, t *Target, sealer checkSealer, pin ProfileRulesChecker, path, actionDigest string) (res approvalResult, err error) {
+	var answerID string
 	keys, err := ParseKeys(pin.ApproverKeys)
 	if err != nil {
-		return "", "", "", err
+		return res, err
 	}
 	if len(keys) == 0 {
-		return "", "", "", InputError("no approver_keys are pinned for this profile's check plugin, so no human answer can be accepted")
+		return res, InputError("no approver_keys are pinned for this profile's check plugin, so no human answer can be accepted")
 	}
 	rec, err := readRecord(path)
 	if err != nil {
-		return "", "", "", err
+		return res, err
 	}
 	m, err := verifiedPayload(rec, keys)
 	if err != nil {
-		return "", "", "", InputError(fmt.Sprintf("the --approval file is not a verified answer of a pinned approver key: %v", err))
+		return res, InputError(fmt.Sprintf("the --approval file is not a verified answer of a pinned approver key: %v", err))
 	}
 	if m["kind"] != checkHumanKind {
-		return "", "", "", InputError("the approval file is not a record answer capsule")
+		return res, InputError("the approval file is not a record answer capsule")
 	}
 	answerID, _ = m["check_answer_capsule_id"].(string)
 	if m["action_digest"] != actionDigest || answerID == "" {
-		return "", "", "", InputError("the --approval file answers another action than this command: run the command it was given for")
+		return res, InputError("the --approval file answers another action than this command: run the command it was given for")
 	}
 	answerRec, err := t.Artifacts.Get(c.Context(), answerID)
 	if err != nil {
-		return "", "", "", InputError("this profile's log holds no check answer for the approval")
+		return res, InputError("this profile's log holds no check answer for the approval")
 	}
 	trusted, err := ParseKeys(t.Profile.TrustedKeys)
 	if err != nil {
-		return "", "", "", err
+		return res, err
 	}
 	am, err := verifiedPayload(answerRec, trusted)
 	if err != nil {
-		return "", "", "", InputError(fmt.Sprintf("the check answer the --approval file answers does not verify: %v", err))
+		return res, InputError(fmt.Sprintf("the check answer the --approval file answers does not verify: %v", err))
 	}
 	if held, err := checkAnswerHeldInLog(c.Context(), t, answerID); err != nil {
-		return "", "", "", err
+		return res, err
 	} else if !held {
-		return "", "", "", InputError("this profile's log does not hold the check answer the --approval file answers")
+		return res, InputError("this profile's log does not hold the check answer the --approval file answers")
 	}
 	if am["kind"] != checkAnswerKind || am["effective_decision"] != DecisionAskHuman || am["action_digest"] != actionDigest {
-		return "", "", "", InputError("the approval does not answer an ask_human check of this action")
+		return res, InputError("the approval does not answer an ask_human check of this action")
 	}
 	if used, err := checkAnswerReleased(c.Context(), t, answerID); err != nil {
-		return "", "", "", err
+		return res, err
 	} else if used {
-		return "", "", "", InputError("an earlier action record already ran on a person's answer to this check; a new check answer is needed")
+		return approvalResult{AnswerID: answerID}, errApprovalSpent
 	}
 	d, _ := m["decision"].(string)
 	if d != DecisionAllow && d != DecisionRefuse {
-		return "", "", "", InputError("the approval's decision must be allow or refuse")
+		return res, InputError("the approval's decision must be allow or refuse")
 	}
 	// The claim comes last, after every check that can refuse, and before
 	// anything runs. A refusal ends the request: it is claimed too.
-	if err = claimAnswer(t.Profile, answerID); err != nil {
-		return "", "", "", err
+	claimID, err := sealer.claim(c.Context(), answerRec)
+	if err != nil {
+		return approvalResult{AnswerID: answerID, ClaimID: claimID}, err
 	}
-	return d, answerID, rec.CapsuleID, nil
+	return approvalResult{Decision: d, AnswerID: answerID, HumanID: rec.CapsuleID, ClaimID: claimID}, nil
 }
 
 func newRecordAnswerCommand() *cobra.Command {

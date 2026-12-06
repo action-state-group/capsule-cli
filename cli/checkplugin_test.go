@@ -71,8 +71,6 @@ func newJSONLProfile(t *testing.T, name string, trusted ...string) (Profile, ed2
 func newCheckRig(t *testing.T, pinJSON func(rig *checkRig) string) *checkRig {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	checkClaimRoot = t.TempDir()
-	t.Cleanup(func() { checkClaimRoot = "" })
 	rig := &checkRig{root: pluginRoot(t), counter: filepath.Join(t.TempDir(), "ran")}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -319,9 +317,10 @@ func TestRecordActionAskHumanWaitsForASignedSingleUseAnswer(t *testing.T) {
 	record := rig.payloadOf(t, result["record_capsule_id"].(string))
 	assert.NotEmpty(t, record["human_answer_capsule_id"])
 
-	// A second use of the same answer is refused: it is single use.
+	// A second use of the same answer is refused, plainly: it is single use.
 	_, err = rig.act(t, "--approval", approval)
 	require.Error(t, err)
+	assert.ErrorContains(t, err, "approval used, command did not run, ask again")
 	assert.Equal(t, 1, rig.ran(t))
 
 	// No approver pinned: nothing can be approved.
@@ -649,9 +648,22 @@ func TestRecordActionApprovalGuards(t *testing.T) {
 	assert.Equal(t, 0, rig.ran(t), "an answer outside this profile's log releases nothing")
 
 	// A spent one-time claim (a run that crashed after claiming) refuses the answer.
-	require.NoError(t, claimAnswer(agent, answerID))
-	_, err = rig.act(t, "--approval", approval)
-	require.Error(t, err)
+	answerRec, err := readRecord(answerFile)
+	require.NoError(t, err)
+	claimTarget, err := OpenTarget(t.Context(), agent, UsePublication)
+	require.NoError(t, err)
+	claimSealer := checkSealer{t: claimTarget, key: agentKey, operator: "o", developer: "d"}
+	claimID, err := claimSealer.claim(t.Context(), answerRec)
+	require.NoError(t, err)
+	// A second claim of the same answer, by anyone sharing the log, is the same capsule and not first.
+	again, err := claimSealer.claim(t.Context(), answerRec)
+	require.ErrorIs(t, err, errApprovalSpent)
+	assert.Equal(t, claimID, again, "every claimant seals the same claim capsule")
+	require.NoError(t, claimTarget.Close())
+	out, err := invoke(t, "", "record", "action", "--profile", "agent", "--name", "send", "--approval", approval, "--", "sh", "-c", "printf x >> "+rig.counter)
+	require.Error(t, err, out)
+	assert.ErrorContains(t, err, "approval used, command did not run, ask again")
+	assert.Contains(t, out, "recorded as not run")
 	assert.Equal(t, 0, rig.ran(t))
 }
 

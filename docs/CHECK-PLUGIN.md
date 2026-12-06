@@ -105,14 +105,15 @@ fails the command does not run. If the command ran and the action record cannot 
 sealed, the exit is the pending class (4) and the frozen record request is printed
 so `capsulectl publish --request FILE` completes it without running anything again.
 
-### The two capsules
+### The capsules
 
-Both are `fyi` capsules of the profile's log, signed with its key, with a JSON
+The answer and the action record (and a claim, when a person's approval is used) are `fyi` capsules of the profile's log, signed with its key, with a JSON
 payload whose `kind` names them:
 
 - `check-answer/v0`: `action_digest`, `input_sha256`, `effective_decision`, the
   plugin's `answer` verbatim as parsed, its `plugin` identity, `reasons`,
   `raw_output_sha256`, and `failure` and `failure_detail` when it could not answer.
+- `check-claim/v0`: `answer_capsule_id`, sealed once per `ask_human` answer when a person's approval is used.
 - `check-action-record/v0`: `action_name`, `payload_digest`, `action_digest`,
   `check` (`answered` or `none_configured`), `answer_capsule_id` (the link to the
   answer, an exact digest binding), `human_answer_capsule_id` when a person's
@@ -141,14 +142,18 @@ for the same `action_digest`, that answer is an entry of this profile's own log,
 no earlier action record ran on a person's answer to it. Both the approval and the
 answer must be signed capsules whose payload is the original the signature commits to
 (an unbound attachment is refused). The answer is claimed once, before the command
-starts, by an exclusive file under `.capsule/check-claims/` in the home directory the account
-database names (not `$HOME`), keyed by log id and answer: two runs by one OS user cannot both
-start, and a run that crashed after claiming leaves the answer spent, so a new check answer is
-needed. An action record that ran on a person's answer also carries that answer's id in its
-signed `action_id` (`check-release:<answer id>:...`), so the log scan finds it even when the
-record's payload was purged. The claim is local to the OS user, and the scan reads only records
-this profile's artifact store holds, so a record another profile's store holds for a shared log
-is not seen. With no `approver_keys` pinned, nothing can be approved.
+starts: the core appends a claim capsule (`check-claim/v0`, deterministic: its content depends only
+on the `ask_human` answer, so every claimant seals the same capsule id) to the profile's own log, and
+the log's append says whether this call inserted it first. Only the first inserter starts the command;
+a repeat, a retry and another profile or user sharing the log find it taken. A run that crashed after
+the claim leaves the approval spent, with no action record citing the claim. The next `record action` on
+it says so plainly ("approval used, command did not run, ask again"), writes an action record that
+says not run (`check: approval_spent`, citing the claim) when it can, and a new check answer is
+needed. An action record that ran on a person's answer also carries that answer's id in its signed
+`action_id` (`check-release:<answer id>:...`), so a purged payload does not hide it.
+
+Single use holds within one log. Two profiles on separate logs are not protected from each other,
+and nothing here promises that they are. With no `approver_keys` pinned, nothing can be approved.
 A `--refuse` answer ends the request and is recorded the same way.
 
 ## Writing a plugin
