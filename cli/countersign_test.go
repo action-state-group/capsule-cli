@@ -24,6 +24,7 @@ import (
 	"github.com/action-state-group/checkpointed-local-log/go/store/memory"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/veraison/go-cose"
 )
 
 // withheldBundleFixture builds a checkpointed, single-record, payloads=none
@@ -1146,4 +1147,324 @@ func TestProfileCountersignDirectory(t *testing.T) {
 	stored, err = LoadProfile(p.Name)
 	require.NoError(t, err)
 	assert.Empty(t, stored.Countersign.Directory)
+}
+
+// The evidencebook fixtures in testdata/countersign/time-marker are copied from
+// evidencebook main at bc3afe7d (SOURCE.md there): withheld bundles whose
+// records are sealed by evidencebook's book sealer, each carrying its signed
+// evidence_time_marker member (or none, for legacy-record).
+func timeMarkerFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "countersign", "time-marker", name+".json"))
+	require.NoError(t, err)
+	return raw
+}
+
+func decodedTimeMarkerFixture(t *testing.T, name string) map[string]interface{} {
+	t.Helper()
+	bundle, err := DecodeBundleJSON(timeMarkerFixture(t, name))
+	require.NoError(t, err)
+	return bundle
+}
+
+// resealCapsule recomputes a capsule's capsule_id after a change and signs it
+// with key, as a producer would, so a test can set any member value behind a
+// valid identity and signature.
+func resealCapsule(t *testing.T, capsule map[string]interface{}, key ed25519.PrivateKey) {
+	t.Helper()
+	preimage := map[string]interface{}{}
+	for name, member := range capsule {
+		if name != "capsule_id" && !canonical.LocalOnlyFields[name] {
+			preimage[name] = member
+		}
+	}
+	data, err := canonical.JCS(preimage)
+	require.NoError(t, err)
+	sum := sha256.Sum256(data)
+	capsule["capsule_id"] = hex.EncodeToString(sum[:])
+	public := key.Public().(ed25519.PublicKey)
+	contentType := "application/agent-action-capsule-id"
+	protected := append([]byte{0xa3, 0x03, 0x78, byte(len(contentType))}, contentType...)
+	protected = append(protected, 0x04, 0x58, ed25519.PublicKeySize)
+	protected = append(protected, public...)
+	protected = append(protected, 0x01, 0x27)
+	message := cose.NewSign1Message()
+	message.Headers.RawProtected = append([]byte{0x58, byte(len(protected))}, protected...)
+	message.Headers.Protected.SetAlgorithm(cose.AlgorithmEdDSA)
+	message.Payload = sum[:]
+	signer, err := cose.NewSigner(cose.AlgorithmEdDSA, key)
+	require.NoError(t, err)
+	require.NoError(t, message.Sign(rand.Reader, nil, signer))
+	envelope, err := message.MarshalCBOR()
+	require.NoError(t, err)
+	capsule["signature"] = hex.EncodeToString(envelope)
+	capsule["key_id"] = hex.EncodeToString(public)
+}
+
+func firstRecord(t *testing.T, bundle map[string]interface{}) map[string]interface{} {
+	t.Helper()
+	records, ok := bundle["records"].([]interface{})
+	require.True(t, ok)
+	record, ok := records[0].(map[string]interface{})
+	require.True(t, ok)
+	return record
+}
+
+// The command refuses each marked fixture before signing, sending or writing,
+// naming the marker; the unmarked fixture passes the guard and goes on to the
+// network (the unreachable .invalid service fails it, which is not a refusal).
+func TestCountersignRequestCommandReadsTheSignedTimeMarker(t *testing.T) {
+	profile, _ := profileFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	require.NoError(t, SaveProfile(profile, false))
+	cases := []struct {
+		fixture string
+		refused string
+	}{
+		{"placed-record", "was placed at a time the caller stated (its signed evidence_time_marker carries placement)"},
+		{"placed-close", "closes records placed at times the caller stated (its signed evidence_time_marker carries placed_records)"},
+		{"reproduced-record", "reproduced scratch book (its signed evidence_time_marker carries reproduction)"},
+		{"new-unmarked", ""},
+		{"legacy-record", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			raw := timeMarkerFixture(t, tc.fixture)
+			path := filepath.Join(t.TempDir(), "bundle.json")
+			require.NoError(t, os.WriteFile(path, raw, 0o600))
+			_, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", "https://countersign.invalid/", "--window", "30d", "--bundle", path)
+			if tc.refused == "" {
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, ErrInput, "a bundle with no marked record is not refused")
+			} else {
+				require.ErrorIs(t, err, ErrInput)
+				assert.ErrorContains(t, err, tc.refused)
+			}
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, raw, after)
+		})
+	}
+}
+
+// A verified {"rule":1} is accepted whatever its record is; legacy records,
+// which carry no member, get the note with the count and the plain fact, and
+// a bundle whose every record carries a member gets none.
+func TestCountersignTimeMarkerNote(t *testing.T) {
+	assert.Empty(t, timeMarkerNote(decodedTimeMarkerFixture(t, "new-unmarked")))
+	legacy := decodedTimeMarkerFixture(t, "legacy-record")
+	require.NoError(t, refuseCallerTimedBundle(legacy))
+	assert.Equal(t, "3 of 3 records carry no time marker; this command did not check how they were timed.", timeMarkerNote(legacy))
+	// A shown header is checked by the header refusals, so it is not counted.
+	firstRecord(t, legacy)["evidence_record_header"] = map[string]interface{}{"record_type": "message"}
+	assert.Equal(t, "2 of 3 records carry no time marker; this command did not check how they were timed.", timeMarkerNote(legacy))
+	require.NoError(t, refuseCallerTimedBundle(decodedTimeMarkerFixture(t, "new-unmarked")))
+}
+
+// A member behind a valid capsule_id and producer signature (resealed with a
+// test key) is read; every shape the sealer never writes is refused, and so
+// is a member that cannot be trusted: a changed member under the old id, a
+// matching id under an invalid signature, a missing signature.
+func TestCountersignRefusesUntrustedOrInvalidTimeMarker(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	obj := func(members ...interface{}) map[string]interface{} {
+		m := map[string]interface{}{}
+		for i := 0; i < len(members); i += 2 {
+			m[members[i].(string)] = members[i+1]
+		}
+		return m
+	}
+	one := json.Number("1")
+	cases := []struct {
+		name    string
+		member  interface{}
+		refused string
+	}{
+		{"rule only", obj("rule", one), ""},
+		{"placement", obj("rule", one, "placement", "stated"), "carries placement"},
+		{"placed_records", obj("rule", one, "placed_records", json.Number("3")), "carries placed_records"},
+		{"reproduction", obj("rule", one, "reproduction", "caller"), "carries reproduction"},
+		{"null", nil, "invalid evidence_time_marker (it is not an object)"},
+		{"not an object", "stated", "it is not an object"},
+		{"no rule", obj("placement", "stated"), "a rule that is not 1"},
+		{"unknown rule", obj("rule", json.Number("2")), "a rule that is not 1"},
+		{"unknown member", obj("rule", one, "x", one), `unknown member "x"`},
+		{"placement other value", obj("rule", one, "placement", "backfilled"), `placement that is not "stated"`},
+		{"reproduction other value", obj("rule", one, "reproduction", "yes"), `reproduction that is not "caller"`},
+		{"placed_records zero", obj("rule", one, "placed_records", json.Number("0")), "count of at least 1"},
+		{"placed_records negative", obj("rule", one, "placed_records", json.Number("-1")), "count of at least 1"},
+		{"placed_records string", obj("rule", one, "placed_records", "2"), "count of at least 1"},
+		{"placement with a count", obj("rule", one, "placement", "stated", "placed_records", one), "no record carries together"},
+		{"placement with reproduction", obj("rule", one, "placement", "stated", "reproduction", "caller"), "no record carries together"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := decodedTimeMarkerFixture(t, "new-unmarked")
+			record := firstRecord(t, bundle)
+			record[timeMarkerMember] = tc.member
+			resealCapsule(t, record, key)
+			err := refuseCallerTimedBundle(bundle)
+			if tc.refused == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInput)
+			assert.ErrorContains(t, err, tc.refused)
+		})
+	}
+
+	// Numbers a capsule_id cannot cover (AAC forbids floats and unsafe
+	// integers in digest-bearing members) never get past the identity check;
+	// the parse refuses them as well.
+	for _, value := range []json.Number{"1.0", "1.5", "1e0", "99999999999999999999", "-1", "+1"} {
+		_, err := parseTimeMarker(obj("rule", one, "placed_records", value))
+		assert.Error(t, err, string(value))
+	}
+	_, err = parseTimeMarker(obj("rule", json.Number("1.0")))
+	assert.Error(t, err)
+	// A {"rule":1} capsule is trusted only while its identity and signature hold.
+	untrusted := []struct {
+		name    string
+		mutate  func(record map[string]interface{})
+		refused string
+	}{
+		{"member changed under the old capsule_id", func(r map[string]interface{}) { r[timeMarkerMember] = obj("rule", one, "x", one) }, "capsule_id does not match its content"},
+		{"tampered member, id not recomputed", func(r map[string]interface{}) { r[timeMarkerMember] = obj("rule", one, "placement", "stated") }, "capsule_id does not match its content"},
+		{"id matches content, signature by another key", func(r map[string]interface{}) {
+			resealCapsule(t, r, key)
+			r["key_id"] = hex.EncodeToString(other.Public().(ed25519.PublicKey))
+		}, "producer signature does not verify"},
+		{"id matches content, signature removed", func(r map[string]interface{}) {
+			resealCapsule(t, r, key)
+			delete(r, "signature")
+			delete(r, "key_id")
+		}, "producer signature does not verify"},
+		{"id matches content, signature corrupted", func(r map[string]interface{}) {
+			resealCapsule(t, r, key)
+			sig := r["signature"].(string)
+			r["signature"] = sig[:len(sig)-2] + "00"
+		}, "producer signature does not verify"},
+	}
+	for _, tc := range untrusted {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := decodedTimeMarkerFixture(t, "new-unmarked")
+			require.NoError(t, refuseCallerTimedBundle(bundle))
+			tc.mutate(firstRecord(t, bundle))
+			err := refuseCallerTimedBundle(bundle)
+			require.ErrorIs(t, err, ErrInput)
+			assert.ErrorContains(t, err, tc.refused)
+		})
+	}
+
+	// A mutation that leaves a member with a placed marker is refused for the
+	// marker only once the signature holds: a bad signature is named first.
+	bundle := decodedTimeMarkerFixture(t, "placed-record")
+	firstRecord(t, bundle)["signature"] = "00"
+	err = refuseCallerTimedBundle(bundle)
+	require.ErrorIs(t, err, ErrInput)
+	assert.ErrorContains(t, err, "producer signature does not verify")
+}
+
+// Where a header is shown beside a verified member, the two must say the same:
+// {"rule":1} against a header carrying a marker, and a placed member against a
+// header carrying none, are both refused as a disagreement, from a record's
+// own header and from a disclosed header or input original held to the
+// capsule's agent_input_digest.
+func TestCountersignTimeMarkerMustAgreeWithAVisibleHeader(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	one := json.Number("1")
+	header := func(extra map[string]interface{}) map[string]interface{} {
+		h := map[string]interface{}{"v": one, "book_id": "book-1", "seq": json.Number("3"), "record_type": "message", "epistemic_type": "statement", "committed_at": "2026-12-06T07:00:00Z", "links": []interface{}{}}
+		for k, v := range extra {
+			h[k] = v
+		}
+		return h
+	}
+	placement := map[string]interface{}{"clock": "stated"}
+	cases := []struct {
+		name   string
+		member map[string]interface{}
+		header map[string]interface{}
+		agrees bool
+	}{
+		{"rule only against a plain header", map[string]interface{}{"rule": one}, header(nil), true},
+		{"rule only against a placed header", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placement": placement}), false},
+		{"rule only against a reproduced header", map[string]interface{}{"rule": one}, header(map[string]interface{}{"reproduction": map[string]interface{}{"clock": "caller"}}), false},
+		{"rule only against a Close over placed records", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placed_records": json.Number("2")}), false},
+		{"rule only against a zero count", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placed_records": json.Number("0")}), true},
+	}
+	for _, tc := range cases {
+		build := func(t *testing.T, ownHeader bool) (map[string]interface{}, map[string]interface{}) {
+			bundle := decodedTimeMarkerFixture(t, "new-unmarked")
+			record := firstRecord(t, bundle)
+			record[timeMarkerMember] = tc.member
+			if ownHeader {
+				record["evidence_record_header"] = tc.header
+			}
+			digest, err := canonical.JSONDigest(tc.header)
+			require.NoError(t, err)
+			record["model_attestation"] = map[string]interface{}{"compute_attestation": map[string]interface{}{"agent_input_digest": digest}}
+			resealCapsule(t, record, key)
+			return bundle, record
+		}
+		check := func(t *testing.T, err error) {
+			if tc.agrees {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInput)
+		}
+		t.Run(tc.name+", record header", func(t *testing.T) {
+			bundle, _ := build(t, true)
+			err := refuseCallerTimedBundle(bundle)
+			check(t, err)
+			if !tc.agrees {
+				assert.ErrorContains(t, err, "disagrees with its record header")
+			}
+		})
+		t.Run(tc.name+", disclosed header", func(t *testing.T) {
+			bundle, record := build(t, false)
+			bundle["disclosures"] = map[string]interface{}{record["capsule_id"].(string): map[string]interface{}{"agent_input": tc.header}}
+			err := refuseCallerTimedBundle(bundle)
+			check(t, err)
+			if !tc.agrees {
+				assert.ErrorContains(t, err, "disagrees with its record header")
+			}
+		})
+		t.Run(tc.name+", input original", func(t *testing.T) {
+			bundle, record := build(t, false)
+			raw, err := json.Marshal(tc.header)
+			require.NoError(t, err)
+			bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{record["capsule_id"].(string): base64.RawURLEncoding.EncodeToString(raw)}}
+			err = refuseCallerTimedBundle(bundle)
+			check(t, err)
+			if !tc.agrees {
+				assert.ErrorContains(t, err, "disagrees with its record header")
+			}
+		})
+	}
+}
+
+// The decoder folds a duplicated member name (the last value wins), and the
+// guard reads, verifies and the request sends that same folded object, so a
+// duplicate cannot show the guard one marker and the service another: a
+// folded-in placement fails the identity check, and a duplicate that folds to
+// the signed value is the signed value.
+func TestCountersignDuplicateTimeMarkerKeysFoldBeforeTheGuard(t *testing.T) {
+	raw := string(timeMarkerFixture(t, "new-unmarked"))
+	marker := `"evidence_time_marker":{"rule":1}`
+	require.Contains(t, raw, marker)
+	replaced := func(with string) map[string]interface{} {
+		bundle, err := DecodeBundleJSON([]byte(strings.Replace(raw, marker, with, 1)))
+		require.NoError(t, err)
+		return bundle
+	}
+	err := refuseCallerTimedBundle(replaced(marker + `,"evidence_time_marker":{"rule":1,"placement":"stated"}`))
+	require.ErrorIs(t, err, ErrInput)
+	assert.ErrorContains(t, err, "capsule_id does not match its content")
+	require.NoError(t, refuseCallerTimedBundle(replaced(`"evidence_time_marker":{"rule":1,"rule":1}`)))
 }
