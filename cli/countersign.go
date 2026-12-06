@@ -354,6 +354,10 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 			decoder.UseNumber()
 			if err := decoder.Decode(&value); err != nil {
 				value = unreadableOriginal{}
+			} else if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+				// Bytes after the first value are not the original the
+				// capsule's digest binds.
+				value = unreadableOriginal{}
 			}
 		} else {
 			value = unreadableOriginal{}
