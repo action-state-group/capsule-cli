@@ -1,0 +1,135 @@
+# Check plugins: the `check-plugin/v0` contract
+
+A check plugin answers one question before an agent acts: **may this action go
+ahead?** This document is the whole contract. A plugin author needs nothing
+else, and `capsulectl` knows no plugin by name: any executable that speaks this
+contract is run the same way, and every answer it gives is sealed.
+
+## Where it sits
+
+```
+agent ──> capsulectl record action --name NAME -- COMMAND
+              │  1. run the pinned check plugin (input on stdin, one answer on stdout)
+              │  2. seal the answer as a capsule (answer capsule), whoever answered
+              │  3. allow: run COMMAND.  refuse / ask_human / failure: do not
+              └─ 4. seal the action record, which cites the answer capsule
+```
+
+`record` is the existing record verb group beside `publish`; it adds no new
+top-level verb. Only commands run through `record action` are governed. Verbs that
+seal records on their own (`publish`) are not gated by it.
+
+## Configuring a plugin
+
+The plugin is the executable the profile's `rules_checker` pin names, with
+`protocol` set. The pin is the user's policy, never the agent's (`profile update
+--rules-checker FILE`):
+
+```json
+{"command": ["/usr/local/lib/capsulectl/plugins/check-allowlist", "--allow", "send-payment"],
+ "protocol": "check-plugin/v0",
+ "timeout": "10s",
+ "approver_keys": ["<64 hex Ed25519 public key of a person who may answer ask_human>"],
+ "send_payload": false}
+```
+
+- The executable lives under a trusted plugin root and is pinned by its SHA-256;
+  the core runs a private copy of the bytes it hashed. A swapped executable is a
+  plugin that cannot answer (below).
+- `timeout` defaults to 10s and is at most 60s.
+- `send_payload` is off by default: the plugin receives the payload digest only.
+- A pin without `protocol` is the older rules checker and is not run by `record action`.
+  `protocol` takes no `kind`, definition digests or roles.
+
+## Input: `check-plugin-input/v0`
+
+One JSON object on stdin ([schema](../schemas/check-plugin-input-v0.json);
+vectors in [schemas/check-plugin-vectors](../schemas/check-plugin-vectors)):
+
+```json
+{"schema":"check-plugin-input/v0",
+ "action":{"name":"send-payment","payload_digest":"sha256:<64 hex>","payload":{"...":"only with send_payload"}},
+ "identity":{"operator":"alice","developer":"acme-agent-team"},
+ "context":{"profile":"work","task":"free JSON object from the caller"}}
+```
+
+`payload_digest` is the SHA-256 of the `--payload` file's bytes (of nothing when
+there is none). The core sends no environment beyond `PATH` and `HOME`.
+
+## Output: `check-plugin-result/v0`
+
+Exactly one JSON object on stdout, exit status 0 ([schema](../schemas/check-plugin-result-v0.json)):
+
+```json
+{"schema":"check-plugin-result/v0",
+ "decision":"allow",
+ "reasons":[{"code":"on_allow_list","text":"send-payment is on the allow-list"}],
+ "plugin":{"name":"allowlist","version":"0.1.0"}}
+```
+
+`decision` is exactly one of `allow`, `refuse`, `ask_human`. `reasons` has at
+least one entry (a `code` and a `text`) for `refuse` and `ask_human`. `plugin.name`
+and `plugin.version` identify the plugin and are sealed with the answer. Any
+other member, a second JSON value or another decision is not a conforming answer.
+
+## What the core does with each answer
+
+| Answer | The action | Exit | Recorded |
+|---|---|---|---|
+| `allow` | runs | the command's own | answer capsule, then action record (`ran: true`, exit status) |
+| `refuse` | does not run | 8 | answer capsule, action record (`ran: false`) |
+| `ask_human` | does not run until a person answers | 7 | answer capsule, action record (`ran: false`) |
+| plugin cannot answer | does not run | 8 | answer capsule with the failure class and the digest of the raw output, action record |
+| no check plugin pinned | runs | the command's own | action record says `check: none_configured` |
+
+A plugin that cannot answer is any of: the pinned executable missing, untrusted
+or changed (`unavailable`); no answer within the timeout (`timeout`); a non-zero
+exit or a kill (`crashed`); output that is not one JSON value (`malformed`);
+output over 1 MiB, or JSON that breaks the contract above (`nonconforming`). Each
+is a `refuse`: nothing ever runs because a check failed to answer.
+
+The answer capsule is sealed and appended before the command starts; if that
+fails the command does not run. If the command ran and the action record cannot be
+sealed, the exit is the pending class (4) and the frozen record request is printed
+so `capsulectl publish --request FILE` completes it without running anything again.
+
+### The two capsules
+
+Both are `fyi` capsules of the profile's log, signed with its key, with a JSON
+payload whose `kind` names them:
+
+- `check-answer/v0`: `action_digest`, `input_sha256`, `effective_decision`, the
+  plugin's `answer` verbatim as parsed, its `plugin` identity, `reasons`,
+  `raw_output_sha256`, and `failure` and `failure_detail` when it could not answer.
+- `check-action-record/v0`: `action_name`, `payload_digest`, `action_digest`,
+  `check` (`answered` or `none_configured`), `answer_capsule_id` (the link to the
+  answer, an exact digest binding), `human_answer_capsule_id` when a person's
+  answer released it, `ran`, `decision` and `exit_status`.
+
+`action_digest` is the SHA-256 of the action's name, payload digest, exact argv
+and context digest, so an approval binds to the action as it runs.
+
+## `ask_human`
+
+The command does not run and the core exits 7. A person answers with their own
+profile:
+
+```
+capsulectl get --profile agent --capsule-id ANSWER_ID --raw --output answer.json
+capsulectl record answer --profile person --check answer.json --allow --reason "checked with the owner" --out approval.json
+capsulectl record action --profile agent --name NAME --approval approval.json -- COMMAND
+```
+
+The rerun does not ask the plugin again. It runs only if the approval file is
+signed by a key in the pin's `approver_keys` (never the agent's own key unless a
+deployment pins it), answers an `ask_human` answer capsule of this profile's log
+for the same `action_digest`, and no earlier action record cites it: an approval is
+single use. With no `approver_keys` pinned, nothing can be approved. A `--refuse`
+answer ends the request and is recorded the same way.
+
+## Writing a plugin
+
+See [examples/check-allowlist](../examples/check-allowlist): a static allow-list in
+about forty lines, with the skill it ships. Every check plugin ships its own skill;
+the base `capsulectl` skill says only to run the installed check before a
+consequential action and record its answer.

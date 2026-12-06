@@ -172,8 +172,36 @@ verbs:
     emits: (no capsule — reading a record is local inspection, not a consequential action)
     emission_mode: not-consequential
 
+  - name: record action
+    five_verb: record
+    args:
+      - "--profile NAME --name ACTION [--payload FILE] -- COMMAND [ARG...]"
+      - "--profile NAME --name ACTION --approval FILE -- COMMAND [ARG...]"
+    when: >-
+      Run a consequential action behind the profile's check plugin: the
+      installed check answers allow, refuse or ask_human, its answer is
+      sealed, and COMMAND runs only on allow. refuse (exit 8) runs nothing;
+      ask_human (exit 7) runs nothing until a person answers with
+      `record answer`, and then only the same command with --approval. With
+      no check plugin installed the command runs and the record says no
+      check ran.
+    emits: (the check's answer, and the action's record that cites it; both sealed by the verb)
+    emission_mode: primary-action
+
+  - name: record answer
+    five_verb: record
+    args:
+      - "--profile NAME --check FILE (--allow | --refuse) --reason TEXT --out FILE"
+    when: >-
+      A person (never the agent) answers a held ask_human check: seals the
+      answer and writes the record file the agent passes as --approval.
+    emits: (the person's answer, sealed by the verb)
+    emission_mode: primary-action
+
 five_verbs_elsewhere: >-
-  Check and ask have no command in this skill. Book and deal work, where an
+  Before a consequential action, run the installed check if there is one, and
+  record its answer: `record action` does both. Ask has no command in this
+  skill. Book and deal work, where an
   agent checks before it acts and asks a party for evidence, is taught by the
   agent skill that ships with the plugin adding those commands.
 

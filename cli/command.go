@@ -361,6 +361,8 @@ func SafeError(err error) string {
 		return ErrStatementInvalid.Error()
 	case errors.Is(err, ErrPaused):
 		return ErrPaused.Error()
+	case errors.Is(err, ErrRefused):
+		return ErrRefused.Error()
 	case errors.Is(err, ErrBreaking):
 		// Like ErrSchemaInvalid: `contract diff` already printed the changes.
 		return ErrBreaking.Error()
@@ -393,6 +395,8 @@ func ExitCode(err error) int {
 		return 6
 	case errors.Is(err, ErrPaused):
 		return 7
+	case errors.Is(err, ErrRefused):
+		return 8
 	default:
 		return 1
 	}
@@ -661,6 +665,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}}
 	publish.Flags().String("request", "", "capsule-seal-request/v1 JSON file")
 	root.AddCommand(publish)
+	root.AddCommand(NewRecordCommand())
 	logs := &cobra.Command{Use: "cll", Short: "Append to, list and verify the profile's checkpointed log"}
 	root.AddCommand(logs)
 	list := &cobra.Command{Use: "list", Short: "List CLL entries in sequence order", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) (err error) {

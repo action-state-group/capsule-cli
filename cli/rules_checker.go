@@ -41,7 +41,12 @@ const (
 
 // rulesCheckerPin is the file `profile update --rules-checker` reads.
 type rulesCheckerPin struct {
-	Command          []string `json:"command"`
+	Command []string `json:"command"`
+	// Protocol, ApproverKeys and SendPayload pin a check plugin
+	// (CheckProtocol); a pin without Protocol is the rules checker.
+	Protocol         string   `json:"protocol,omitempty"`
+	ApproverKeys     []string `json:"approver_keys,omitempty"`
+	SendPayload      bool     `json:"send_payload,omitempty"`
 	Timeout          string   `json:"timeout,omitempty"`
 	DefinitionDigest string   `json:"definition_digest,omitempty"`
 	// Kind states the pack's kind (RulesKinds), as publish writes it from the
@@ -86,6 +91,18 @@ func pinRulesChecker(p *Profile, path string) error {
 	if _, err = RulesTimeout(pin.Timeout); err != nil {
 		return err
 	}
+	if pin.Protocol != "" && pin.Protocol != CheckProtocol {
+		return InputError("--rules-checker protocol must be " + CheckProtocol + " or left out")
+	}
+	if pin.Protocol == CheckProtocol && (pin.Kind != "" || pin.DefinitionDigest != "" || len(pin.DefinitionDigests) > 0 || len(pin.Roles) > 0) {
+		return InputError("--rules-checker with protocol " + CheckProtocol + " takes no kind, definition digests or roles")
+	}
+	if pin.Protocol == "" && (len(pin.ApproverKeys) > 0 || pin.SendPayload) {
+		return InputError("--rules-checker approver_keys and send_payload belong to protocol " + CheckProtocol)
+	}
+	if _, err = ParseKeys(pin.ApproverKeys); err != nil {
+		return err
+	}
 	if pin.Kind != "" && !slices.Contains(RulesKinds, pin.Kind) {
 		return InputError("--rules-checker kind must be one of " + strings.Join(RulesKinds, ", ") + ", not " + pin.Kind)
 	}
@@ -121,7 +138,8 @@ func pinRulesChecker(p *Profile, path string) error {
 	if err != nil {
 		return err
 	}
-	p.RulesChecker = ProfileRulesChecker{Command: pin.Command, SHA256: sum, Timeout: pin.Timeout, Kind: pin.Kind, Roles: roles}
+	p.RulesChecker = ProfileRulesChecker{Command: pin.Command, SHA256: sum, Timeout: pin.Timeout, Kind: pin.Kind, Roles: roles,
+		Protocol: pin.Protocol, ApproverKeys: pin.ApproverKeys, SendPayload: pin.SendPayload}
 	// One digest is stored as it was before a set could be pinned, so the
 	// profile file reads the same.
 	if len(digests) == 1 {
