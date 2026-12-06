@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -305,27 +308,179 @@ func getJSON(ctx context.Context, client *http.Client, target string, out any) e
 	return DecodeJSONAs("the response from "+target, raw, out)
 }
 
-// refuseReproducedBundle refuses a bundle in which any record's digested
-// header carries the `reproduction` member. A reproduced scratch book stamps
-// caller-given times, so it can be compared but
-// never vouched; the marker sits in the digested header, so it cannot be
-// stripped without changing the record's identity.
-func refuseReproducedBundle(bundle map[string]interface{}) error {
+// refuseCallerTimedBundle refuses a bundle holding a record whose time the
+// caller stated rather than a clock read, in three forms. Each marker sits in
+// the digested evidence record header, so it cannot be stripped without
+// changing the record's identity:
+//
+//   - `reproduction`: a reproduced scratch book stamps caller-given times, so
+//     it can be compared but never vouched.
+//   - `placement`: a backfilled record placed at a stated past time
+//     (a backfill that stamps a past time the producer stated).
+//   - `placed_records` above 0: a daily Close over placed records, refused even
+//     when the placed records themselves are not in the bundle.
+func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	records, _ := bundle["records"].([]interface{})
 	for _, raw := range records {
 		record, _ := raw.(map[string]interface{})
 		header, _ := record["evidence_record_header"].(map[string]interface{})
-		if _, marked := header["reproduction"]; marked {
-			return InputError("countersign request refuses this bundle: it comes from a reproduced scratch book (a record header carries reproduction), whose times were given by the caller")
+		if err := refuseCallerTimedHeader(header); err != nil {
+			return err
+		}
+	}
+	// A book-sealed record's header is the capsule's agent input, which a
+	// bundle carries outside records[]: as a disclosure, or as an opt-in
+	// original in the input-originals extension (base64url JSON bytes). Each
+	// is held to its capsule's agent_input_digest first, so a header whose
+	// marker was stripped or swapped is refused rather than trusted.
+	disclosures, _ := bundle["disclosures"].(map[string]interface{})
+	for _, id := range sortedKeys(disclosures) {
+		disclosure, _ := disclosures[id].(map[string]interface{})
+		input, shown := disclosure["agent_input"]
+		if !shown {
+			continue
+		}
+		if err := refuseDisclosedHeader(records, id, input); err != nil {
+			return err
+		}
+	}
+	extensions, _ := bundle["extensions"].(map[string]interface{})
+	originals, _ := extensions[InputOriginalsExtension].(map[string]interface{})
+	for _, id := range sortedKeys(originals) {
+		encoded, _ := originals[id].(string)
+		var value interface{}
+		if decoded, err := base64.RawURLEncoding.DecodeString(encoded); err == nil {
+			decoder := json.NewDecoder(bytes.NewReader(decoded))
+			decoder.UseNumber()
+			if err := decoder.Decode(&value); err != nil {
+				value = unreadableOriginal{}
+			} else if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+				// Bytes after the first value are not the original the
+				// capsule's digest binds.
+				value = unreadableOriginal{}
+			}
+		} else {
+			value = unreadableOriginal{}
+		}
+		if err := refuseDisclosedHeader(records, id, value); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+// refuseDisclosedHeader checks a value shown for the capsule id (a disclosed
+// agent input or an input original), only judging it as a header when it is
+// an Evidence Record header. When the bundle carries that capsule, the
+// header must digest to the capsule's agent_input_digest; otherwise it is not
+// the capsule's header and says nothing about it.
+func refuseDisclosedHeader(records []interface{}, id string, value interface{}) error {
+	if want, found := capsuleInputDigest(records, id); found {
+		got, err := canonical.JSONDigest(value)
+		if err != nil || got != want {
+			return InputError("countersign request refuses this bundle: the header shown for capsule " + strconv.Quote(id) + " does not match its agent_input_digest")
+		}
+	}
+	header, _ := value.(map[string]interface{})
+	if !looksLikeRecordHeader(header) {
+		return nil
+	}
+	return refuseCallerTimedHeader(header)
+}
+
+// unreadableOriginal stands for an input-originals entry that is not base64url
+// JSON: it digests to nothing a capsule commits, so a capsule that names one
+// is refused.
+type unreadableOriginal struct{}
+
+// capsuleInputDigest returns the agent_input_digest the capsule with this id
+// commits, when records[] holds it and it commits one.
+func capsuleInputDigest(records []interface{}, id string) (string, bool) {
+	for _, raw := range records {
+		record, _ := raw.(map[string]interface{})
+		if record["capsule_id"] != id {
+			continue
+		}
+		attestation, _ := record["model_attestation"].(map[string]interface{})
+		compute, _ := attestation["compute_attestation"].(map[string]interface{})
+		digest, ok := compute["agent_input_digest"].(string)
+		return digest, ok
+	}
+	return "", false
+}
+
+func sortedKeys(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func refuseCallerTimedHeader(header map[string]interface{}) error {
+	if _, marked := header["reproduction"]; marked {
+		return InputError("countersign request refuses this bundle: it comes from a reproduced scratch book (a record header carries reproduction), whose times were given by the caller")
+	}
+	if _, placed := header["placement"]; placed {
+		return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " was placed at a time the caller stated (its header carries placement), not read from a clock")
+	}
+	if count, present := header["placed_records"]; present && !isZeroCount(count) {
+		return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " closes records placed at times the caller stated (its header carries placed_records)")
+	}
+	return nil
+}
+
+// isZeroCount reports whether a decoded JSON value is the number 0. Anything
+// else, a non-number included, counts as a placed-record claim and is refused.
+func isZeroCount(value interface{}) bool {
+	switch n := value.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return err == nil && f == 0
+	case float64:
+		return n == 0
+	}
+	return false
+}
+
+// looksLikeRecordHeader reports whether a disclosed agent input is an
+// Evidence Record header (it carries every member the header schema
+// requires), so an ordinary
+// business input that happens to name a `placement` member is not mistaken for
+// one.
+func looksLikeRecordHeader(header map[string]interface{}) bool {
+	// The members schemas/record-header.schema.json requires of a header.
+	for _, member := range []string{"v", "book_id", "seq", "record_type", "epistemic_type", "committed_at", "links"} {
+		if _, ok := header[member]; !ok {
+			return false
+		}
+	}
+	_, seq := header["seq"].(json.Number)
+	return seq
+}
+
+// describeHeaderRecord names the record a header belongs to for a refusal,
+// as "<record_type> record <book_id>#<seq>" with whatever of those it holds.
+// The identifiers come from the bundle, so they are quoted, and seq shows only
+// as a number.
+func describeHeaderRecord(header map[string]interface{}) string {
+	kind, _ := header["record_type"].(string)
+	book, _ := header["book_id"].(string)
+	name := "a record"
+	if kind != "" {
+		name = "a " + strconv.Quote(kind) + " record"
+	}
+	if seq, ok := header["seq"].(json.Number); ok && book != "" {
+		name += fmt.Sprintf(" (%s#%s)", strconv.Quote(book), seq.String())
+	}
+	return name
+}
+
 // buildCountersignSubmission signs the bundle digest with the requester's own
 // key and assembles the request body countersign request submits.
 func buildCountersignSubmission(bundle map[string]interface{}, window, requesterID string, key ed25519.PrivateKey) (countersignSubmission, string, error) {
-	if err := refuseReproducedBundle(bundle); err != nil {
+	if err := refuseCallerTimedBundle(bundle); err != nil {
 		return countersignSubmission{}, "", err
 	}
 	digest, err := aacbundle.BundleDigest(bundle)
@@ -679,6 +834,11 @@ func countersignCommands() *cobra.Command {
 			if writePath == "" {
 				return InputError("--out is required when building a fresh bundle (no existing --bundle file to update)")
 			}
+		}
+		// Before the disclosures refusal below, so a bundle that discloses a
+		// placed record names that reason, not only the disclosure.
+		if err := refuseCallerTimedBundle(bundle); err != nil {
+			return err
 		}
 		if _, present := bundle["disclosures"]; present {
 			return InputError("countersign request refuses a bundle carrying disclosures; only a withheld (payloads none) bundle may be submitted")

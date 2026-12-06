@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
+	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/checkpointed-local-log/go/checkpoint"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	"github.com/action-state-group/checkpointed-local-log/go/store/memory"
@@ -192,6 +194,228 @@ func TestCountersignRequestRefusesReproducedBundle(t *testing.T) {
 	_, _, err = buildCountersignSubmission(bundle, "30d", profile.LogID, key)
 	require.ErrorContains(t, err, "reproduced scratch book")
 	assert.ErrorIs(t, err, ErrInput)
+}
+
+// TestCountersignRequestRefusesCallerTimedHeaders: a record header carrying
+// placement, or a Close header with placed_records above 0, is refused before
+// anything is signed (the zero submission and empty digest come back); the
+// same bundle with no marker, a zero count or an unknown header member passes.
+func TestCountersignRequestRefusesCallerTimedHeaders(t *testing.T) {
+	placement := map[string]interface{}{"clock": "stated", "time_rung": "self_attested", "actual_commit_at": "2026-12-06T07:00:00Z"}
+	closeHeader := func(count interface{}) map[string]interface{} {
+		return map[string]interface{}{"record_type": "close", "book_id": "book-1", "seq": json.Number("7"), "placed_records": count}
+	}
+	cases := []struct {
+		name    string
+		header  map[string]interface{}
+		refused string
+	}{
+		{"placed record", map[string]interface{}{"record_type": "message", "book_id": "book-1", "seq": json.Number("3"), "placement": placement}, `"message" record ("book-1"#3) was placed at a time the caller stated`},
+		{"null placement is still the marker", map[string]interface{}{"placement": nil}, "placed at a time the caller stated"},
+		{"close over placed records, json.Number", closeHeader(json.Number("2")), `"close" record ("book-1"#7) closes records placed`},
+		{"close over placed records, float64", closeHeader(float64(1)), "closes records placed"},
+		{"non-numeric count is a claim", closeHeader("1"), "closes records placed"},
+		{"null count is a claim", closeHeader(nil), "closes records placed"},
+		{"close without a count", map[string]interface{}{"record_type": "close", "book_id": "book-1", "seq": json.Number("7")}, ""},
+		{"zero count, json.Number", closeHeader(json.Number("0")), ""},
+		{"ordinary record", map[string]interface{}{"record_type": "message", "book_id": "book-1", "seq": json.Number("3")}, ""},
+		{"unknown header member", map[string]interface{}{"record_type": "message", "x-other": map[string]interface{}{"clock": "stated"}}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle, profile, key := withheldBundleFixture(t)
+			records, ok := bundle["records"].([]interface{})
+			require.True(t, ok)
+			require.NotEmpty(t, records)
+			record, ok := records[0].(map[string]interface{})
+			require.True(t, ok)
+			record["evidence_record_header"] = tc.header
+
+			submission, digest, err := buildCountersignSubmission(bundle, "30d", profile.LogID, key)
+			if tc.refused == "" {
+				require.NoError(t, err)
+				assert.NotEmpty(t, digest)
+				return
+			}
+			require.ErrorContains(t, err, tc.refused)
+			assert.ErrorIs(t, err, ErrInput)
+			assert.Empty(t, digest)
+			assert.Empty(t, submission.RequesterSignature)
+		})
+	}
+}
+
+// TestCountersignRefusesDisclosedPlacedHeaders: a book-sealed record's header
+// is the capsule's agent input, carried in the bundle only as a disclosure.
+// The evidencebook-produced fixture (evidencebook#1325 head 2c804678) is a
+// daily Close with placed_records 4 whose placed records are not in the
+// bundle; it is refused, and the same bundle with the count removed passes
+// this guard. A disclosed placement member is refused the same way.
+func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
+	load := func(t *testing.T) (map[string]interface{}, map[string]interface{}) {
+		raw, err := os.ReadFile(filepath.Join("testdata", "countersign", "eb-1325-placed-close-bundle.json"))
+		require.NoError(t, err)
+		bundle, err := DecodeBundleJSON(raw)
+		require.NoError(t, err)
+		disclosures, ok := bundle["disclosures"].(map[string]interface{})
+		require.True(t, ok)
+		require.Len(t, disclosures, 1)
+		for _, d := range disclosures {
+			input, ok := d.(map[string]interface{})["agent_input"].(map[string]interface{})
+			require.True(t, ok)
+			return bundle, input
+		}
+		return nil, nil
+	}
+
+	// redigest makes the capsule commit the header as it now stands, so a test
+	// that edits a marker still exercises the marker check, not the digest check.
+	redigest := func(t *testing.T, bundle map[string]interface{}, input map[string]interface{}) {
+		digest, err := canonical.JSONDigest(input)
+		require.NoError(t, err)
+		for _, raw := range bundle["records"].([]interface{}) {
+			record := raw.(map[string]interface{})
+			if record["capsule_id"] == "062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2" {
+				record["model_attestation"].(map[string]interface{})["compute_attestation"].(map[string]interface{})["agent_input_digest"] = digest
+			}
+		}
+	}
+
+	t.Run("close over placed records", func(t *testing.T) {
+		bundle, input := load(t)
+		require.Equal(t, "close", input["record_type"])
+		err := refuseCallerTimedBundle(bundle)
+		require.ErrorContains(t, err, `"close" record ("effects/case/urn:tau2:airline:gpt-4.1:task-1:trial-0"#8) closes records placed`)
+		assert.ErrorIs(t, err, ErrInput)
+	})
+	t.Run("count removed passes the guard", func(t *testing.T) {
+		bundle, input := load(t)
+		delete(input, "placed_records")
+		redigest(t, bundle, input)
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("a swapped header is refused, not trusted", func(t *testing.T) {
+		bundle, input := load(t)
+		delete(input, "placed_records") // marker stripped, capsule still commits the original
+		err := refuseCallerTimedBundle(bundle)
+		require.ErrorContains(t, err, "does not match its agent_input_digest")
+		assert.ErrorIs(t, err, ErrInput)
+	})
+	t.Run("an ordinary input naming placement is not a header", func(t *testing.T) {
+		bundle, input := load(t)
+		for k := range input {
+			delete(input, k)
+		}
+		input["placement"] = "sidebar"
+		redigest(t, bundle, input)
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+		// Even with a header's identifying members, an input missing the rest
+		// of the schema's required members is not a header.
+		input["record_type"], input["book_id"], input["seq"] = "x", "y", json.Number("1")
+		redigest(t, bundle, input)
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("a replaced original that no longer matches is refused whatever its shape", func(t *testing.T) {
+		bundle, input := load(t)
+		original, err := json.Marshal(map[string]interface{}{"placement": "sidebar"})
+		require.NoError(t, err)
+		_ = input
+		delete(bundle, "disclosures")
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(original),
+		}}
+		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "does not match its agent_input_digest")
+		// Replaced by JSON that is not an object, or by bytes that are not
+		// base64url JSON at all: the capsule's digest still binds the original.
+		// Trailing bytes after an original whose first value does match.
+		matching, err := json.Marshal(input)
+		require.NoError(t, err)
+		redigest(t, bundle, input)
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(append(matching, []byte(" {}")...)),
+		}}
+		assert.ErrorContains(t, refuseCallerTimedBundle(bundle), "does not match its agent_input_digest", "trailing bytes after a matching value")
+		for name, encoded := range map[string]string{
+			"null":           base64.RawURLEncoding.EncodeToString([]byte("null")),
+			"string":         base64.RawURLEncoding.EncodeToString([]byte(`"x"`)),
+			"not base64url":  "!!!",
+			"not JSON":       base64.RawURLEncoding.EncodeToString([]byte("{")),
+			"trailing bytes": base64.RawURLEncoding.EncodeToString([]byte("{} {}")),
+		} {
+			bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+				"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": encoded,
+			}}
+			assert.ErrorContains(t, refuseCallerTimedBundle(bundle), "does not match its agent_input_digest", name)
+		}
+	})
+	t.Run("identifiers are quoted in the refusal", func(t *testing.T) {
+		bundle, input := load(t)
+		input["book_id"] = "b\n\x1b[31mx"
+		redigest(t, bundle, input)
+		err := refuseCallerTimedBundle(bundle)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "\x1b")
+		assert.NotContains(t, err.Error(), "\n")
+	})
+	t.Run("header carried only in the input-originals extension", func(t *testing.T) {
+		bundle, input := load(t)
+		original, err := json.Marshal(input)
+		require.NoError(t, err)
+		delete(bundle, "disclosures")
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(original),
+		}}
+		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "closes records placed")
+		delete(input, "placed_records")
+		redigest(t, bundle, input)
+		clean, err := json.Marshal(input)
+		require.NoError(t, err)
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(clean),
+		}}
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("disclosed placement", func(t *testing.T) {
+		bundle, input := load(t)
+		delete(input, "placed_records")
+		input["placement"] = map[string]interface{}{"clock": "stated", "time_rung": "self_attested", "actual_commit_at": "2026-12-06T08:37:07Z"}
+		redigest(t, bundle, input)
+		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "was placed at a time the caller stated")
+	})
+}
+
+// TestCountersignRequestCommandRefusesPlacedCloseBundle runs the real
+// `countersign request` command on the evidencebook-produced placed Close
+// fixture: it exits with the input-error code naming the placed records (not
+// the generic disclosures refusal), before any request is made (the service
+// host is unresolvable, so a send would fail differently) and leaves the
+// bundle file's bytes unchanged.
+func TestCountersignRequestCommandRefusesPlacedCloseBundle(t *testing.T) {
+	profile, _ := profileFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	require.NoError(t, SaveProfile(profile, false))
+	raw, err := os.ReadFile(filepath.Join("testdata", "countersign", "eb-1325-placed-close-bundle.json"))
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+
+	_, err = invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", "https://countersign.invalid/", "--window", "30d", "--bundle", path)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, ExitCode(ErrInput), ExitCode(err))
+	assert.ErrorContains(t, err, "closes records placed at times the caller stated")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, raw, after)
+}
+
+// TestIsZeroCount: only the number 0 (either decoded form) is a zero count.
+func TestIsZeroCount(t *testing.T) {
+	assert.True(t, isZeroCount(json.Number("0")))
+	assert.True(t, isZeroCount(float64(0)))
+	assert.False(t, isZeroCount(json.Number("1")))
+	assert.False(t, isZeroCount(float64(2)))
+	assert.False(t, isZeroCount("0"))
+	assert.False(t, isZeroCount(nil))
 }
 
 // TestCountersignVerifyTamperedEntryFails is the mutant-catching negative:
