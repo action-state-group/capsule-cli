@@ -5,7 +5,9 @@ import "errors"
 // The error classes a plugin's commands share with the core: SafeError
 // prints them and ExitCode maps them, in the plugin's binary as in this one.
 var (
-	// ErrPaused is a step held for the user: nothing was sealed, and the
+	// ErrPaused is a step held for the user (a check answered ask_human, or the step needs
+	// approval): the step did not run and must not until a person answers; the
+	// check's answer, when there is one, is sealed, and the
 	// step must not be taken until a check names it and the user approves.
 	ErrPaused = errors.New("paused: this needs the user's approval first")
 	// ErrEmailUnverified is a merchant email whose DKIM signature does not

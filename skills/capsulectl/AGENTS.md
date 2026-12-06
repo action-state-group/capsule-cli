@@ -50,8 +50,10 @@ each to its command.
 | verify | `verify` | `--profile NAME`<br>`--capsule FILE` | Confirm a Capsule's identity, signature, trust and bound artifacts before treating it as authentic — including a record another verb in this same run just fetched with `get --raw`, or a bare capsule another implementation sealed (its shape is read from the file and named in the output). | (no capsule — checking a bundle is local validation, not a consequential action) | not consequential — no capsule |
 | show | `cll list` | `--profile NAME`<br>`--profile NAME --after N --through N --limit N` | Read the profile's checkpointed log in sequence order — to find an entry, to page through a range, or to confirm an append landed. | (no capsule — reading the log is local inspection, not a consequential action) | not consequential — no capsule |
 | show | `get` | `--profile NAME --capsule-id ID`<br>`--profile NAME --capsule-id ID --raw --output FILE` | Read an existing artifact SDK record by capsule_id — plain for inspection, --raw when the exact bytes must be handed to verify. | (no capsule — reading a record is local inspection, not a consequential action) | not consequential — no capsule |
+| record | `record action` | `--profile NAME --name ACTION [--payload FILE] -- COMMAND [ARG...]`<br>`--profile NAME --name ACTION --approval FILE -- COMMAND [ARG...]` | Run a consequential action behind the profile's check plugin: the installed check answers allow, refuse or ask_human, its answer is sealed, and COMMAND runs only on allow. refuse (exit 8) runs nothing; ask_human (exit 7) runs nothing until a person answers with `record answer`, and then only the same command with --approval. With no check plugin installed the command runs and the record says no check ran. | (the check's answer, and the action's record that cites it; both sealed by the verb, plus a claim when a person's approval is used) | primary action (running it *is* the record) |
+| record | `record answer` | `--profile NAME --check FILE (--allow \| --refuse) --reason TEXT --out FILE` | A person (never the agent) answers a held ask_human check: seals the answer and writes the record file the agent passes as --approval. | (the person's answer, sealed by the verb) | primary action (running it *is* the record) |
 
-Check and ask have no command in this skill. Book and deal work, where an agent checks before it acts and asks a party for evidence, is taught by the agent skill that ships with the plugin adding those commands.
+Run a consequential action through `record action`: it runs the installed check if there is one and records the answer and the action. Ask has no command in this skill. Book and deal work, where an agent checks before it acts and asks a party for evidence, is taught by the agent skill that ships with the plugin adding those commands.
 
 **Expert verbs.** `contract validate`, `contract diff`, `discover`, `plugin ls`, `judge pin`, `judge drift pin`, `judge drift reports`, `calibration summarize` are verbs of this file too, but are
 not taught here: read [references/expert.md](references/expert.md), which
@@ -67,7 +69,7 @@ something is not a consequential action, and this skill produces no capsule
 for it. The How column above says which mechanism applies to each verb:
 
 - **primary action** — the verb's entire job already is creating or persisting
-  a capsule (`publish`, `cll append`, `result build`). Running it
+  a capsule (`publish`, `cll append`, `result build`, `record action`, `record answer`). Running it
   satisfies the invariant by itself; nothing wraps it.
 - **not consequential** — `verify`, `cll list`, `get`: each runs, and that is the end of it —
   **no wrapper seal, no synthetic evidence record.**
@@ -85,7 +87,7 @@ whose verb surface actually needs it — this one does not).
 [scripts/run-scripted-demo.sh](scripts/run-scripted-demo.sh) runs every
 verb above and in [references/expert.md](references/expert.md) against a
 throwaway sqlite profile in a temp directory: the
-consequential actions (`publish`, `cll append`, `result build`, `discover`) each seal or persist a capsule and every one of those is
+consequential actions (`publish`, `cll append`, `result build`, `record action`, `record answer`, `discover`) each seal or persist a capsule and every one of those is
 verified; the not-consequential
 actions (`verify`, `cll list`, `get`, `contract validate`, `contract diff`, `plugin ls`, `judge pin`, `judge drift pin`, `judge drift reports`, `calibration summarize`)
 run and produce no capsule at all — the script asserts both halves, not just

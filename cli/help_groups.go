@@ -40,6 +40,7 @@ var helpGroups = []cobra.Group{
 // plugin included, is put under Expert.
 var coreHelpGroup = map[string]string{
 	"publish":    groupRecord,
+	"record":     groupRecord,
 	"emit":       groupRecord,
 	"seal":       groupRecord,
 	"result":     groupRecord, // result build

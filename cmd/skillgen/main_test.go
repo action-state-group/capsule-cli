@@ -180,7 +180,7 @@ func TestSchemaHoldsTheFiveVerbSplit(t *testing.T) {
 
 // TestCapsulectlSkillTeachesOnlyTheFiveVerbs holds issue #650's split: the
 // skill file's table teaches only
-// the six core commands, and the expert verbs keep their instructions in
+// the eight core commands, and the expert verbs keep their instructions in
 // references/expert.md, named but not taught in the skill file.
 func TestCapsulectlSkillTeachesOnlyTheFiveVerbs(t *testing.T) {
 	spec, err := loadSpec(skillDir+"/spec.yaml", fixtureSchemaPath)
@@ -193,6 +193,7 @@ func TestCapsulectlSkillTeachesOnlyTheFiveVerbs(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"publish": "record", "cll append": "record", "result build": "record",
 		"verify": "verify", "cll list": "show", "get": "show",
+		"record action": "record", "record answer": "record",
 	}, taught)
 	assert.Equal(t, "record, verify and show", taughtFiveVerbs(spec.Verbs))
 	assert.Equal(t, "verify", taughtFiveVerbs(spec.Verbs[3:4]))

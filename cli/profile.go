@@ -181,6 +181,17 @@ type ProfileRulesChecker struct {
 	SHA256           string   `yaml:"sha256,omitempty" mapstructure:"sha256"`
 	Timeout          string   `yaml:"timeout,omitempty" mapstructure:"timeout"`
 	DefinitionDigest string   `yaml:"definition_digest,omitempty" mapstructure:"definition_digest"`
+	// Protocol names the contract the pinned command speaks. Empty is the
+	// rules checker (external-check-result/v0); CheckProtocol is a check
+	// plugin (docs/CHECK-PLUGIN.md), run by `record action`.
+	Protocol string `yaml:"protocol,omitempty" mapstructure:"protocol" json:",omitempty"`
+	// ApproverKeys are the Ed25519 keys (hex) whose signed answer may resume an
+	// ask_human check: deployment policy, never the agent's own key. None
+	// pinned means no human answer is accepted.
+	ApproverKeys []string `yaml:"approver_keys,omitempty" mapstructure:"approver_keys" json:",omitempty"`
+	// SendPayload sends the action's payload to the check plugin; by default
+	// it receives the payload digest only.
+	SendPayload bool `yaml:"send_payload,omitempty" mapstructure:"send_payload" json:",omitempty"`
 	// Kind is the pinned pack's kind, as its pack-source states it (scope.kind,
 	// RulesKinds): "deal" for a party's shared deal terms, "conduct" for a
 	// private conduct pack. Empty states none and reads as private. Only a
@@ -412,6 +423,12 @@ func (p Profile) validate() error {
 			return InputError("rules_checker definition_digests must each be 64 lowercase hex characters: edit the profile file to correct them")
 		}
 	}
+	if pr := p.RulesChecker.Protocol; pr != "" && pr != CheckProtocol {
+		return InputError("rules_checker protocol must be " + CheckProtocol + " or left out, not " + pr + ": edit the profile file")
+	}
+	if _, e := ParseKeys(p.RulesChecker.ApproverKeys); e != nil {
+		return InputError("rules_checker approver_keys must be 32-byte Ed25519 public keys in hex: edit the profile file")
+	}
 	if k := p.RulesChecker.Kind; k != "" && !slices.Contains(RulesKinds, k) {
 		return InputError("rules_checker kind must be one of " + strings.Join(RulesKinds, ", ") + ", not " + k + ": edit the profile file")
 	}
@@ -640,7 +657,7 @@ func profileCommands() *cobra.Command {
 		f.StringSlice("checkpoint-trusted-key", nil, "Trusted checkpoint signer public key hex (repeatable)")
 		f.String("materiality", "", "A deal profile's materiality predicate (a materiality-predicate/v0 JSON file, or builtin:neutral), pinned by its digest; empty to remove it (every agent pick then pauses). Policy: the user's to set, never the agent's")
 		f.String("wording", "", "The wording pack this profile speaks with: an aac.wording-pack/v0 JSON file, pinned by its SHA-256; a pack that lacks a key of the core's built-in pack or of the plugin's is pinned with a notice and the whole built-in pack is used until the pack is updated; empty to go back to the built-in neutral pack")
-		f.String("rules-checker", "", "A deal profile's external rules checker: a JSON file {\"command\": [\"/absolute/path\", \"arg\", ...], \"timeout\": \"10s\", \"definition_digest\": \"...\", \"kind\": \"deal\"} (or \"definition_digests\": [\"...\", ...], a set of rulesets any of which it may report; \"roles\": {\"buyer\": {\"pack\": \"...\", \"definition_digest\": \"...\"}, \"seller\": {...}} pins a pack per deal role, the flat digests staying the default for a role not listed; restate every role, since the file replaces the whole pin), \"kind\" states the pack's kind (admission, live, after_the_fact, deal or conduct; only a deal pack's id and digest are shared with a counterparty), its executable under a trusted plugin root and pinned by its SHA-256; empty to remove it. Policy: the user's to set, never the agent's")
+		f.String("rules-checker", "", "A deal profile's external rules checker: a JSON file {\"command\": [\"/absolute/path\", \"arg\", ...], \"timeout\": \"10s\", \"definition_digest\": \"...\", \"kind\": \"deal\"} (or \"definition_digests\": [\"...\", ...], a set of rulesets any of which it may report; \"roles\": {\"buyer\": {\"pack\": \"...\", \"definition_digest\": \"...\"}, \"seller\": {...}} pins a pack per deal role, the flat digests staying the default for a role not listed; restate every role, since the file replaces the whole pin), \"kind\" states the pack's kind (admission, live, after_the_fact, deal or conduct; only a deal pack's id and digest are shared with a counterparty), its executable under a trusted plugin root and pinned by its SHA-256; empty to remove it. Add \"protocol\": \"check-plugin/v0\" to pin a check plugin instead (docs/CHECK-PLUGIN.md; run by `record action`; optional \"approver_keys\": [hex Ed25519 keys whose signed answer may resume an ask_human check] and \"send_payload\": true to send the payload, not only its digest, to the plugin; it takes no kind, digests or roles). Policy: the user's to set, never the agent's")
 		secrets := map[string]string{"mysql-password": "credentials.password", "signing-key": "signing", "checkpoint-signing-key": "checkpoint.signing", "checkpoint-token": "checkpoint.token", "token": "credentials.token"}
 		for flag := range secrets {
 			f.String(flag, "", "Literal secret; prefer file/env reference")
