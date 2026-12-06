@@ -185,7 +185,7 @@ verbs:
       `record answer`, and then only the same command with --approval. With
       no check plugin installed the command runs and the record says no
       check ran.
-    emits: (the check's answer, and the action's record that cites it; both sealed by the verb)
+    emits: (the check's answer, and the action's record that cites it; both sealed by the verb, plus a claim when a person's approval is used)
     emission_mode: primary-action
 
   - name: record answer
@@ -199,8 +199,8 @@ verbs:
     emission_mode: primary-action
 
 five_verbs_elsewhere: >-
-  Before a consequential action, run the installed check if there is one, and
-  record its answer: `record action` does both. Ask has no command in this
+  Run a consequential action through `record action`: it runs the installed
+  check if there is one and records the answer and the action. Ask has no command in this
   skill. Book and deal work, where an
   agent checks before it acts and asks a party for evidence, is taught by the
   agent skill that ships with the plugin adding those commands.

@@ -472,7 +472,7 @@ func TestCheckPluginBaseSkillCarriesTheOneLine(t *testing.T) {
 	for _, f := range []string{"SKILL.md", "AGENTS.md"} {
 		b, err := os.ReadFile("../skills/capsulectl/" + f)
 		require.NoError(t, err)
-		assert.Contains(t, string(b), "run the installed check if there is one, and record its answer", f)
+		assert.Contains(t, string(b), "it runs the installed check if there is one and records the answer and the action", f)
 	}
 	_, err := os.Stat("../examples/check-allowlist/SKILL.md")
 	assert.NoError(t, err, "the example plugin ships its own skill")
@@ -695,4 +695,17 @@ func rigTarget(t *testing.T) *Target {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, tg.Close()) })
 	return tg
+}
+
+// The agent's own signing key is never an approver: refused when pinned and
+// again when an approval arrives.
+func TestApproverKeysRefuseTheProfilesOwnKey(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	own := private.Public().(ed25519.PublicKey)
+	other, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	assert.ErrorIs(t, checkNoOwnKey([]ed25519.PublicKey{other, own}, private), errAgentKeyApprover)
+	assert.NoError(t, checkNoOwnKey([]ed25519.PublicKey{other}, private))
+	assert.NoError(t, checkNoOwnKey(nil, private))
 }

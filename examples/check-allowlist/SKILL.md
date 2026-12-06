@@ -15,7 +15,7 @@ Run a consequential action through the check, never around it:
 
 - `allow`: the command ran; the result names the answer capsule and the action record.
 - `refuse` (exit 8): the command did not run. Report the reasons; do not retry another way.
-- `ask_human` (exit 7): the command did not run. Stop and ask the person; they answer with `capsulectl record answer`, and only then do you rerun the same command with `--approval FILE`.
+- `ask_human` (exit 7): the command did not run. Stop and ask the person; they answer with `capsulectl record answer`, and only then do you rerun the same command with `--approval FILE`. If the rerun says "approval used, command did not run, ask again", stop and ask the person to answer again.
 
 ## Must never
 

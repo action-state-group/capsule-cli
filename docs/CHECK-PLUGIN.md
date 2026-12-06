@@ -15,8 +15,7 @@ agent ──> capsulectl record action --name NAME -- COMMAND
               └─ 4. seal the action record, which cites the answer capsule
 ```
 
-`record` is the existing record verb group beside `publish`; it adds no new
-top-level verb. Only commands run through `record action` are governed. Verbs that
+`record action` and `record answer` sit in the Record group beside `publish`; no new verb outside the four. Only commands run through `record action` are governed. Verbs that
 seal records on their own (`publish`) are not gated by it. `record action` and
 `record answer` need a profile whose log the core keeps; a profile whose log a plugin
 keeps is refused with that message, and the plugin's own verbs are gated by that
@@ -63,7 +62,7 @@ what it then runs but does not sandbox the command. The core sends no environmen
 
 ## Output: `check-plugin-result/v0`
 
-Exactly one JSON object on stdout, exit status 0, with `reasons` always present as an array (empty only for `allow`) ([schema](../schemas/check-plugin-result-v0.json)):
+Exactly one JSON object on stdout, exit status 0, with `reasons` always present as an array (may be empty only for `allow`) ([schema](../schemas/check-plugin-result-v0.json)):
 
 ```json
 {"schema":"check-plugin-result/v0",
@@ -85,6 +84,7 @@ other member, a second JSON value or another decision is not a conforming answer
 | `refuse` | does not run | 8 | answer capsule, action record (`ran: false`) |
 | `ask_human` | does not run until a person answers | 7 | answer capsule, action record (`ran: false`) |
 | plugin cannot answer | does not run | 8 | answer capsule with the failure class and the digest of the raw output, action record |
+| approval already used | does not run | 2 | action record (`check: approval_spent`, `ran: false`) citing the claim; message "approval used, command did not run, ask again" |
 | no check plugin pinned | runs | 0, or 1 if the command failed | action record says `check: none_configured` |
 
 The command's own exit status is never the CLI's exit status: a non-zero child
@@ -115,7 +115,7 @@ payload whose `kind` names them:
   `raw_output_sha256`, and `failure` and `failure_detail` when it could not answer.
 - `check-claim/v0`: `answer_capsule_id`, sealed once per `ask_human` answer when a person's approval is used.
 - `check-action-record/v0`: `action_name`, `payload_digest`, `action_digest`,
-  `check` (`answered` or `none_configured`), `answer_capsule_id` (the link to the
+  `check` (`answered`, `approval_spent` or `none_configured`), `answer_capsule_id` (the link to the
   answer, an exact digest binding), `human_answer_capsule_id` when a person's
   answer released it, `ran`, `decision` and `exit_status`.
 
@@ -136,8 +136,8 @@ capsulectl record action --profile agent --name NAME --approval approval.json --
 ```
 
 The rerun does not ask the plugin again. It runs only if the approval file is
-signed by a key in the pin's `approver_keys` (never the agent's own key unless a
-deployment pins it), answers an `ask_human` answer capsule of this profile's log
+signed by a key in the pin's `approver_keys` (never the agent's own key: a pin that holds the
+profile's own signing key is refused when pinned and again when an approval arrives), answers an `ask_human` answer capsule of this profile's log
 for the same `action_digest`, that answer is an entry of this profile's own log, and
 no earlier action record ran on a person's answer to it. Both the approval and the
 answer must be signed capsules whose payload is the original the signature commits to

@@ -100,8 +100,16 @@ func pinRulesChecker(p *Profile, path string) error {
 	if pin.Protocol == "" && (len(pin.ApproverKeys) > 0 || pin.SendPayload) {
 		return InputError("--rules-checker approver_keys and send_payload belong to protocol " + CheckProtocol)
 	}
-	if _, err = ParseKeys(pin.ApproverKeys); err != nil {
+	approvers, err := ParseKeys(pin.ApproverKeys)
+	if err != nil {
 		return err
+	}
+	// When the profile's signing key is readable now, refuse pinning it as an
+	// approver; the approval path checks again with the key it signs with.
+	if private, perr := PrivateKey(p.Signing); perr == nil {
+		if err = checkNoOwnKey(approvers, private); err != nil {
+			return err
+		}
 	}
 	if pin.Kind != "" && !slices.Contains(RulesKinds, pin.Kind) {
 		return InputError("--rules-checker kind must be one of " + strings.Join(RulesKinds, ", ") + ", not " + pin.Kind)

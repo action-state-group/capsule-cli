@@ -856,10 +856,28 @@ type approvalResult struct {
 	Decision, AnswerID, HumanID, ClaimID string
 }
 
+// errAgentKeyApprover refuses an approver_keys pin that holds the profile's own
+// signing key: the agent's own key may not answer.
+var errAgentKeyApprover = InputError("approver_keys must not contain the profile's own signing key: the agent's own key may not answer")
+
+// checkNoOwnKey fails when keys holds the public half of the private key.
+func checkNoOwnKey(keys []ed25519.PublicKey, private ed25519.PrivateKey) error {
+	own := private.Public().(ed25519.PublicKey)
+	for _, k := range keys {
+		if k.Equal(own) {
+			return errAgentKeyApprover
+		}
+	}
+	return nil
+}
+
 func checkApproval(c *cobra.Command, t *Target, sealer checkSealer, pin ProfileRulesChecker, path, actionDigest string) (res approvalResult, err error) {
 	var answerID string
 	keys, err := ParseKeys(pin.ApproverKeys)
 	if err != nil {
+		return res, err
+	}
+	if err = checkNoOwnKey(keys, sealer.key); err != nil {
 		return res, err
 	}
 	if len(keys) == 0 {
