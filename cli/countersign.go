@@ -26,7 +26,6 @@ import (
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/ed25519strict"
 	"github.com/action-state-group/agent-action-capsule/go/envelope"
-	aacverify "github.com/action-state-group/agent-action-capsule/go/verify"
 	"github.com/spf13/cobra"
 )
 
@@ -498,7 +497,7 @@ func markerCount(value interface{}) (uint64, bool) {
 
 // verifiedTimeMarkers returns, by capsule_id, the marker of every records[]
 // capsule that carries timeMarkerMember, read only after the capsule is
-// verified: its capsule_id recomputed over every member and its inline
+// verified: its capsule_id equal to the id recomputed over every member and its inline
 // producer signature valid under its key_id (as `verify --capsule` checks a
 // bare capsule). Any capsule that fails either check, or whose member is
 // invalid, refuses the bundle before anything is signed, sent or written.
@@ -514,8 +513,8 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 		}
 		id, _ := capsule["capsule_id"].(string)
 		name := "capsule " + strconv.Quote(id)
-		if !aacverify.Verify(capsule, nil, nil).OK {
-			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but is not a valid capsule (its capsule_id does not match its content, or another capsule check fails), so the member cannot be trusted")
+		if computed, err := canonical.ComputeCapsuleID(capsule); err != nil || computed != id {
+			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but its capsule_id does not match its content, so the member cannot be trusted")
 		}
 		if verdict, _ := envelope.VerifyRecordSignature(capsule); verdict != envelope.Authored {
 			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but its producer signature does not verify under its key_id, so the member cannot be trusted")
