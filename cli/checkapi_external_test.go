@@ -772,3 +772,25 @@ func TestCheckAPISerializedCompletionSealsOneRecord(t *testing.T) {
 	}
 	assert.Equal(t, 1, count)
 }
+
+func TestCheckAPIFindActionRecordFindsAReleaseRecordAfterAPurge(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	answerID, digest, approval := r.askAndApprove()
+	pub, _, err := r.checker.SealActionRecord(t.Context(), digest, map[string]any{
+		"check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": approval.CapsuleID, "ran": true})
+	require.NoError(t, err)
+	r.log.purge(pub.CapsuleID)
+	id, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
+	require.NoError(t, err)
+	require.True(t, found, "the marker in the signed action_id survives the purge")
+	assert.Equal(t, pub.CapsuleID, id)
+
+	// A plugin's own record with no marker is found through its payload, so a purged one is not.
+	own, _, err := r.checker.SealActionRecord(t.Context(), digest, map[string]any{"check": "answered", "answer_capsule_id": answerID, "ran": false})
+	require.NoError(t, err)
+	_, found, _ = r.checker.FindActionRecord(t.Context(), answerID, "")
+	assert.True(t, found)
+	r.log.purge(own.CapsuleID)
+	_, found, _ = r.checker.FindActionRecord(t.Context(), answerID, "")
+	assert.False(t, found)
+}
