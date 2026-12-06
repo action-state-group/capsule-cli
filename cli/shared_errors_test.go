@@ -20,7 +20,8 @@ func TestErrPausedExitCodeAndText(t *testing.T) {
 		assert.Equal(t, 7, ExitCode(err), name)
 		assert.True(t, errors.Is(err, ErrPaused), name)
 	}
-	assert.Equal(t, ErrPaused.Error(), SafeError(ErrPaused))
-	assert.Equal(t, ErrPaused.Error(), SafeError(fmt.Errorf("check: %w", ErrPaused)))
+	const text = "paused: this needs the user's approval first"
+	assert.Equal(t, text, SafeError(ErrPaused))
+	assert.Equal(t, text, SafeError(fmt.Errorf("check: %w", ErrPaused)))
 	assert.Equal(t, "", SafeError(&PluginExit{Code: 7}))
 }
