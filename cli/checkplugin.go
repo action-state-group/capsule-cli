@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,15 +35,18 @@ const (
 	CheckInputSchema  = "check-plugin-input/v0"
 	CheckResultSchema = "check-plugin-result/v0"
 
-	checkAnswerKind  = "check-answer/v0"
-	checkRecordKind  = "check-action-record/v0"
-	checkHumanKind   = "check-human-answer/v0"
-	checkNoneConfig  = "none_configured"
-	checkMaxOutput   = RulesMaxOutput
-	checkMaxContext  = 64 << 10
-	DecisionAllow    = "allow"
-	DecisionRefuse   = "refuse"
-	DecisionAskHuman = "ask_human"
+	checkAnswerKind = "check-answer/v0"
+	checkRecordKind = "check-action-record/v0"
+	checkHumanKind  = "check-human-answer/v0"
+	// checkReleasePrefix starts the signed action_id of an action record that
+	// ran on a person's answer; the answer's capsule id follows it.
+	checkReleasePrefix = "check-release:"
+	checkNoneConfig    = "none_configured"
+	checkMaxOutput     = RulesMaxOutput
+	checkMaxContext    = 64 << 10
+	DecisionAllow      = "allow"
+	DecisionRefuse     = "refuse"
+	DecisionAskHuman   = "ask_human"
 )
 
 // ErrRefused is a governed action the check did not let run: refused, or a
@@ -380,17 +384,21 @@ type checkSealer struct {
 	developer string
 }
 
-func (s checkSealer) request(kind, digest string, payload map[string]any) (Request, error) {
+func (s checkSealer) request(kind, digest string, payload map[string]any, idPrefix ...string) (Request, error) {
 	payload["kind"] = kind
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return Request{}, err
 	}
 	now := time.Now().UTC()
+	prefix := kind
+	if len(idPrefix) > 0 {
+		prefix = idPrefix[0]
+	}
 	return Request{
 		Version: "capsule-seal-request/v1",
 		Capsule: emit.Input{
-			ActionID:   fmt.Sprintf("%s:%s:%d", kind, digest[:16], now.UnixNano()),
+			ActionID:   fmt.Sprintf("%s:%s:%d", prefix, digest[:16], now.UnixNano()),
 			ActionType: emit.ActionTypeFYI,
 			Operator:   s.operator,
 			Developer:  s.developer,
@@ -443,7 +451,7 @@ func verifiedPayload(r artifact.Record, trusted []ed25519.PublicKey) (map[string
 // own log that carries one. Any read error stops the scan with that error,
 // so a caller that decides on "not found" fails closed on a record it could
 // not read.
-func checkScanLog(ctx context.Context, t *Target, fn func(id string, payload map[string]any) bool) error {
+func checkScanLog(ctx context.Context, t *Target, fn func(id string, rec artifact.Record, payload map[string]any) bool) error {
 	var after uint64
 	for {
 		entries, err := t.Log.ScanEntries(ctx, after, 500)
@@ -465,9 +473,9 @@ func checkScanLog(ctx context.Context, t *Target, fn func(id string, payload map
 			}
 			m, err := checkPayloadOf(rec)
 			if err != nil {
-				continue // a record with no retained payload is not one of ours
+				m = nil // purged or absent payload: fn may still read the signed capsule
 			}
-			if fn(id, m) {
+			if fn(id, rec, m) {
 				return nil
 			}
 		}
@@ -478,7 +486,7 @@ func checkScanLog(ctx context.Context, t *Target, fn func(id string, payload map
 // profile's own log, not merely a record in a shared artifact store.
 func checkAnswerHeldInLog(ctx context.Context, t *Target, answerID string) (bool, error) {
 	var held bool
-	err := checkScanLog(ctx, t, func(id string, _ map[string]any) bool {
+	err := checkScanLog(ctx, t, func(id string, _ artifact.Record, _ map[string]any) bool {
 		held = id == answerID
 		return held
 	})
@@ -489,11 +497,43 @@ func checkAnswerHeldInLog(ctx context.Context, t *Target, answerID string) (bool
 // person's answer to this ask_human answer.
 func checkAnswerReleased(ctx context.Context, t *Target, answerID string) (bool, error) {
 	var used bool
-	err := checkScanLog(ctx, t, func(_ string, m map[string]any) bool {
-		used = m["kind"] == checkRecordKind && m["answer_capsule_id"] == answerID && m["human_answer_capsule_id"] != nil
+	marker := checkReleasePrefix + answerID
+	err := checkScanLog(ctx, t, func(_ string, rec artifact.Record, m map[string]any) bool {
+		// The signed capsule's action_id names the answer a record ran on, so
+		// the check survives a purged payload.
+		if capsule, err := emit.DecodePayload(rec.Capsule); err == nil {
+			if id, _ := capsule["action_id"].(string); strings.HasPrefix(id, marker+":") {
+				used = true
+				return true
+			}
+		}
+		used = m != nil && m["kind"] == checkRecordKind && m["answer_capsule_id"] == answerID && m["human_answer_capsule_id"] != nil
 		return used
 	})
 	return used, err
+}
+
+// checkClaimRoot, when set, replaces the claims directory (tests only).
+var checkClaimRoot string
+
+// checkClaimDir is where one-time claims live: under the home directory the
+// account database names, not $HOME, which the caller's environment could
+// point somewhere else.
+func checkClaimDir() (string, error) {
+	if checkClaimRoot != "" {
+		return checkClaimRoot, nil
+	}
+	home := ""
+	if u, err := user.Current(); err == nil {
+		home = u.HomeDir
+	}
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(home, ".capsule", "check-claims"), nil
 }
 
 // claimAnswer takes the one-time claim on a person's answer before the
@@ -501,17 +541,16 @@ func checkAnswerReleased(ctx context.Context, t *Target, answerID string) (bool,
 // one OS user cannot both run on one answer, and a crash after the claim
 // leaves the answer spent (a new one is needed) rather than reusable.
 func claimAnswer(p Profile, answerID string) error {
-	home, err := os.UserHomeDir()
+	dir, err := checkClaimDir()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(home, ".capsule", "check-claims")
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	// One claim per log and answer, and one per OS user whichever config
-	// directory the profile was loaded from.
-	key := checkSHA256Hex([]byte(p.Namespace + "\x00" + p.LogID + "\x00" + answerID))
+	// directory or artifact namespace the profile was loaded with.
+	key := checkSHA256Hex([]byte(p.LogID + "\x00" + answerID))
 	f, err := os.OpenFile(filepath.Join(dir, key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return InputError("this ask_human answer was already claimed by a run of the approved action; a new answer is needed")
@@ -747,7 +786,11 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	if result.ExitStatus != nil {
 		record["exit_status"] = *result.ExitStatus
 	}
-	req, e := sealer.request(checkRecordKind, actionDigest, record)
+	var idPrefix []string
+	if id, ok := record["answer_capsule_id"].(string); ok && record["human_answer_capsule_id"] != nil {
+		idPrefix = []string{checkReleasePrefix + id}
+	}
+	req, e := sealer.request(checkRecordKind, actionDigest, record, idPrefix...)
 	if e != nil {
 		return e
 	}

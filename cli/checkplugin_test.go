@@ -71,6 +71,8 @@ func newJSONLProfile(t *testing.T, name string, trusted ...string) (Profile, ed2
 func newCheckRig(t *testing.T, pinJSON func(rig *checkRig) string) *checkRig {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	checkClaimRoot = t.TempDir()
+	t.Cleanup(func() { checkClaimRoot = "" })
 	rig := &checkRig{root: pluginRoot(t), counter: filepath.Join(t.TempDir(), "ran")}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)

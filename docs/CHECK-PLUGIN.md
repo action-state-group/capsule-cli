@@ -141,12 +141,15 @@ for the same `action_digest`, that answer is an entry of this profile's own log,
 no earlier action record ran on a person's answer to it. Both the approval and the
 answer must be signed capsules whose payload is the original the signature commits to
 (an unbound attachment is refused). The answer is claimed once, before the command
-starts, by an exclusive file under `~/.capsule/check-claims/` keyed by log and answer: two runs by one
-OS user cannot both start, and a run that crashed after claiming leaves the answer
-spent, so a new check answer is needed. The claim is local to the OS user; the log
-scan covers other machines that share the log once their records are in it, but it can only
-read records whose payload is retained, so purging action records from a store weakens it. With no `approver_keys` pinned, nothing can be approved. A `--refuse`
-answer ends the request and is recorded the same way.
+starts, by an exclusive file under `.capsule/check-claims/` in the home directory the account
+database names (not `$HOME`), keyed by log id and answer: two runs by one OS user cannot both
+start, and a run that crashed after claiming leaves the answer spent, so a new check answer is
+needed. An action record that ran on a person's answer also carries that answer's id in its
+signed `action_id` (`check-release:<answer id>:...`), so the log scan finds it even when the
+record's payload was purged. The claim is local to the OS user, and the scan reads only records
+this profile's artifact store holds, so a record another profile's store holds for a shared log
+is not seen. With no `approver_keys` pinned, nothing can be approved.
+A `--refuse` answer ends the request and is recorded the same way.
 
 ## Writing a plugin
 
