@@ -325,6 +325,20 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(original),
 		}}
 		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "does not match its agent_input_digest")
+		// Replaced by JSON that is not an object, or by bytes that are not
+		// base64url JSON at all: the capsule's digest still binds the original.
+		for name, encoded := range map[string]string{
+			"null":           base64.RawURLEncoding.EncodeToString([]byte("null")),
+			"string":         base64.RawURLEncoding.EncodeToString([]byte(`"x"`)),
+			"not base64url":  "!!!",
+			"not JSON":       base64.RawURLEncoding.EncodeToString([]byte("{")),
+			"trailing bytes": base64.RawURLEncoding.EncodeToString([]byte("{} {}")),
+		} {
+			bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+				"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": encoded,
+			}}
+			assert.ErrorContains(t, refuseCallerTimedBundle(bundle), "does not match its agent_input_digest", name)
+		}
 	})
 	t.Run("identifiers are quoted in the refusal", func(t *testing.T) {
 		bundle, input := load(t)

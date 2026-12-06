@@ -336,8 +336,11 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	disclosures, _ := bundle["disclosures"].(map[string]interface{})
 	for _, id := range sortedKeys(disclosures) {
 		disclosure, _ := disclosures[id].(map[string]interface{})
-		header, _ := disclosure["agent_input"].(map[string]interface{})
-		if err := refuseDisclosedHeader(records, id, header); err != nil {
+		input, shown := disclosure["agent_input"]
+		if !shown {
+			continue
+		}
+		if err := refuseDisclosedHeader(records, id, input); err != nil {
 			return err
 		}
 	}
@@ -345,40 +348,46 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	originals, _ := extensions[InputOriginalsExtension].(map[string]interface{})
 	for _, id := range sortedKeys(originals) {
 		encoded, _ := originals[id].(string)
-		decoded, err := base64.RawURLEncoding.DecodeString(encoded)
-		if err != nil {
-			continue
+		var value interface{}
+		if decoded, err := base64.RawURLEncoding.DecodeString(encoded); err == nil {
+			decoder := json.NewDecoder(bytes.NewReader(decoded))
+			decoder.UseNumber()
+			if err := decoder.Decode(&value); err != nil {
+				value = unreadableOriginal{}
+			}
+		} else {
+			value = unreadableOriginal{}
 		}
-		header, err := DecodeBundleJSON(decoded)
-		if err != nil {
-			continue
-		}
-		if err := refuseDisclosedHeader(records, id, header); err != nil {
+		if err := refuseDisclosedHeader(records, id, value); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// refuseDisclosedHeader checks a header shown for the capsule id, only when it
-// is an Evidence Record header. When the bundle carries that capsule, the
+// refuseDisclosedHeader checks a value shown for the capsule id (a disclosed
+// agent input or an input original), only judging it as a header when it is
+// an Evidence Record header. When the bundle carries that capsule, the
 // header must digest to the capsule's agent_input_digest; otherwise it is not
 // the capsule's header and says nothing about it.
-func refuseDisclosedHeader(records []interface{}, id string, header map[string]interface{}) error {
-	if header == nil {
-		return nil
-	}
+func refuseDisclosedHeader(records []interface{}, id string, value interface{}) error {
 	if want, found := capsuleInputDigest(records, id); found {
-		got, err := canonical.JSONDigest(header)
+		got, err := canonical.JSONDigest(value)
 		if err != nil || got != want {
 			return InputError("countersign request refuses this bundle: the header shown for capsule " + strconv.Quote(id) + " does not match its agent_input_digest")
 		}
 	}
+	header, _ := value.(map[string]interface{})
 	if !looksLikeRecordHeader(header) {
 		return nil
 	}
 	return refuseCallerTimedHeader(header)
 }
+
+// unreadableOriginal stands for an input-originals entry that is not base64url
+// JSON: it digests to nothing a capsule commits, so a capsule that names one
+// is refused.
+type unreadableOriginal struct{}
 
 // capsuleInputDigest returns the agent_input_digest the capsule with this id
 // commits, when records[] holds it and it commits one.
