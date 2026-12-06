@@ -51,27 +51,35 @@ func (v rawValue) Set(s string) error {
 func (rawValue) String() string { return "" }
 func (rawValue) Type() string   { return "raw" }
 
-// selectedProfileName is the profile c's raw command line selects: the last
-// --profile value, read with c's own flags so that a flag's value that looks
-// like --profile=x is not taken for it, else the inherited one. Flags c does
-// not define (a plugin's) are skipped.
-func selectedProfileName(c *cobra.Command, args []string) string {
-	name := ""
+// rawFlags reads what c's raw command line selects, with c's own flags so
+// that a flag's value that looks like --profile=x or --html=x is not taken for
+// it: the last --profile value (else the inherited one), and whether --html
+// names a file. Flags c does not define (a plugin's) are skipped.
+func rawFlags(c *cobra.Command, args []string) (profile string, html bool) {
 	fs := pflag.NewFlagSet("route", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.ParseErrorsAllowlist.UnknownFlags = true
 	c.InheritedFlags() // merges the persistent flags into c.Flags()
 	c.Flags().VisitAll(func(f *pflag.Flag) {
 		clone := &pflag.Flag{Name: f.Name, Shorthand: f.Shorthand, NoOptDefVal: f.NoOptDefVal, Value: rawValue{}}
-		if f.Name == "profile" {
-			clone.Value = rawValue{set: func(s string) { name = s }}
+		switch f.Name {
+		case "profile":
+			clone.Value = rawValue{set: func(s string) { profile = s }}
+		case "html":
+			clone.Value = rawValue{set: func(s string) { html = s != "" }}
 		}
 		fs.AddFlag(clone)
 	})
 	_ = fs.Parse(args)
-	if name == "" {
-		name = inheritedProfile()
+	if profile == "" {
+		profile = inheritedProfile()
 	}
+	return profile, html
+}
+
+// selectedProfileName is the profile c's raw command line selects.
+func selectedProfileName(c *cobra.Command, args []string) string {
+	name, _ := rawFlags(c, args)
 	return name
 }
 
@@ -97,8 +105,9 @@ func routeToOwner(c *cobra.Command, args []string) (bool, error) {
 	return true, forwardToPluginAs(c, owner, append(commandPath(c), args...), name)
 }
 
-// ownerRouted makes cmd take its flags only after routeToOwner has declined.
-func ownerRouted(cmd *cobra.Command) *cobra.Command {
+// ownerRouted makes cmd take its flags only after routeToOwner has declined,
+// and then after each later route in routes has too.
+func ownerRouted(cmd *cobra.Command, routes ...func(*cobra.Command, []string) (bool, error)) *cobra.Command {
 	run, check := cmd.RunE, cmd.Args
 	cmd.Args, cmd.DisableFlagParsing = nil, true
 	cmd.RunE = func(c *cobra.Command, args []string) error {
@@ -107,6 +116,11 @@ func ownerRouted(cmd *cobra.Command) *cobra.Command {
 		}
 		if done, err := routeToOwner(c, args); done {
 			return err
+		}
+		for _, route := range routes {
+			if done, err := route(c, args); done {
+				return err
+			}
 		}
 		// ParseFlags does nothing while DisableFlagParsing is set.
 		c.DisableFlagParsing = false
@@ -138,6 +152,12 @@ type BundleExtension struct {
 	// Run runs first, with the flags parsed. When it reports handled, the
 	// command is done and returns its error.
 	Run func(c *cobra.Command, use string) (handled bool, err error)
+	// Page builds the self-contained page that `bundle --html` and
+	// `disclose --html` write, from the assembled bundle; htmlPath is the file
+	// it will be written to, which the page names in its checker line. A
+	// process that registers one builds pages itself; any other forwards
+	// --html to the presentation plugin (routeToPresentation).
+	Page func(bundle map[string]interface{}, htmlPath string) ([]byte, error)
 }
 
 var bundleExtensions []BundleExtension
@@ -182,4 +202,46 @@ func applyGrafts(root *cobra.Command) {
 		}
 		replaceCommands(parent, []*cobra.Command{g.build()})
 	}
+}
+
+// pageBuilder is the page builder this process registered, or nil.
+func pageBuilder() func(map[string]interface{}, string) ([]byte, error) {
+	for _, ext := range bundleExtensions {
+		if ext.Page != nil {
+			return ext.Page
+		}
+	}
+	return nil
+}
+
+// presentationPluginName is the plugin that renders pages: the commands that write
+// one (`bundle --html`, `disclose --html`) run in it.
+const presentationPluginName = "presentation"
+
+// routeToPresentation runs a raw `bundle` or `disclose` line that asks for a
+// page in the presentation plugin when this process has no page builder, and
+// reports whether it did. It runs before the command reads its flags, opens
+// anything or puts a disclosure on record, so a missing plugin refuses with
+// nothing written. It does not route when no profile is selected (the command
+// says so itself) or when the profile's log is a plugin's: such a bundle never
+// carries a page (errJSONLPage), so it needs no renderer.
+func routeToPresentation(c *cobra.Command, args []string) (bool, error) {
+	if pageBuilder() != nil {
+		return false, nil
+	}
+	name, html := rawFlags(c, args)
+	if !html || name == "" {
+		return false, nil
+	}
+	p, err := LoadProfile(name)
+	if err != nil {
+		return true, Hint(ErrInput, err.Error())
+	}
+	if p.HasPluginLog() {
+		return false, nil
+	}
+	if runningPlugin == presentationPluginName {
+		return true, InputError("capsulectl-presentation was built without a page builder, so it cannot write a page")
+	}
+	return true, forwardToPluginAs(c, presentationPluginName, append(commandPath(c), args...), name)
 }

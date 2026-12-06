@@ -436,8 +436,8 @@ type pluginInfo struct {
 	// to that file.
 	checked string
 	// presentations are the checked modules, or refusal why there are none.
-	presentations []presentationModule
-	refusal       *presentationRefusal
+	presentations []PresentationModule
+	refusal       *PresentationRefusal
 }
 
 // pluginMetadata runs the launcher's cli-plugin-metadata handshake. A launcher

@@ -1,7 +1,8 @@
-package cli
+package presentationplugin
 
 import (
 	"encoding/json"
+	"github.com/action-state-group/capsule-cli/cli"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,7 @@ func readBundleValue(t *testing.T, path string) map[string]interface{} {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
-	value, err := DecodeBundleJSON(raw)
+	value, err := cli.DecodeBundleJSON(raw)
 	require.NoError(t, err)
 	return value
 }
@@ -141,7 +142,7 @@ func TestPresentationBuildFragmentRefusesTheMonthlyFixture(t *testing.T) {
 	pluginRoot(t)
 	out, b, err := buildPage(t, "--bundle", monthlyOutcomeBundle, "--format", "fragment")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrInput)
+	assert.ErrorIs(t, err, cli.ErrInput)
 	assert.ErrorContains(t, err, "--format fragment is unavailable (fragment-too-large)")
 	assert.Equal(t, "not written", b.Page)
 	require.NotNil(t, b.Unavailable)
@@ -174,7 +175,7 @@ func embeddedBundleOf(t *testing.T, snippet string) map[string]interface{} {
 	rest := snippet[i+len(start):]
 	j := strings.Index(rest, "</script>")
 	require.GreaterOrEqual(t, j, 0)
-	value, err := DecodeBundleJSON([]byte(rest[:j]))
+	value, err := cli.DecodeBundleJSON([]byte(rest[:j]))
 	require.NoError(t, err)
 	return value
 }
@@ -218,7 +219,7 @@ func TestPresentationBuildEmbeddedWritesTheSnippet(t *testing.T) {
 	_, _, err = buildPage(t, "--bundle", presentationBuildBundle, "--format", "fragment", "--max-fragment-length", "1046529")
 	assert.ErrorContains(t, err, "--max-fragment-length must be 0 (the default budget, 65536) or from 1 to 1046528")
 	_, err = invoke(t, "", "presentation", "list", "--bundle", presentationBuildBundle, "--max-fragment-length", "-1")
-	assert.ErrorIs(t, err, ErrInput)
+	assert.ErrorIs(t, err, cli.ErrInput)
 	// list resolves among every installed module, so it takes no --module.
 	_, err = invoke(t, "", "presentation", "list", "--bundle", presentationBuildBundle, "--module", "org.example.deal-view/v0")
 	assert.ErrorContains(t, err, "has no flag --module")

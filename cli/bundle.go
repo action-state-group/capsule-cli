@@ -17,9 +17,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/action-state-group/capsule-viewer/go/emitter"
-	"github.com/action-state-group/capsule-viewer/go/pageruntime"
-
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/disclosure"
@@ -606,6 +603,11 @@ func bundleCommands() []*cobra.Command {
 			if htmlPath != "" && profile.HasPluginLog() && use == "disclose" {
 				return errJSONLPage // before anything is opened or put on record
 			}
+			if htmlPath != "" && !profile.HasPluginLog() && pageBuilder() == nil {
+				// routeToPresentation sends every such line to the plugin; this
+				// holds if a raw reading and the parsed flags ever disagree.
+				return InputError("no page written: this process has no page builder; run it through capsulectl with the presentation plugin installed")
+			}
 			root, _ := c.Flags().GetString("root")
 			closureDepth, _ := c.Flags().GetInt("closure-depth")
 			if profile, err = bundleLog(c, profile, use, root); err != nil {
@@ -707,10 +709,7 @@ func bundleCommands() []*cobra.Command {
 				// network when the page is opened.
 				// The page names the command that re-checks this file offline
 				// (its "For checkers" section); the viewer core names none.
-				page, err := emitter.BuildOfflineHTML(value, pageruntime.IIFE, emitter.OfflineOptions{
-					Audience:     "*",
-					VerifierHint: "capsulectl verify --bundle " + shellQuote(htmlPath),
-				})
+				page, err := pageBuilder()(value, htmlPath)
 				if err != nil {
 					return err
 				}
@@ -739,7 +738,7 @@ func bundleCommands() []*cobra.Command {
 		command.Flags().Int("closure-depth", 2, "Citation closure traversal depth from the root")
 		command.Flags().String("producer-key", "", producerKeyFlagUsage)
 		if !permalink {
-			command.Flags().String("html", "", "Also write the bundle as one self-contained page that checks itself offline (the bundle and capsule-viewer's page runtime with its verifier) to this new file")
+			command.Flags().String("html", "", "Also write the bundle as one self-contained page that checks itself offline (the bundle and the page runtime with its verifier) to this new file, built by the presentation plugin (capsulectl plugin install)")
 		} else {
 			command.Flags().String("html", "", "Not for permalink: a link carries the bundle; use bundle or disclose --html")
 		}
@@ -758,7 +757,10 @@ func bundleCommands() []*cobra.Command {
 				ext.Flags(command.Flags(), use)
 			}
 		}
-		return ownerRouted(command)
+		if permalink {
+			return ownerRouted(command)
+		}
+		return ownerRouted(command, routeToPresentation)
 	}
 	return []*cobra.Command{makeCommand("bundle", false, false), makeCommand("disclose", true, false), makeCommand("permalink", true, true)}
 }

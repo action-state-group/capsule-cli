@@ -225,7 +225,10 @@ Installing a plugin is the user's step, outside this skill's authority.
 `capsulectl plugin install ./FILE` (a plugin file downloaded from its own
 release) and `capsulectl plugin remove NAME` exist for the user. When a
 command says a plugin is not installed, stop and show the user the exact command it prints; never run `plugin
-install` or `plugin remove` yourself.
+install` or `plugin remove` yourself. `bundle --html`, `disclose --html` and
+`presentation build|list` write and read pages in the `presentation` plugin
+(`capsulectl plugin install ./capsulectl-presentation`); without it they
+refuse before writing or recording anything.
 
 ## Seal a Result
 
@@ -251,7 +254,8 @@ Everything else a claim states is sealed as stated. On success one Capsule
 whose payload is the Result is appended; it
 cites every record the Result cites (`acted_on`), so a bundle rooted on it
 carries them. Next: `cll checkpoint create`, then `disclose --root` with the
-`capsule_id`, then `presentation build --bundle` for the Result page. A
+`capsule_id`, then `presentation build --bundle` for the Result page (a
+plugin command: it needs the `presentation` plugin installed, like `--html`). A
 repeat with the same document and key returns the Capsule already in the
 log. On a book profile this is the book plugin's `book result build`, which
 seals into the evidence book.

@@ -420,8 +420,8 @@ do not hold, and checks a close or calibration claim against every record in
 the log, read by its Capsule ID with the payload original the artifact store holds for
 it, or as withheld, as a bundle over the log carries it. Sealing the same
 document again appends nothing. Then `cll checkpoint create`,
-`disclose --root <capsule_id>` and `presentation build --bundle` write the
-Result page. On a book profile it forwards to `book result build` until
+`disclose --root <capsule_id>` and `presentation build --bundle` (the
+presentation plugin's) write the Result page. On a book profile it forwards to `book result build` until
 v0.2.0. `book result build` runs the same document checks and writes the
 same `--out` bytes, then seals the document into a jsonl profile's evidence
 book as an `evidence_result` record whose statement is the document and
@@ -454,6 +454,17 @@ self-contained page: the bundle embedded and capsule-viewer's page
 runtime (`go/pageruntime`, with agent-action-capsule's verifier), which checks it
 with no network when the page is opened. The file must be new. A permalink
 carries its bundle in the link and takes no `--html`.
+
+**Pages need the `presentation` plugin.** The core carries no page runtime: it
+hands every `--html` line, and `presentation build` and `presentation list`,
+to `capsulectl-presentation` (built from this repository's
+`cmd/capsulectl-presentation`, released beside capsulectl as
+`capsulectl-presentation-<version>-<os>-<arch>`). Install it once from the same
+release as capsulectl: `capsulectl plugin install ./capsulectl-presentation`.
+Without it, `--html` refuses before it reads anything, writes a file or records
+a disclosure, and says so with that command; nothing is lost, and the same line
+works once the plugin is installed. The commands, flags and pages are the ones
+capsulectl v0.1.5 wrote itself.
 
 A page is written only for a bundle `verify --bundle` calls VALID, and only when a
 disclosed `report/v1` root shows every row. Otherwise no page is written: `bundle`
@@ -573,10 +584,12 @@ override is enabled.
 | Path | What it is |
 |---|---|
 | `cmd/capsulectl/` | the CLI's entry point |
+| `cmd/capsulectl-presentation/` | the presentation plugin's entry point: the page renderer (`bundle --html`, `disclose --html`, `presentation build|list`) |
+| `presentationplugin/` | the page renderer's code, the one package that imports capsule-viewer; its built-in presentation manifests and fixtures live here |
 | `cmd/skillgen/` | the second binary: renders the agent skill from its spec ([Agent skill](#agent-skill-claude-code-and-codex)) |
 | `cli/` | every core command, and the host package the plugins build against (no compatibility promise before v1) |
 | `settlement/` | the settlement leg records, read and checked; public for the deal plugin until settlement verification moves to agent-action-capsule |
-| `cli/assets/` | the core's built-in wording, materiality and presentation manifests; the pages' browser runtime is capsule-viewer's `go/pageruntime` |
+| `cli/assets/` | the core's built-in wording, materiality and the plugin presentation manifest schema; the pages' browser runtime is capsule-viewer's `go/pageruntime`, in `presentationplugin/` |
 | `cli/schemas/` | the embedded evidence-contract schema (a byte copy of capsule-engine's, pinned by digest) |
 | `schemas/skill-spec-v0.json` | the schema a skill spec is validated against |
 | `skills/` | the `capsulectl` skill (generated), with a contributor demo script; `skills/SKILL-SPEC.md` is the spec format |
@@ -918,9 +931,12 @@ Use a **SQLite** profile with a log. Its bundles carry the sealed records themse
 A JSONL profile's bundles carry its evidence book's records about them instead, so a
 report root's rows cannot be shown from one.
 
-Run this in an empty directory (it needs `jq`). It is the script CI runs:
+Run this in an empty directory (it needs `jq` and the `presentation` plugin, installed once with `capsulectl plugin install ./capsulectl-presentation`). It is the script CI runs:
 
 ```bash
+# The page is the presentation plugin's: stop before writing anything without it.
+capsulectl plugin ls | jq -e '.plugins[] | select(.name == "presentation")' >/dev/null ||
+  { echo "install the presentation plugin first: capsulectl plugin install ./capsulectl-presentation" >&2; exit 1; }
 public=$(capsulectl key generate --output ./seed | jq -r .public_key)
 capsulectl profile create --name example --type sqlite --sqlite-path ./store.db \
   --operator "Example Operator" --signing-key-file ./seed --trusted-key "$public" \
@@ -1541,7 +1557,7 @@ builds the report above and opens its page in headless Chrome
 (`scripts/check-html-render.sh`): the page must render the report and say it
 verified, and a copy with one payload edited must say it failed. The
 committed presentation fixtures, deal copies among them, are verified offline
-with the core alone (`TestPresentationFixturesVerifyOffline`); the deal
+with the core alone (`TestPresentationFixturesVerifyOffline` in `presentationplugin/`); the deal
 plugin's own checks of a shared copy run in its repository. Tests run against
 a disposable MySQL 8.4 service: every case without the race detector on every
 run, and under the race detector on pushes to `main`, the nightly and manual

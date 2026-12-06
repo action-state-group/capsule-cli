@@ -429,7 +429,6 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	root.AddCommand(calibrationCommands())
 	root.AddCommand(resultCommand())
 	root.AddCommand(settlementCommands())
-	root.AddCommand(presentationCommands())
 	store := &cobra.Command{Use: "store", Short: "Initialize and verify the profile's artifact and CLL store"}
 	init := &cobra.Command{Use: "init", Short: "Initialize the store and pin its store_id into the profile", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) (err error) {
 		p, e := Selected(c)
@@ -775,6 +774,15 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}
 	replaceCommands(root, extra)
 	applyGrafts(root)
+	if hideCoreInHelp {
+		own := map[string]bool{}
+		for _, c := range extra {
+			own[c.Name()] = true
+		}
+		for _, c := range root.Commands() {
+			c.Hidden = c.Hidden || !own[c.Name()]
+		}
+	}
 	root.SetHelpCommand(&cobra.Command{Use: "help [command]", Short: "Help about any command", RunE: func(c *cobra.Command, args []string) error {
 		target, _, e := root.Find(args)
 		if e != nil {

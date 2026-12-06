@@ -9,7 +9,7 @@
 #   - `capsulectl verify --bundle` agrees with each (VALID, exit 0; INVALID,
 #     exit 1).
 #
-#   scripts/check-html-render.sh            # uses CAPSULECTL if set, else builds
+#   scripts/check-html-render.sh            # uses CAPSULECTL and CAPSULECTL_PRESENTATION if set, else builds
 #
 # Needs bash, awk, jq, perl and Chrome or Chromium (CHROME, or google-chrome,
 # chromium, chromium-browser, or macOS's Google Chrome). Touches nothing
@@ -24,15 +24,25 @@ export XDG_CONFIG_HOME="$work/config"
 source "$root/scripts/lib/page-checks.sh"
 find_chrome || { echo "check-html-render: no Chrome or Chromium found (set CHROME)" >&2; exit 2; }
 
-mkdir -p "$work/bin"
+mkdir -p "$work/bin" "$work/plugins"
+chmod 755 "$work/plugins"
 if [[ -n "${CAPSULECTL:-}" ]]; then
   ln -s "$CAPSULECTL" "$work/bin/capsulectl"
 else
   (cd "$root" && go build -o "$work/bin/capsulectl" ./cmd/capsulectl)
 fi
+# The page is the presentation plugin's: this checkout's, on the only plugin
+# root the run trusts (CAPSULECTL_PRESENTATION names a prebuilt one).
+if [[ -n "${CAPSULECTL_PRESENTATION:-}" ]]; then
+  cp "$CAPSULECTL_PRESENTATION" "$work/plugins/capsulectl-presentation"
+else
+  # Built under another name, then installed: a build output named
+  # capsulectl-<name> is a launcher to plugin discovery (build_names_test.go).
+  (cd "$root" && go build -o "$work/presentation-plugin" ./cmd/capsulectl-presentation)
+  cp "$work/presentation-plugin" "$work/plugins/capsulectl-presentation"
+fi
 export PATH="$work/bin:$PATH"
-# The README's example needs no plugin: the core alone, on no plugin root.
-export CAPSULECTL_PLUGIN_ROOTS="$work/no-plugins"
+export CAPSULECTL_PLUGIN_ROOTS="$work/plugins"
 cd "$work"
 
 # pill_reads DOM STATE LINE [STATE LINE ...]: the banner's pill is in one of

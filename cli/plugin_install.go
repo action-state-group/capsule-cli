@@ -599,3 +599,6 @@ func leftoverInstalls() []string {
 	}
 	return out
 }
+
+// ShellQuote is s as one shell word, quoted only when it needs it.
+func ShellQuote(s string) string { return shellQuote(s) }

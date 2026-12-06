@@ -326,7 +326,16 @@ type PluginMetadata struct {
 	// Presentations are the modules the plugin ships beside its launcher
 	// (plugin_presentations.go); none for most plugins.
 	Presentations []PluginPresentation
+	// OwnCommandsOnly lists only the plugin's own commands in its help: the
+	// embedded core commands still run (a plugin that renders what a core
+	// command writes needs them) but are hidden, so `capsulectl <name> --help`
+	// is not the core's.
+	OwnCommandsOnly bool
 }
+
+// hideCoreInHelp is set by NewPluginCommand for a plugin that asks for
+// OwnCommandsOnly, before it builds its tree.
+var hideCoreInHelp bool
 
 // NewCommandWith is the capsulectl tree with cmds added at the top level, in
 // the same process. Each replaces any core command of the same name: a
@@ -340,6 +349,7 @@ func NewCommandWith(cmds ...*cobra.Command) *cobra.Command {
 // named capsulectl-<name>, answering the cli-plugin-metadata handshake.
 func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Command {
 	runningPlugin = meta.Name
+	hideCoreInHelp = meta.OwnCommandsOnly
 	root := newCommand(false, cmds)
 	root.Use = pluginLauncherPrefix + meta.Name
 	// It is reached as `capsulectl <name>`, so its help and its messages

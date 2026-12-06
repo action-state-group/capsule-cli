@@ -176,9 +176,15 @@ func TestResultBuildCoreOnlyFlowRendersAResultPage(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(verdict), &verification), verdict)
 	assert.NotEqual(t, "VALID", verification["verdict"], verdict)
 
+	// The page commands run in the presentation plugin.
+	installPresentationPlugin(t)
 	listed, err := invoke(t, "", "presentation", "list", "--bundle", bundlePath)
 	require.NoError(t, err, listed)
-	l := decodeList(t, listed)
+	var l struct {
+		Resolution string         `json:"resolution"`
+		Selected   map[string]any `json:"selected"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(listed), &l), listed)
 	assert.Equal(t, "module", l.Resolution, listed)
 	require.NotNil(t, l.Selected, listed)
 	assert.Equal(t, "aac.builtin.result/v0", l.Selected["id"], "the Result module renders the root, not the generic fallback")
@@ -186,7 +192,10 @@ func TestResultBuildCoreOnlyFlowRendersAResultPage(t *testing.T) {
 	page := filepath.Join(d.dir, "page.html")
 	stdout, err = invoke(t, "", "presentation", "build", "--bundle", bundlePath, "--out", page)
 	require.NoError(t, err, stdout)
-	b := decodeBuild(t, stdout)
+	var b struct {
+		Page string `json:"page"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &b), stdout)
 	assert.Equal(t, "written", b.Page)
 	html, err := os.ReadFile(page)
 	require.NoError(t, err)
