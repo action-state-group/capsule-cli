@@ -19,7 +19,6 @@ import (
 
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
-	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	"github.com/spf13/cobra"
 )
 
@@ -212,28 +211,15 @@ func checkExactMembers(raw []byte) error {
 	return nil
 }
 
-// Failure classes of a configured plugin that could not answer. Each is a
-// refuse: the action does not run.
+// Failure classes of a configured plugin that could not answer (exported as
+// CheckFailure* in checkapi.go).
 const (
-	checkUnavailable   = "unavailable"
-	checkTimeout       = "timeout"
-	checkCrashed       = "crashed"
-	checkMalformed     = "malformed"
-	checkNonconforming = "nonconforming"
+	checkUnavailable   = CheckFailureUnavailable
+	checkTimeout       = CheckFailureTimeout
+	checkCrashed       = CheckFailureCrashed
+	checkMalformed     = CheckFailureMalformed
+	checkNonconforming = CheckFailureNonconforming
 )
-
-// checkOutcome is what running the plugin came to: the effective decision
-// (never allow on a failure), the failure class, and the plugin's answer and
-// raw output when it gave one.
-type checkOutcome struct {
-	Decision  string
-	Failure   string
-	Detail    string
-	Result    *CheckAnswer
-	RawSHA256 string
-	Raw       []byte
-	Truncated bool
-}
 
 // capWriter keeps at most n bytes and records that more arrived, so a plugin
 // cannot grow the core's memory.
@@ -297,9 +283,9 @@ func checkExecutableCopy(pin ProfileRulesChecker) (path string, cleanup func(), 
 // runCheckPlugin runs the pinned plugin on input and classifies what came
 // back. It never errors: a plugin that could not answer is an outcome whose
 // decision is refuse.
-func runCheckPlugin(ctx context.Context, pin ProfileRulesChecker, input []byte) checkOutcome {
-	fail := func(class, detail string) checkOutcome {
-		return checkOutcome{Decision: DecisionRefuse, Failure: class, Detail: detail}
+func runCheckPlugin(ctx context.Context, pin ProfileRulesChecker, input []byte) CheckOutcome {
+	fail := func(class, detail string) CheckOutcome {
+		return CheckOutcome{Decision: DecisionRefuse, Failure: class, Detail: detail}
 	}
 	timeout, err := RulesTimeout(pin.Timeout)
 	if err != nil {
@@ -322,7 +308,7 @@ func runCheckPlugin(ctx context.Context, pin ProfileRulesChecker, input []byte) 
 	runErr := cmd.Run()
 	raw := stdout.buf.Bytes()
 	sum := sha256.Sum256(raw)
-	withRaw := func(o checkOutcome) checkOutcome {
+	withRaw := func(o CheckOutcome) CheckOutcome {
 		o.Raw, o.RawSHA256, o.Truncated = raw, hex.EncodeToString(sum[:]), stdout.overflow
 		return o
 	}
@@ -344,7 +330,7 @@ func runCheckPlugin(ctx context.Context, pin ProfileRulesChecker, input []byte) 
 	if err != nil {
 		return withRaw(fail(checkNonconforming, SafeError(err)))
 	}
-	return withRaw(checkOutcome{Decision: result.Decision, Result: &result})
+	return withRaw(CheckOutcome{Decision: result.Decision, Answer: &result})
 }
 
 func firstLine(s string) string {
@@ -376,41 +362,30 @@ func checkActionDigest(name, payloadDigest string, argv []string, program, cwd s
 	return checkSHA256Hex(b)
 }
 
-// checkSealer seals the check's capsules with the profile's key through the
-// target's own publish path, so each is a record of the profile's log.
+// checkSealer is the core's Checker over its own Target; the core's commands
+// and the internal tests build it from a target, a key and the identity.
 type checkSealer struct {
 	t         *Target
 	key       ed25519.PrivateKey
 	operator  string
 	developer string
+	pin       ProfileRulesChecker
 }
 
-func (s checkSealer) request(kind, digest string, payload map[string]any, idPrefix ...string) (Request, error) {
-	payload["kind"] = kind
-	body, err := json.Marshal(payload)
+func (s checkSealer) checker() (Checker, error) {
+	trusted, err := ParseKeys(s.t.Profile.TrustedKeys)
 	if err != nil {
-		return Request{}, err
+		return Checker{}, err
 	}
-	now := time.Now().UTC()
-	prefix := kind
-	if len(idPrefix) > 0 {
-		prefix = idPrefix[0]
-	}
-	return Request{
-		Version: "capsule-seal-request/v1",
-		Capsule: emit.Input{
-			ActionID:   fmt.Sprintf("%s:%s:%d", prefix, digest[:16], now.UnixNano()),
-			ActionType: emit.ActionTypeFYI,
-			Operator:   s.operator,
-			Developer:  s.developer,
-			Timestamp:  now,
-		},
-		Payload: body,
-	}, nil
+	return Checker{Log: targetCheckLog{s.t}, Key: s.key, Trusted: trusted, Pin: s.pin, Operator: s.operator, Developer: s.developer}, nil
 }
 
-func (s checkSealer) publish(ctx context.Context, r Request) (Publication, error) {
-	return s.t.Publish(ctx, r, s.key)
+func (s checkSealer) claim(ctx context.Context, answer artifact.Record) (string, error) {
+	c, err := s.checker()
+	if err != nil {
+		return "", err
+	}
+	return c.claim(ctx, answer)
 }
 
 // checkPayloadOf reads the JSON payload original a sealed record carries.
@@ -453,130 +428,7 @@ func verifiedPayload(r artifact.Record, trusted []ed25519.PublicKey) (map[string
 // so a caller that decides on "not found" fails closed on a record it could
 // not read.
 func checkScanLog(ctx context.Context, t *Target, fn func(id string, rec artifact.Record, payload map[string]any) bool) error {
-	var after uint64
-	for {
-		entries, err := t.Log.ScanEntries(ctx, after, 500)
-		if err != nil {
-			return err
-		}
-		if len(entries) == 0 {
-			return nil
-		}
-		for _, e := range entries {
-			after = e.Seq
-			id := hex.EncodeToString(e.Value)
-			rec, err := t.Artifacts.Get(ctx, id)
-			if errors.Is(err, artifact.ErrNotFound) {
-				continue // an id appended by `cll append` whose capsule this store does not hold
-			}
-			if err != nil {
-				return fmt.Errorf("read log entry %d: %w", e.Seq, err)
-			}
-			m, err := checkPayloadOf(rec)
-			if err != nil {
-				m = nil // purged or absent payload: fn may still read the signed capsule
-			}
-			if fn(id, rec, m) {
-				return nil
-			}
-		}
-	}
-}
-
-// checkAnswerHeldInLog is whether the ask_human answer is an entry of this
-// profile's own log, not merely a record in a shared artifact store.
-func checkAnswerHeldInLog(ctx context.Context, t *Target, answerID string) (bool, error) {
-	var held bool
-	err := checkScanLog(ctx, t, func(id string, _ artifact.Record, _ map[string]any) bool {
-		held = id == answerID
-		return held
-	})
-	return held, err
-}
-
-// checkAnswerReleased is whether an earlier action record already ran on a
-// person's answer to this ask_human answer.
-func checkAnswerReleased(ctx context.Context, t *Target, answerID string) (bool, error) {
-	var used bool
-	marker := checkReleasePrefix + answerID
-	err := checkScanLog(ctx, t, func(_ string, rec artifact.Record, m map[string]any) bool {
-		// The signed capsule's action_id names the answer a record ran on, so
-		// the check survives a purged payload.
-		if capsule, err := emit.DecodePayload(rec.Capsule); err == nil {
-			if id, _ := capsule["action_id"].(string); strings.HasPrefix(id, marker+":") {
-				used = true
-				return true
-			}
-		}
-		used = m != nil && m["kind"] == checkRecordKind && m["answer_capsule_id"] == answerID && m["human_answer_capsule_id"] != nil
-		return used
-	})
-	return used, err
-}
-
-// errApprovalSpent is a person's answer that was already used: its claim
-// is in the log, or an action record already ran on it. The command did not run.
-var errApprovalSpent = InputError("approval used, command did not run, ask again: a new check answer is needed")
-
-// claim takes the one-time claim on a person's answer before the action
-// starts, as an entry of the profile's own CLL. The claim capsule is
-// deterministic (its content depends only on the ask_human answer: fixed
-// action id, operator and developer, and the answer's own timestamp), so
-// every claimant seals the same capsule id, and the log's Append says whether
-// this call inserted it first. Only the first inserter may start the action;
-// a repeat, a retry after a crash and another profile or user sharing the log
-// all find it already there. A crash after the claim leaves the answer spent:
-// a new check answer is needed.
-func (s checkSealer) claim(ctx context.Context, answer artifact.Record) (claimID string, err error) {
-	record, err := s.claimRecord(answer)
-	if err != nil {
-		return "", err
-	}
-	// Another claimant, signing with another key, may put the same capsule id
-	// first with a different envelope: a conflict is fine when the stored
-	// claim is there to read, and the append below then decides who is first.
-	if _, err = s.t.Artifacts.Get(ctx, record.CapsuleID); err != nil {
-		if !errors.Is(err, artifact.ErrNotFound) {
-			return "", err
-		}
-		if putErr := s.t.Artifacts.Put(ctx, record); putErr != nil {
-			if _, err = s.t.Artifacts.Get(ctx, record.CapsuleID); err != nil {
-				return "", putErr
-			}
-		}
-	}
-	id, err := hex.DecodeString(record.CapsuleID)
-	if err != nil {
-		return "", err
-	}
-	res, err := s.t.Log.Append(ctx, cll.AppendInput{Value: id, AppendedAt: time.Now().UTC()})
-	if err != nil {
-		return "", ErrPending
-	}
-	if res.Outcome != cll.AppendInserted {
-		return record.CapsuleID, errApprovalSpent
-	}
-	return record.CapsuleID, nil
-}
-
-// claimRecord is the claim capsule for an ask_human answer: deterministic, so
-// every claimant, and a later reader, derives the same capsule id.
-func (s checkSealer) claimRecord(answer artifact.Record) (artifact.Record, error) {
-	capsule, err := emit.DecodePayload(answer.Capsule)
-	if err != nil {
-		return artifact.Record{}, err
-	}
-	ts, _ := capsule["timestamp"].(string)
-	at, err := time.Parse(time.RFC3339Nano, ts)
-	if err != nil {
-		return artifact.Record{}, InputError("the check answer carries no readable timestamp")
-	}
-	body, _ := json.Marshal(map[string]any{"kind": checkClaimKind, "answer_capsule_id": answer.CapsuleID})
-	return Seal(Request{
-		Version: "capsule-seal-request/v1",
-		Capsule: emit.Input{ActionID: "check-claim:" + answer.CapsuleID, ActionType: emit.ActionTypeFYI, Operator: "capsulectl", Developer: "capsulectl", Timestamp: at},
-		Payload: body,
-	}, s.key)
+	return checkScan(ctx, targetCheckLog{t}, fn)
 }
 
 // NewRecordCommand is `record`: the governed action and the person's
@@ -657,7 +509,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 			return e
 		}
 		var obj map[string]any
-		if e = DecodeJSONAs("--context", ctxBytes, &obj); e != nil || len(ctxBytes) > checkMaxContext {
+		if e = DecodeJSONAs("--context", ctxBytes, &obj); e != nil || obj == nil || len(ctxBytes) > checkMaxContext {
 			return InputError("--context must be one JSON object file of at most 64 KiB")
 		}
 	}
@@ -675,7 +527,11 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	defer func() { err = errors.Join(err, t.Close()) }()
 
 	operator, developer := checkOperator(c, p)
-	sealer := checkSealer{t: t, key: private, operator: operator, developer: developer}
+	pin := p.RulesChecker
+	checker, e := checkSealer{t: t, key: private, operator: operator, developer: developer, pin: pin}.checker()
+	if e != nil {
+		return e
+	}
 	payloadDigest := "sha256:" + checkSHA256Hex(payload)
 	program, e := exec.LookPath(args[0])
 	if e != nil {
@@ -685,7 +541,6 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	argvJSON, _ := json.Marshal(args)
 	argvDigest := "sha256:" + checkSHA256Hex(argvJSON)
 	actionDigest := checkActionDigest(name, payloadDigest, args, program, cwd, ctxBytes)
-	pin := p.RulesChecker
 	result := recordActionResult{Action: name}
 	record := map[string]any{"action_name": name, "payload_digest": payloadDigest, "action_digest": actionDigest, "argv_digest": argvDigest}
 
@@ -703,16 +558,21 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	case c.Flags().Changed("approval"):
 		// A person answered a held ask_human: the plugin is not asked again.
 		path, _ := c.Flags().GetString("approval")
-		appr, e := checkApproval(c, t, sealer, pin, path, actionDigest)
+		if _, e := checker.approverKeys(); e != nil {
+			return e
+		}
+		approval, e := readRecord(path)
+		if e != nil {
+			return e
+		}
+		appr, e := checker.Approve(c.Context(), approval, actionDigest)
 		if errors.Is(e, errApprovalSpent) {
 			// Say so on the record when we can: the command did not run, and
 			// the claim (or the earlier run) that spent the approval is cited.
 			spent := map[string]any{"action_name": name, "payload_digest": payloadDigest, "action_digest": actionDigest, "argv_digest": argvDigest,
 				"check": "approval_spent", "answer_capsule_id": appr.AnswerID, "claim_capsule_id": appr.ClaimID, "ran": false}
-			if req, rerr := sealer.request(checkRecordKind, actionDigest, spent); rerr == nil {
-				if pub, perr := sealer.publish(c.Context(), req); perr == nil {
-					fmt.Fprintln(c.ErrOrStderr(), "recorded as not run: "+pub.CapsuleID)
-				}
+			if pub, _, perr := checker.SealActionRecord(c.Context(), actionDigest, spent); perr == nil {
+				fmt.Fprintln(c.ErrOrStderr(), "recorded as not run: "+pub.CapsuleID)
 			}
 		}
 		if e != nil {
@@ -738,36 +598,19 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 		if ctxBytes != nil {
 			in.Context = ctxBytes
 		}
-		input, _ := json.Marshal(in)
-		out := runCheckPlugin(c.Context(), pin, input)
-		answer := map[string]any{"action_digest": actionDigest, "input_sha256": checkSHA256Hex(input), "effective_decision": out.Decision, "raw_output_sha256": out.RawSHA256}
-		if out.Failure != "" {
-			answer["failure"], answer["failure_detail"] = out.Failure, out.Detail
-		}
-		if out.Truncated {
-			answer["raw_output_truncated"] = true
-		}
-		if out.Result != nil {
-			answer["answer"], answer["plugin"], answer["reasons"] = out.Result, out.Result.Plugin, out.Result.Reasons
-		}
-		req, e := sealer.request(checkAnswerKind, actionDigest, answer)
+		out, e := checker.Run(c.Context(), in)
 		if e != nil {
 			return e
-		}
-		if out.Result != nil {
-			// A conforming answer is bound byte for byte as the capsule's
-			// agent_output, beside the parsed copy in the payload.
-			req.AgentOutput = json.RawMessage(out.Raw)
 		}
 		// Nothing runs unless the answer is sealed and appended first.
-		pub, e := sealer.publish(c.Context(), req)
+		answerID, e := checker.SealAnswer(c.Context(), actionDigest, out)
 		if e != nil {
 			return e
 		}
-		result.AnswerCapsuleID, result.Decision, result.Failure = pub.CapsuleID, out.Decision, out.Failure
-		record["check"], record["answer_capsule_id"] = "answered", pub.CapsuleID
-		if out.Result != nil {
-			for _, r := range out.Result.Reasons {
+		result.AnswerCapsuleID, result.Decision, result.Failure = answerID, out.Decision, out.Failure
+		record["check"], record["answer_capsule_id"] = "answered", answerID
+		if out.Answer != nil {
+			for _, r := range out.Answer.Reasons {
 				result.Reasons = append(result.Reasons, r.Code+": "+r.Text)
 			}
 		} else {
@@ -816,15 +659,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	if result.ExitStatus != nil {
 		record["exit_status"] = *result.ExitStatus
 	}
-	var idPrefix []string
-	if id, ok := record["answer_capsule_id"].(string); ok && record["human_answer_capsule_id"] != nil {
-		idPrefix = []string{checkReleasePrefix + id}
-	}
-	req, e := sealer.request(checkRecordKind, actionDigest, record, idPrefix...)
-	if e != nil {
-		return e
-	}
-	pub, e := sealer.publish(c.Context(), req)
+	pub, req, e := checker.SealActionRecord(c.Context(), actionDigest, record)
 	if e != nil {
 		if result.Ran {
 			// The command already ran: report the record as pending and
@@ -846,95 +681,22 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	return exitErr
 }
 
-// checkApproval verifies a person's answer file for this action without
-// asking the plugin again: it is signed by a pinned approver key, answers an
-// ask_human check answer this profile's own log holds (signed by a trusted
-// key, for the same action digest), and no earlier action record cites it.
-// approvalResult is what a verified approval releases: the person's decision,
-// the ask_human answer and approval it rests on, and the claim that spent it.
-type approvalResult struct {
-	Decision, AnswerID, HumanID, ClaimID string
-}
-
-// errAgentKeyApprover refuses an approver_keys pin that holds the profile's own
-// signing key: the agent's own key may not answer.
-var errAgentKeyApprover = InputError("approver_keys must not contain the profile's own signing key: the agent's own key may not answer")
+// errApprovalSpent and errAgentKeyApprover are the API's errors under the
+// names the internal tests use.
+var (
+	errApprovalSpent    = ErrApprovalSpent
+	errAgentKeyApprover = ErrAgentKeyApprover
+)
 
 // checkNoOwnKey fails when keys holds the public half of the private key.
 func checkNoOwnKey(keys []ed25519.PublicKey, private ed25519.PrivateKey) error {
 	own := private.Public().(ed25519.PublicKey)
 	for _, k := range keys {
 		if k.Equal(own) {
-			return errAgentKeyApprover
+			return ErrAgentKeyApprover
 		}
 	}
 	return nil
-}
-
-func checkApproval(c *cobra.Command, t *Target, sealer checkSealer, pin ProfileRulesChecker, path, actionDigest string) (res approvalResult, err error) {
-	var answerID string
-	keys, err := ParseKeys(pin.ApproverKeys)
-	if err != nil {
-		return res, err
-	}
-	if err = checkNoOwnKey(keys, sealer.key); err != nil {
-		return res, err
-	}
-	if len(keys) == 0 {
-		return res, InputError("no approver_keys are pinned for this profile's check plugin, so no human answer can be accepted")
-	}
-	rec, err := readRecord(path)
-	if err != nil {
-		return res, err
-	}
-	m, err := verifiedPayload(rec, keys)
-	if err != nil {
-		return res, InputError(fmt.Sprintf("the --approval file is not a verified answer of a pinned approver key: %v", err))
-	}
-	if m["kind"] != checkHumanKind {
-		return res, InputError("the approval file is not a record answer capsule")
-	}
-	answerID, _ = m["check_answer_capsule_id"].(string)
-	if m["action_digest"] != actionDigest || answerID == "" {
-		return res, InputError("the --approval file answers another action than this command: run the command it was given for")
-	}
-	answerRec, err := t.Artifacts.Get(c.Context(), answerID)
-	if err != nil {
-		return res, InputError("this profile's log holds no check answer for the approval")
-	}
-	trusted, err := ParseKeys(t.Profile.TrustedKeys)
-	if err != nil {
-		return res, err
-	}
-	am, err := verifiedPayload(answerRec, trusted)
-	if err != nil {
-		return res, InputError(fmt.Sprintf("the check answer the --approval file answers does not verify: %v", err))
-	}
-	if held, err := checkAnswerHeldInLog(c.Context(), t, answerID); err != nil {
-		return res, err
-	} else if !held {
-		return res, InputError("this profile's log does not hold the check answer the --approval file answers")
-	}
-	if am["kind"] != checkAnswerKind || am["effective_decision"] != DecisionAskHuman || am["action_digest"] != actionDigest {
-		return res, InputError("the approval does not answer an ask_human check of this action")
-	}
-	if used, err := checkAnswerReleased(c.Context(), t, answerID); err != nil {
-		return res, err
-	} else if used {
-		claimRec, _ := sealer.claimRecord(answerRec)
-		return approvalResult{AnswerID: answerID, ClaimID: claimRec.CapsuleID}, errApprovalSpent
-	}
-	d, _ := m["decision"].(string)
-	if d != DecisionAllow && d != DecisionRefuse {
-		return res, InputError("the approval's decision must be allow or refuse")
-	}
-	// The claim comes last, after every check that can refuse, and before
-	// anything runs. A refusal ends the request: it is claimed too.
-	claimID, err := sealer.claim(c.Context(), answerRec)
-	if err != nil {
-		return approvalResult{AnswerID: answerID, ClaimID: claimID}, err
-	}
-	return approvalResult{Decision: d, AnswerID: answerID, HumanID: rec.CapsuleID, ClaimID: claimID}, nil
 }
 
 func newRecordAnswerCommand() *cobra.Command {
@@ -993,7 +755,10 @@ func newRecordAnswerCommand() *cobra.Command {
 			}
 			defer func() { err = errors.Join(err, t.Close()) }()
 			operator, developer := checkOperator(c, p)
-			sealer := checkSealer{t: t, key: private, operator: operator, developer: developer}
+			sealer, e := checkSealer{t: t, key: private, operator: operator, developer: developer}.checker()
+			if e != nil {
+				return e
+			}
 			decision := DecisionAllow
 			if refuse {
 				decision = DecisionRefuse
