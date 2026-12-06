@@ -122,7 +122,7 @@ func (c Checker) Run(ctx context.Context, in CheckInput) (CheckOutcome, error) {
 	}
 	if in.Context != nil {
 		var obj map[string]any
-		if len(in.Context) > checkMaxContext || DecodeJSONAs("context", in.Context, &obj) != nil {
+		if len(in.Context) > checkMaxContext || DecodeJSONAs("context", in.Context, &obj) != nil || obj == nil {
 			return CheckOutcome{}, InputError("context must be one JSON object of at most 64 KiB")
 		}
 	}
@@ -143,6 +143,9 @@ func CheckActionDigest(name, payloadDigest string, argv []string, program, cwd s
 }
 
 func (c Checker) request(kind, digest string, payload map[string]any, idPrefix ...string) (Request, error) {
+	if len(digest) < 16 {
+		return Request{}, InputError("the action digest must be the 64 hex characters CheckActionDigest returns")
+	}
 	payload = maps.Clone(payload)
 	payload["kind"] = kind
 	body, err := json.Marshal(payload)
@@ -217,6 +220,9 @@ func (c Checker) publish(ctx context.Context, req Request) (Publication, error) 
 	}
 	rec, err := c.Log.Get(ctx, pub.CapsuleID)
 	if err != nil {
+		// The capsule is appended (pub.CapsuleID is set) but its signer could
+		// not be checked: a caller whose action already ran completes with
+		// FindActionRecord, not by sealing a second record.
 		return pub, fmt.Errorf("read back the sealed capsule: %w", err)
 	}
 	if _, err := artifact.Verify(rec, []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}); err != nil {
@@ -262,7 +268,11 @@ func (c Checker) PublishFrozen(ctx context.Context, req Request) (Publication, e
 // completion looks here first so it never seals a second record. A record
 // that says approval_spent is not the action's record.
 func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAnswerCapsuleID string) (id string, found bool, err error) {
-	err = checkScan(ctx, c.Log, func(rid string, _ artifact.Record, m map[string]any) bool {
+	pub := []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}
+	err = checkScan(ctx, c.Log, func(rid string, rec artifact.Record, m map[string]any) bool {
+		if _, verr := artifact.Verify(rec, pub); verr != nil {
+			return false // not sealed under the checker's key: not its record
+		}
 		if m == nil || m["kind"] != checkRecordKind || m["check"] != "answered" || m["answer_capsule_id"] != answerCapsuleID {
 			return false
 		}
@@ -284,15 +294,9 @@ func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAns
 // can refuse: the one caller whose Claim inserts proceeds, and everyone else
 // gets ErrApprovalSpent. A Claim failure is ErrCheckClaim: nothing proceeds.
 func (c Checker) Approve(ctx context.Context, approval artifact.Record, actionDigest string) (res Approval, err error) {
-	keys, err := ParseKeys(c.Pin.ApproverKeys)
+	keys, err := c.approverKeys()
 	if err != nil {
 		return res, err
-	}
-	if err = checkNoOwnKey(keys, c.Key); err != nil {
-		return res, err
-	}
-	if len(keys) == 0 {
-		return res, InputError("no approver_keys are pinned for this profile's check plugin, so no human answer can be accepted")
 	}
 	m, err := verifiedPayload(approval, keys)
 	if err != nil {
@@ -336,6 +340,22 @@ func (c Checker) Approve(ctx context.Context, approval artifact.Record, actionDi
 		return Approval{AnswerID: answerID, ClaimID: claimID}, err
 	}
 	return Approval{Decision: d, AnswerID: answerID, HumanID: approval.CapsuleID, ClaimID: claimID}, nil
+}
+
+// approverKeys is the pin's approver_keys, refused when none is pinned or
+// when the checker's own key is among them.
+func (c Checker) approverKeys() ([]ed25519.PublicKey, error) {
+	keys, err := ParseKeys(c.Pin.ApproverKeys)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkNoOwnKey(keys, c.Key); err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return nil, InputError("no approver_keys are pinned for this profile's check plugin, so no human answer can be accepted")
+	}
+	return keys, nil
 }
 
 // claim takes the one-time claim on a person's answer before the action

@@ -40,6 +40,7 @@ type memLog struct {
 	claimErr       error              // the next Claim fails before anything is stored
 	claimAppendErr error              // the next Claim commits, then reports an error
 	entriesErr     error
+	getErr         error // every Get fails while set
 	claimCalls     atomic.Int32
 }
 
@@ -76,6 +77,9 @@ func (l *memLog) Publish(_ context.Context, r cli.Request, key ed25519.PrivateKe
 func (l *memLog) Get(_ context.Context, id string) (artifact.Record, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.getErr != nil {
+		return artifact.Record{}, l.getErr
+	}
 	rec, ok := l.records[id]
 	if !ok {
 		return artifact.Record{}, artifact.ErrNotFound
@@ -367,7 +371,7 @@ func TestCheckAPIRunGuardsTheInput(t *testing.T) {
 	assert.ErrorIs(t, err, cli.ErrInput)
 
 	// A context that is not one small JSON object, and a pin of another protocol, run nothing.
-	for name, ctxBytes := range map[string]string{"array": `[1]`, "oversize": `{"a":"` + string(make([]byte, 70<<10)) + `"}`} {
+	for name, ctxBytes := range map[string]string{"null": `null`, "array": `[1]`, "oversize": `{"a":"` + string(make([]byte, 70<<10)) + `"}`} {
 		in := r.input()
 		in.Context = json.RawMessage(ctxBytes)
 		_, err := r.checker.Run(t.Context(), in)
@@ -670,4 +674,54 @@ func TestCheckAPISealAnswerFailureStopsTheAction(t *testing.T) {
 	_, err = r.checker.SealAnswer(t.Context(), r.digest("send"), out)
 	assert.Error(t, err)
 	assert.Empty(t, r.log.order, "nothing is in the log, so nothing may run")
+}
+
+func TestCheckAPIRefusesAShortActionDigest(t *testing.T) {
+	r := newRig(t, printing(allowJSON))
+	out, err := r.checker.Run(t.Context(), r.input())
+	require.NoError(t, err)
+	for _, d := range []string{"", "abc"} {
+		_, err := r.checker.SealAnswer(t.Context(), d, out)
+		assert.ErrorIs(t, err, cli.ErrInput)
+		_, err = r.checker.ActionRecordRequest(d, map[string]any{"check": "answered"})
+		assert.ErrorIs(t, err, cli.ErrInput)
+	}
+	assert.Empty(t, r.log.order)
+}
+
+func TestCheckAPIFindActionRecordIgnoresARecordOfAnotherSigner(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	answerID, digest, approval := r.askAndApprove()
+	record := map[string]any{"check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": approval.CapsuleID, "ran": true}
+
+	_, wrong, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	r.log.signer = wrong
+	_, _, err = r.checker.SealActionRecord(t.Context(), digest, record)
+	require.ErrorIs(t, err, cli.ErrCheckSigner) // appended all the same
+	_, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
+	require.NoError(t, err)
+	assert.False(t, found, "a record the checker did not sign is not its record")
+
+	r.log.signer = nil
+	_, _, err = r.checker.SealActionRecord(t.Context(), digest, record)
+	require.NoError(t, err)
+	_, found, err = r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
+	require.NoError(t, err)
+	assert.True(t, found)
+}
+
+func TestCheckAPIReadBackFailureLeavesTheRecordFindable(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	answerID, digest, approval := r.askAndApprove()
+	record := map[string]any{"check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": approval.CapsuleID, "ran": true}
+	r.log.getErr = errors.New("read failed")
+	pub, _, err := r.checker.SealActionRecord(t.Context(), digest, record)
+	require.Error(t, err)
+	assert.NotEmpty(t, pub.CapsuleID, "the record was appended; only its signer could not be checked")
+	r.log.getErr = nil
+	id, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, pub.CapsuleID, id)
 }

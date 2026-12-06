@@ -558,6 +558,9 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	case c.Flags().Changed("approval"):
 		// A person answered a held ask_human: the plugin is not asked again.
 		path, _ := c.Flags().GetString("approval")
+		if _, e := checker.approverKeys(); e != nil {
+			return e
+		}
 		approval, e := readRecord(path)
 		if e != nil {
 			return e
@@ -657,6 +660,9 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 		record["exit_status"] = *result.ExitStatus
 	}
 	pub, req, e := checker.SealActionRecord(c.Context(), actionDigest, record)
+	if e != nil && pub.CapsuleID != "" && !errors.Is(e, ErrCheckSigner) {
+		e = nil // appended; only the read back that checks the signer failed
+	}
 	if e != nil {
 		if result.Ran {
 			// The command already ran: report the record as pending and

@@ -163,18 +163,37 @@ A plugin that keeps its own log gates its own verbs by calling the same code
 plugin supplies a `CheckLog` over its log; everything else is the contract
 above, unchanged.
 
+This API is one implementation of the contract above, for plugins written in Go.
+A plugin in another language implements the contract directly; nothing in the
+contract depends on this API. The API follows the capsule-cli module's version:
+before 1.0, a release may change it, and the release notes say so.
+
 ```go
 checker := cli.Checker{
     Log: myLog,            // implements cli.CheckLog over the plugin's own log
     Key: signingKey,       // signs every capsule; never an approver
-    Trusted: trustedKeys,  // keys a check answer of this log must verify against
+    Trusted: trustedKeys,  // the keys the log's check answers may be signed with
     Pin: pin,              // the profile's rules_checker pin (protocol check-plugin/v0)
-    Operator: operator, Developer: developer,
+    Operator: operator,    // Operator and Developer are the identity fields
+    Developer: developer,  // the contract's input carries
 }
 digest := cli.CheckActionDigest(name, payloadDigest, argv, program, cwd, contextBytes)
 out, err := checker.Run(ctx, cli.CheckInput{ /* action, identity, context */ })
-answerID, err := checker.SealAnswer(ctx, digest, out) // seal first; run the action only on success
+if err != nil { /* the input broke the contract: nothing ran */ }
+answerID, err := checker.SealAnswer(ctx, digest, out)
+if err != nil { /* not sealed: do not run the action */ }
+if out.Decision == cli.DecisionAllow {
+    // run the action, then seal its record (SealActionRecord)
+}
 ```
+
+Sealing the answer does not allow the action: a `refuse`, an `ask_human` and a
+plugin failure are sealed too. Run the action only when `SealAnswer` succeeded and
+`out.Decision` is `allow`.
+
+`Trusted` is not `approver_keys` and not the trusted plugin root: it is the keys
+whose signatures the log's own answer capsules may carry. `approver_keys` (in the
+pin) are the people who may answer.
 
 `CheckLog` has four methods, all on the plugin's one log:
 
@@ -183,17 +202,17 @@ answerID, err := checker.SealAnswer(ctx, digest, out) // seal first; run the act
 | `Publish(ctx, req, key)` | Seal `req` with `key`, and only `key`, and append it. The API reads the capsule back and refuses (`ErrCheckSigner`) one signed by another key. |
 | `Get(ctx, id)` | Return a capsule by the id `Publish` returned, or `artifact.ErrNotFound`. |
 | `Entries(ctx, fn)` | Call `fn` on every record of the log in order until it returns true. Skip an entry only when the log holds the id but no capsule; any other unreadable record is an error. |
-| `Claim(ctx, rec)` | Store `rec` and append its id only if it is not there yet, as one atomic insert-if-absent, and say whether this call inserted it. This is the one place the API relies on the log for atomicity, as the core's log append does. |
+| `Claim(ctx, rec)` | Store `rec` and append its id only if it is not there yet, as one atomic insert-if-absent, and say whether this call inserted it. This is the one place the API relies on the log for atomicity, as the core's log append does: a `Claim` that is not atomic voids single use. |
 
 What the API does, and the caller does not have to:
 
-- **`Run`** runs the pinned plugin exactly as `record action` does (private hashed copy, timeout, 1 MiB bound, strict parse) and returns a `CheckOutcome`: the effective decision (never `allow` on a failure), the failure class (`CheckFailureUnavailable`, `CheckFailureTimeout`, `CheckFailureCrashed`, `CheckFailureMalformed` or `CheckFailureNonconforming`), the parsed answer and the plugin's verbatim bytes (`Raw`). It returns an error only when the caller's input breaks the contract before any plugin runs: a pin of another protocol, a payload that is not JSON, or a context over 64 KiB or not one JSON object. The payload reaches the plugin only when the pin sets `send_payload`.
-- **`SealAnswer`** seals the answer capsule and returns its id. It trusts only `Raw`: a conforming answer is parsed from those bytes again and bound byte for byte as the capsule's `agent_output`, whatever the other fields of the outcome say; a failure is sealed as a `refuse`. A caller runs the action only when `SealAnswer` returns no error.
-- **`Approve`** checks a person's approval record for this action digest (signed by a pinned approver key, never `Key`; the answer is an `ask_human` entry of this log signed by a trusted key for the same digest; no action record cites it) and then claims it, as its last step. Only the caller whose `Claim` inserted gets the decision (`allow` or `refuse`); anyone else gets `ErrApprovalSpent`, and a `Claim` failure gives `ErrCheckClaim` wrapping the cause. In every error case the action does not run. Two callers presenting the same approval at once: exactly one proceeds.
-- **`ActionRecordRequest`**, **`SealActionRecord`** and **`PublishFrozen`** build, seal and complete the action record. A record that cites both `answer_capsule_id` and `human_answer_capsule_id` gets the signed `action_id` prefix `check-release:<answer id>`, which is how the answer is later found spent. `SealActionRecord` returns the frozen request even when sealing fails: after an action that already ran, report it pending, and complete it with `PublishFrozen`. Nothing runs again.
-- **`FindActionRecord(ctx, answerID, humanAnswerID)`** says whether the log already holds the record of a run (`humanAnswerID` empty for a plugin's own answer), so a completion never seals a second record. The hold record written when the plugin first said `ask_human` is not the record of the run.
+- **`Run`** runs the pinned plugin exactly as `record action` does (private hashed copy, timeout, a 1 MiB limit on the plugin's answer, strict parse) and returns a `CheckOutcome`: the effective decision (never `allow` on a failure), the failure class (`CheckFailureUnavailable`, `CheckFailureTimeout`, `CheckFailureCrashed`, `CheckFailureMalformed` or `CheckFailureNonconforming`), the parsed answer and the plugin's verbatim bytes (`Raw`). It returns an error only when the caller's input breaks the contract before any plugin runs: a pin of another protocol, a payload that is not JSON, or a context over 64 KiB or not one JSON object. The payload reaches the plugin only when the pin sets `send_payload`.
+- **`SealAnswer`** seals the answer capsule and returns its id. It trusts only `Raw`: a conforming answer is parsed from those bytes again and bound byte for byte as the capsule's `agent_output`, whatever the other fields of the outcome say; a failure is sealed as a `refuse`. The sealed capsules carry the payload's digest, never the payload. `Raw` and the reasons are sealed verbatim, so a plugin must not put payload content or a counterparty's data in its reasons.
+- **`Approve`** checks that: the approval is signed by a pinned approver key, never `Key`; it answers an `ask_human` entry of this log, signed by a trusted key, for the same action digest; and no action record cites it yet. Then it claims the approval, as its last step. Only the caller whose `Claim` inserted gets the person's decision (`allow` or `refuse`); anyone else gets `ErrApprovalSpent`, and a `Claim` failure gives `ErrCheckClaim` wrapping the cause. In every error case the action does not run. When `Claim` is atomic, two callers presenting the same approval at once see exactly one proceed; this holds within one log, and two logs are not protected from each other.
+- **`ActionRecordRequest`**, **`SealActionRecord`** and **`PublishFrozen`** build, seal and complete the action record. A record that cites both `answer_capsule_id` and `human_answer_capsule_id` gets an `action_id` starting with `check-release:<answer id>`, inside the signed record, which is how the answer is later found spent. `SealActionRecord` returns the frozen request even when sealing fails: after an action that already ran, report it pending, and complete it with `PublishFrozen`. Nothing runs again.
+- **`FindActionRecord(ctx, answerID, humanAnswerID)`** says whether the log already holds the record of a run, signed by `Key` (`humanAnswerID` empty for a plugin's own answer), so a completion never seals a second record. The hold record written when the plugin first said `ask_human` is not the record of the run.
 
-A crash after a successful `Approve` and before the action record leaves the approval spent, as for `record action`: the next call gets `ErrApprovalSpent` and a new check answer is needed.
+A crash after a successful `Approve` and before the action record leaves the approval spent, as for `record action`: the next call gets `ErrApprovalSpent`. The caller shows the person "approval used, command did not run, ask again", and seals a not-run record that cites the claim (`SealActionRecord` with `ran` false and `check` `approval_spent`), as `record action` does; a new check answer is needed.
 
 ## Writing a plugin
 
