@@ -425,8 +425,8 @@ func refuseDisclosedHeader(records []interface{}, markers map[string]timeMarker,
 }
 
 // timeMarkerMember is the top-level Capsule member through which
-// evidencebook's book sealer states a record's time markers
-// (evidencebook#1330, timemarker.go TimeMarkerMember). The capsule_id covers
+// a book sealer states a record's time markers
+// (capsule-cli#728). The capsule_id covers
 // every member, so the producer signature covers it.
 const timeMarkerMember = "evidence_time_marker"
 
@@ -438,7 +438,7 @@ type timeMarker struct {
 }
 
 // parseTimeMarker reads a decoded timeMarkerMember value and refuses any
-// shape the sealer does not write. It mirrors evidencebook's parseTimeMarker
+// shape the sealer does not write. It mirrors the book sealer's own reader of the member
 // (timemarker.go): an object with the members rule (the integer 1),
 // placement ("stated"), placed_records (an integer of at least 1) and
 // reproduction ("caller") only, where placement never comes with the other
@@ -498,8 +498,8 @@ func markerCount(value interface{}) (uint64, bool) {
 // verifiedTimeMarkers returns, by capsule_id, the marker of every records[]
 // capsule that carries timeMarkerMember, read only after the capsule is
 // verified: its capsule_id equal to the id recomputed over every member and its inline
-// producer signature valid under its key_id (as `verify --capsule` checks a
-// bare capsule). Any capsule that fails either check, or whose member is
+// producer signature valid under its key_id (the signature check
+// `verify --capsule` makes). Any capsule that fails either check, or whose member is
 // invalid, refuses the bundle before anything is signed, sent or written.
 // Trust in the signing key is not decided here; a capsule without the member
 // is not read at all, since its absence proves nothing.
@@ -537,10 +537,10 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 }
 
 // timeMarkerNote is the plain fact the request output states when records
-// carry no time marker (Sherlock2's ruling on capsule-cli#728, ops 7cd8699d):
+// carry no time marker (the product ruling recorded on capsule-cli#728):
 // how many, and that this command did not check how they were timed. A
 // capsule with no timeMarkerMember proves nothing about its time (records
-// sealed before evidencebook PR 1335, and any record the sealer does not
+// sealed before the sealer wrote the member, and any record the sealer does not
 // mark), so the request still goes ahead, and the header refusals still apply
 // to any header the bundle shows. A record whose header the bundle shows is
 // checked by those refusals, so it is not counted. It returns "" when every
@@ -570,8 +570,8 @@ func timeMarkerNote(bundle map[string]interface{}) string {
 
 // checkMarkerAgreesWithHeader refuses a header shown for a capsule whose
 // verified member says something else: the member and the header it
-// summarises carry the same markers, none more, none fewer (evidencebook's
-// checkTimeMarkerHeader). A capsule with no member is not compared.
+// summarises carry the same markers, none more, none fewer (the
+// sealer's own header check). A capsule with no member is not compared.
 func checkMarkerAgreesWithHeader(markers map[string]timeMarker, id string, header map[string]interface{}) error {
 	marker, has := markers[id]
 	if !has {
