@@ -208,9 +208,9 @@ func TestCountersignRequestRefusesCallerTimedHeaders(t *testing.T) {
 		header  map[string]interface{}
 		refused string
 	}{
-		{"placed record", map[string]interface{}{"record_type": "message", "book_id": "book-1", "seq": json.Number("3"), "placement": placement}, "message record (book-1#3) was placed at a time the caller stated"},
+		{"placed record", map[string]interface{}{"record_type": "message", "book_id": "book-1", "seq": json.Number("3"), "placement": placement}, `"message" record ("book-1"#3) was placed at a time the caller stated`},
 		{"null placement is still the marker", map[string]interface{}{"placement": nil}, "placed at a time the caller stated"},
-		{"close over placed records, json.Number", closeHeader(json.Number("2")), "close record (book-1#7) closes records placed"},
+		{"close over placed records, json.Number", closeHeader(json.Number("2")), `"close" record ("book-1"#7) closes records placed`},
 		{"close over placed records, float64", closeHeader(float64(1)), "closes records placed"},
 		{"non-numeric count is a claim", closeHeader("1"), "closes records placed"},
 		{"null count is a claim", closeHeader(nil), "closes records placed"},
@@ -270,13 +270,29 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 		bundle, input := load(t)
 		require.Equal(t, "close", input["record_type"])
 		err := refuseCallerTimedBundle(bundle)
-		require.ErrorContains(t, err, "close record (effects/case/urn:tau2:airline:gpt-4.1:task-1:trial-0#8) closes records placed")
+		require.ErrorContains(t, err, `"close" record ("effects/case/urn:tau2:airline:gpt-4.1:task-1:trial-0"#8) closes records placed`)
 		assert.ErrorIs(t, err, ErrInput)
 	})
 	t.Run("count removed passes the guard", func(t *testing.T) {
 		bundle, input := load(t)
 		delete(input, "placed_records")
 		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("an ordinary input naming placement is not a header", func(t *testing.T) {
+		bundle, input := load(t)
+		for k := range input {
+			delete(input, k)
+		}
+		input["placement"] = "sidebar"
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("identifiers are quoted in the refusal", func(t *testing.T) {
+		bundle, input := load(t)
+		input["book_id"] = "b\n\x1b[31mx"
+		err := refuseCallerTimedBundle(bundle)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "\x1b")
+		assert.NotContains(t, err.Error(), "\n")
 	})
 	t.Run("disclosed placement", func(t *testing.T) {
 		bundle, input := load(t)

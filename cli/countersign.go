@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -331,6 +332,9 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	for _, raw := range disclosures {
 		disclosure, _ := raw.(map[string]interface{})
 		header, _ := disclosure["agent_input"].(map[string]interface{})
+		if !looksLikeRecordHeader(header) {
+			continue
+		}
 		if err := refuseCallerTimedHeader(header); err != nil {
 			return err
 		}
@@ -364,17 +368,30 @@ func isZeroCount(value interface{}) bool {
 	return false
 }
 
+// looksLikeRecordHeader reports whether a disclosed agent input is an
+// Evidence Record header (record_type, book_id and seq), so an ordinary
+// business input that happens to name a `placement` member is not mistaken for
+// one.
+func looksLikeRecordHeader(header map[string]interface{}) bool {
+	kind, _ := header["record_type"].(string)
+	book, _ := header["book_id"].(string)
+	_, seq := header["seq"].(json.Number)
+	return kind != "" && book != "" && seq
+}
+
 // describeHeaderRecord names the record a header belongs to for a refusal,
 // as "<record_type> record <book_id>#<seq>" with whatever of those it holds.
+// The identifiers come from the bundle, so they are quoted, and seq shows only
+// as a number.
 func describeHeaderRecord(header map[string]interface{}) string {
 	kind, _ := header["record_type"].(string)
 	book, _ := header["book_id"].(string)
 	name := "a record"
 	if kind != "" {
-		name = "a " + kind + " record"
+		name = "a " + strconv.Quote(kind) + " record"
 	}
-	if seq, ok := header["seq"]; ok && book != "" {
-		name += fmt.Sprintf(" (%s#%v)", book, seq)
+	if seq, ok := header["seq"].(json.Number); ok && book != "" {
+		name += fmt.Sprintf(" (%s#%s)", strconv.Quote(book), seq.String())
 	}
 	return name
 }
