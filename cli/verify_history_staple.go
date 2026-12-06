@@ -289,7 +289,7 @@ func cardChecks(octets []byte, request *evidencerequest.Message, counterparty st
 		if counterparty != "" {
 			trust.ResponderKeys = []string{counterparty}
 		}
-		v, err := evidencerequest.NewVerifier(trust, evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(DealClock()), nil)
+		v, err := evidencerequest.NewVerifier(trust, evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(Clock()), nil)
 		var res evidencerequest.VerificationResult
 		if err == nil {
 			res, err = v.Verify([]evidencerequest.Exchange{{Request: *request, Replies: []evidencerequest.Message{reply.Message}}}, evidencerequest.VerifyOptions{})
@@ -571,7 +571,7 @@ func callerInvariance(row *cardRow, counterparty string, staple evidencerequest.
 	if counterparty != "" {
 		trust.ResponderKeys = []string{counterparty}
 	}
-	v, err := evidencerequest.NewVerifier(trust, evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(DealClock()), nil)
+	v, err := evidencerequest.NewVerifier(trust, evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(Clock()), nil)
 	var res evidencerequest.VerificationResult
 	if err == nil {
 		res, err = v.Verify(append([]evidencerequest.Exchange{staple}, same...), evidencerequest.VerifyOptions{})

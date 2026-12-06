@@ -595,7 +595,7 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 			"subject": map[string]any{"checkpoints": nil}, "derivation": "history_card/1",
 			"anchor":          map[string]any{"digest": fresh["anchor"], "freshness": req.Coverage.MinFreshness},
 			"artifact_digest": hex.EncodeToString(artifactSum[:]),
-			"responder":       hex.EncodeToString(key.Public().(ed25519.PublicKey)), "issued_at": DealClock().Format("2006-01-02T15:04:05Z"),
+			"responder":       hex.EncodeToString(key.Public().(ed25519.PublicKey)), "issued_at": Clock().Format("2006-01-02T15:04:05Z"),
 		}
 		body, err := evidencerequest.EncodeJCS(env)
 		require.NoError(t, err)

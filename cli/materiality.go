@@ -217,7 +217,7 @@ func (p *MaterialityPredicate) Ref() DealMateriality {
 // material reports whether an attribute the agent picked is material. With
 // no predicate configured (p nil) every pick is: the check fails safe, and
 // the user is asked about everything the agent chose on its own.
-func (p *MaterialityPredicate) IsMaterial(a DealAttribute) bool {
+func (p *MaterialityPredicate) IsMaterial(a MaterialityAttribute) bool {
 	if p == nil {
 		return true
 	}
@@ -229,7 +229,7 @@ func (p *MaterialityPredicate) IsMaterial(a DealAttribute) bool {
 	return false
 }
 
-func (m materialityMatcher) matches(a DealAttribute) bool {
+func (m materialityMatcher) matches(a MaterialityAttribute) bool {
 	switch {
 	case m.Field != "":
 		if a.Field != m.Field {
@@ -256,4 +256,14 @@ func (m materialityMatcher) matches(a DealAttribute) bool {
 		}
 	}
 	return true
+}
+
+// MaterialityAttribute is one attribute of what is about to happen, and its value.
+type MaterialityAttribute struct {
+	Field string `json:"field"`
+	Label string `json:"label"`
+	Value string `json:"value"`
+	// Delegated marks the agent's pick of what the user handed it to
+	// choose: its own, under the user's words, and never a pause.
+	Delegated bool `json:"delegated,omitempty"`
 }

@@ -15,8 +15,8 @@
 //
 // Classes, by the literal and its source line: ladder (cli/
 // grade_ladder.go); rung-value (the value of a rung, time_rung or grade
-// field); identifier (no space: JSON keys, states, codes); receipt-copy
-// (words the receipt, email or page shows); operator (help and errors).
+// field); identifier (no space: JSON keys, states, codes); operator (help and
+// errors).
 package main
 
 import (
@@ -128,8 +128,6 @@ func goClass(path, line, v string) string {
 		return "rung-value"
 	case !strings.Contains(strings.TrimSpace(v), " "):
 		return "identifier"
-	case path == "cli/deal.go" && strings.HasPrefix(v, "tamper-evident against ourselves"):
-		return "receipt-copy"
 	}
 	return "operator"
 }
