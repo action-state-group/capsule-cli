@@ -194,6 +194,65 @@ func TestCountersignRequestRefusesReproducedBundle(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInput)
 }
 
+// TestCountersignRequestRefusesCallerTimedHeaders: a record header carrying
+// placement, or a Close header with placed_records above 0, is refused before
+// anything is signed (the zero submission and empty digest come back); the
+// same bundle with no marker, a zero count or an unknown header member passes.
+func TestCountersignRequestRefusesCallerTimedHeaders(t *testing.T) {
+	placement := map[string]interface{}{"clock": "stated", "time_rung": "self_attested", "actual_commit_at": "2026-12-06T07:00:00Z"}
+	closeHeader := func(count interface{}) map[string]interface{} {
+		return map[string]interface{}{"record_type": "close", "book_id": "book-1", "seq": json.Number("7"), "placed_records": count}
+	}
+	cases := []struct {
+		name    string
+		header  map[string]interface{}
+		refused string
+	}{
+		{"placed record", map[string]interface{}{"record_type": "message", "book_id": "book-1", "seq": json.Number("3"), "placement": placement}, "message record (book-1#3) was placed at a time the caller stated"},
+		{"null placement is still the marker", map[string]interface{}{"placement": nil}, "placed at a time the caller stated"},
+		{"close over placed records, json.Number", closeHeader(json.Number("2")), "close record (book-1#7) closes records placed"},
+		{"close over placed records, float64", closeHeader(float64(1)), "closes records placed"},
+		{"non-numeric count is a claim", closeHeader("1"), "closes records placed"},
+		{"null count is a claim", closeHeader(nil), "closes records placed"},
+		{"close without a count", map[string]interface{}{"record_type": "close", "book_id": "book-1", "seq": json.Number("7")}, ""},
+		{"zero count, json.Number", closeHeader(json.Number("0")), ""},
+		{"ordinary record", map[string]interface{}{"record_type": "message", "book_id": "book-1", "seq": json.Number("3")}, ""},
+		{"unknown header member", map[string]interface{}{"record_type": "message", "x-other": map[string]interface{}{"clock": "stated"}}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle, profile, key := withheldBundleFixture(t)
+			records, ok := bundle["records"].([]interface{})
+			require.True(t, ok)
+			require.NotEmpty(t, records)
+			record, ok := records[0].(map[string]interface{})
+			require.True(t, ok)
+			record["evidence_record_header"] = tc.header
+
+			submission, digest, err := buildCountersignSubmission(bundle, "30d", profile.LogID, key)
+			if tc.refused == "" {
+				require.NoError(t, err)
+				assert.NotEmpty(t, digest)
+				return
+			}
+			require.ErrorContains(t, err, tc.refused)
+			assert.ErrorIs(t, err, ErrInput)
+			assert.Empty(t, digest)
+			assert.Empty(t, submission.RequesterSignature)
+		})
+	}
+}
+
+// TestIsZeroCount: only the number 0 (either decoded form) is a zero count.
+func TestIsZeroCount(t *testing.T) {
+	assert.True(t, isZeroCount(json.Number("0")))
+	assert.True(t, isZeroCount(float64(0)))
+	assert.False(t, isZeroCount(json.Number("1")))
+	assert.False(t, isZeroCount(float64(2)))
+	assert.False(t, isZeroCount("0"))
+	assert.False(t, isZeroCount(nil))
+}
+
 // TestCountersignVerifyTamperedEntryFails is the mutant-catching negative:
 // flipping a byte of the signature must flip verification to failure, not
 // silently pass.

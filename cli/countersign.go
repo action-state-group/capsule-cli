@@ -305,12 +305,18 @@ func getJSON(ctx context.Context, client *http.Client, target string, out any) e
 	return DecodeJSONAs("the response from "+target, raw, out)
 }
 
-// refuseReproducedBundle refuses a bundle in which any record's digested
-// header carries the `reproduction` member. A reproduced scratch book stamps
-// caller-given times, so it can be compared but
-// never vouched; the marker sits in the digested header, so it cannot be
-// stripped without changing the record's identity.
-func refuseReproducedBundle(bundle map[string]interface{}) error {
+// refuseCallerTimedBundle refuses a bundle holding a record whose time the
+// caller stated rather than a clock read, in three forms. Each marker sits in
+// the digested evidence record header, so it cannot be stripped without
+// changing the record's identity:
+//
+//   - `reproduction`: a reproduced scratch book stamps caller-given times, so
+//     it can be compared but never vouched.
+//   - `placement`: a backfilled record placed at a stated past time
+//     (a backfill that stamps a past time the producer stated).
+//   - `placed_records` above 0: a daily Close over placed records, refused even
+//     when the placed records themselves are not in the bundle.
+func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	records, _ := bundle["records"].([]interface{})
 	for _, raw := range records {
 		record, _ := raw.(map[string]interface{})
@@ -318,14 +324,48 @@ func refuseReproducedBundle(bundle map[string]interface{}) error {
 		if _, marked := header["reproduction"]; marked {
 			return InputError("countersign request refuses this bundle: it comes from a reproduced scratch book (a record header carries reproduction), whose times were given by the caller")
 		}
+		if _, placed := header["placement"]; placed {
+			return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " was placed at a time the caller stated (its header carries placement), not read from a clock")
+		}
+		if count, present := header["placed_records"]; present && !isZeroCount(count) {
+			return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " closes records placed at times the caller stated (its header carries placed_records)")
+		}
 	}
 	return nil
+}
+
+// isZeroCount reports whether a decoded JSON value is the number 0. Anything
+// else, a non-number included, counts as a placed-record claim and is refused.
+func isZeroCount(value interface{}) bool {
+	switch n := value.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return err == nil && f == 0
+	case float64:
+		return n == 0
+	}
+	return false
+}
+
+// describeHeaderRecord names the record a header belongs to for a refusal,
+// as "<record_type> record <book_id>#<seq>" with whatever of those it holds.
+func describeHeaderRecord(header map[string]interface{}) string {
+	kind, _ := header["record_type"].(string)
+	book, _ := header["book_id"].(string)
+	name := "a record"
+	if kind != "" {
+		name = "a " + kind + " record"
+	}
+	if seq, ok := header["seq"]; ok && book != "" {
+		name += fmt.Sprintf(" (%s#%v)", book, seq)
+	}
+	return name
 }
 
 // buildCountersignSubmission signs the bundle digest with the requester's own
 // key and assembles the request body countersign request submits.
 func buildCountersignSubmission(bundle map[string]interface{}, window, requesterID string, key ed25519.PrivateKey) (countersignSubmission, string, error) {
-	if err := refuseReproducedBundle(bundle); err != nil {
+	if err := refuseCallerTimedBundle(bundle); err != nil {
 		return countersignSubmission{}, "", err
 	}
 	digest, err := aacbundle.BundleDigest(bundle)
