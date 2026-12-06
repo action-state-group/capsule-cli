@@ -566,14 +566,43 @@ func TestVerifyHistoryServedStandardHistory5(t *testing.T) {
 
 	// A file whose id is not the answer's derivation is refused for that, in
 	// both directions: the finding names the answer's derivation and the file's.
-	for name, c := range map[string]struct{ id, derivation, finding string }{
-		"a /5 file over a /4 answer": {"standard_history/5", "standard_history/4", `the answer's derivation is "standard_history/4", not standard_history/5`},
-		"a /4 file over a /5 answer": {"standard_history/4", "standard_history/5", `the answer's derivation is "standard_history/5", not standard_history/4`},
-	} {
-		got, err := verify(c.id, c.derivation, "shop-purchases-card-only")
-		assert.ErrorIs(t, err, ErrHistoryNotAccepted, name)
-		assert.Equal(t, "NOT_ACCEPTED", got["verdict"], name)
-		assert.Contains(t, got["findings"], c.finding, name)
-		envelopePasses(got, name)
+	// A /5 file reads the card under /5 rules, so a /4 card cannot isolate that
+	// direction; the /4 file over a /5 answer carries a card that is valid /4,
+	// so card_form PASS shows the derivation finding alone refuses it.
+	got, err = verify("standard_history/5", "standard_history/4", "shop-purchases-card-only")
+	assert.ErrorIs(t, err, ErrHistoryNotAccepted)
+	assert.Equal(t, "NOT_ACCEPTED", got["verdict"])
+	assert.Contains(t, got["findings"], `the answer's derivation is "standard_history/4", not standard_history/5`)
+	envelopePasses(got, "a /5 file over a /4 answer")
+
+	raw4, err := os.ReadFile(filepath.Join("testdata", "standard-history-v0", "vectors-4.json"))
+	require.NoError(t, err)
+	var file4 struct {
+		Cases []struct {
+			ID     string `json:"id"`
+			Inputs struct {
+				Card json.RawMessage `json:"card"`
+			} `json:"inputs"`
+		} `json:"cases"`
 	}
+	require.NoError(t, json.Unmarshal(raw4, &file4))
+	var card4 json.RawMessage
+	for _, tc := range file4.Cases {
+		if tc.ID == "no-witness-time-card-only" {
+			card4 = tc.Inputs.Card
+		}
+	}
+	require.NotNil(t, card4)
+	var head4 struct {
+		Anchor string `json:"anchor"`
+	}
+	require.NoError(t, json.Unmarshal(card4, &head4))
+	out, err := invoke(t, "", "verify", "--history", writeHistory(t, signedAnswerNaming(t, key, "standard_history/4", "standard_history/5", card4, head4.Anchor)), "--holder-key", holder)
+	assert.ErrorIs(t, err, ErrHistoryNotAccepted)
+	got = nil
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "NOT_ACCEPTED", got["verdict"])
+	assert.Equal(t, "PASS", got["history_properties"].(map[string]any)["card_form"])
+	assert.Equal(t, []any{`the answer's derivation is "standard_history/5", not standard_history/4`}, got["findings"])
+	envelopePasses(got, "a /4 file over a /5 answer")
 }
