@@ -365,7 +365,7 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 // header must digest to the capsule's agent_input_digest; otherwise it is not
 // the capsule's header and says nothing about it.
 func refuseDisclosedHeader(records []interface{}, id string, header map[string]interface{}) error {
-	if !looksLikeRecordHeader(header) {
+	if header == nil {
 		return nil
 	}
 	if want, found := capsuleInputDigest(records, id); found {
@@ -373,6 +373,9 @@ func refuseDisclosedHeader(records []interface{}, id string, header map[string]i
 		if err != nil || got != want {
 			return InputError("countersign request refuses this bundle: the header shown for capsule " + strconv.Quote(id) + " does not match its agent_input_digest")
 		}
+	}
+	if !looksLikeRecordHeader(header) {
+		return nil
 	}
 	return refuseCallerTimedHeader(header)
 }
@@ -429,14 +432,19 @@ func isZeroCount(value interface{}) bool {
 }
 
 // looksLikeRecordHeader reports whether a disclosed agent input is an
-// Evidence Record header (record_type, book_id and seq), so an ordinary
+// Evidence Record header (it carries every member the header schema
+// requires), so an ordinary
 // business input that happens to name a `placement` member is not mistaken for
 // one.
 func looksLikeRecordHeader(header map[string]interface{}) bool {
-	kind, _ := header["record_type"].(string)
-	book, _ := header["book_id"].(string)
+	// The members schemas/record-header.schema.json requires of a header.
+	for _, member := range []string{"v", "book_id", "seq", "record_type", "epistemic_type", "committed_at", "links"} {
+		if _, ok := header[member]; !ok {
+			return false
+		}
+	}
 	_, seq := header["seq"].(json.Number)
-	return kind != "" && book != "" && seq
+	return seq
 }
 
 // describeHeaderRecord names the record a header belongs to for a refusal,

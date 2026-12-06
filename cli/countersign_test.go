@@ -307,7 +307,24 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 			delete(input, k)
 		}
 		input["placement"] = "sidebar"
+		redigest(t, bundle, input)
 		require.NoError(t, refuseCallerTimedBundle(bundle))
+		// Even with a header's identifying members, an input missing the rest
+		// of the schema's required members is not a header.
+		input["record_type"], input["book_id"], input["seq"] = "x", "y", json.Number("1")
+		redigest(t, bundle, input)
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("a replaced original that no longer matches is refused whatever its shape", func(t *testing.T) {
+		bundle, input := load(t)
+		original, err := json.Marshal(map[string]interface{}{"placement": "sidebar"})
+		require.NoError(t, err)
+		_ = input
+		delete(bundle, "disclosures")
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(original),
+		}}
+		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "does not match its agent_input_digest")
 	})
 	t.Run("identifiers are quoted in the refusal", func(t *testing.T) {
 		bundle, input := load(t)
