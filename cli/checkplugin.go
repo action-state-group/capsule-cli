@@ -97,11 +97,18 @@ func ParseCheckAnswer(raw []byte) (CheckAnswer, error) {
 	if err := DecodeJSONAs("the check plugin's answer", raw, &r); err != nil {
 		return r, err
 	}
-	// reasons is required and an array, null or absent included: the schema
-	// says so, and an allow without it is not a conforming answer.
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &members); err != nil || !bytes.HasPrefix(bytes.TrimSpace(members["reasons"]), []byte("[")) {
-		return r, errors.New("reasons is required and must be an array")
+	// Member names are exact (encoding/json would match "Decision" to
+	// decision) and reasons is required as an array, null or absent
+	// included. The bytes must also be sealable: a duplicate member would
+	// pass the struct decode and fail when the answer is bound.
+	if err := checkNoDuplicateMembers(json.NewDecoder(bytes.NewReader(raw))); err != nil {
+		return r, err
+	}
+	if err := checkExactMembers(raw); err != nil {
+		return r, err
+	}
+	if _, err := emit.DigestJSON(json.RawMessage(raw)); err != nil {
+		return r, errors.New("the answer cannot be sealed as JSON: " + err.Error())
 	}
 	switch {
 	case r.Schema != CheckResultSchema:
@@ -119,6 +126,85 @@ func ParseCheckAnswer(raw []byte) (CheckAnswer, error) {
 		}
 	}
 	return r, nil
+}
+
+// checkNoDuplicateMembers walks one JSON value and refuses an object that
+// repeats a member name, which a struct decode would silently merge.
+func checkNoDuplicateMembers(d *json.Decoder) error {
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for d.More() {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name, _ := key.(string)
+			if seen[name] {
+				return errors.New("the answer repeats the member " + name)
+			}
+			seen[name] = true
+			if err := checkNoDuplicateMembers(d); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for d.More() {
+			if err := checkNoDuplicateMembers(d); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = d.Token()
+	return err
+}
+
+// checkExactMembers holds the answer's members to the contract's exact
+// names and shapes, at every level.
+func checkExactMembers(raw []byte) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return errors.New("the answer is not a JSON object")
+	}
+	keys := func(m map[string]json.RawMessage, want ...string) bool {
+		if len(m) != len(want) {
+			return false
+		}
+		for _, k := range want {
+			if _, ok := m[k]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	if !keys(top, "schema", "decision", "reasons", "plugin") {
+		return errors.New("the answer's members must be exactly schema, decision, reasons and plugin")
+	}
+	if !bytes.HasPrefix(bytes.TrimSpace(top["reasons"]), []byte("[")) {
+		return errors.New("reasons is required and must be an array")
+	}
+	var reasons []map[string]json.RawMessage
+	if err := json.Unmarshal(top["reasons"], &reasons); err != nil {
+		return errors.New("reasons must be an array of objects")
+	}
+	for _, reason := range reasons {
+		if !keys(reason, "code", "text") {
+			return errors.New("each reason's members must be exactly code and text")
+		}
+	}
+	var plugin map[string]json.RawMessage
+	if err := json.Unmarshal(top["plugin"], &plugin); err != nil || !keys(plugin, "name", "version") {
+		return errors.New("plugin's members must be exactly name and version")
+	}
+	return nil
 }
 
 // Failure classes of a configured plugin that could not answer. Each is a
@@ -341,8 +427,14 @@ func verifiedPayload(r artifact.Record, trusted []ed25519.PublicKey) (map[string
 	if err != nil {
 		return nil, err
 	}
-	if v, ok := checks["payload"]; !ok || !v.Bound || !v.Verified || v.State != artifact.Present {
+	v, ok := checks["payload"]
+	if !ok || !v.Bound || !v.Verified || v.State != artifact.Present {
 		return nil, errors.New("the capsule's payload is not bound to its signed digest")
+	}
+	for _, a := range r.Artifacts {
+		if a.Name == "payload" && a.Binding != artifact.PayloadDigest {
+			return nil, errors.New("the attachment named payload is not bound to the capsule's payload_digest")
+		}
 	}
 	return checkPayloadOf(r)
 }
@@ -365,6 +457,9 @@ func checkScanLog(ctx context.Context, t *Target, fn func(id string, payload map
 			after = e.Seq
 			id := hex.EncodeToString(e.Value)
 			rec, err := t.Artifacts.Get(ctx, id)
+			if errors.Is(err, artifact.ErrNotFound) {
+				continue // an id appended by `cll append` whose capsule this store does not hold
+			}
 			if err != nil {
 				return fmt.Errorf("read log entry %d: %w", e.Seq, err)
 			}
@@ -402,19 +497,22 @@ func checkAnswerReleased(ctx context.Context, t *Target, answerID string) (bool,
 }
 
 // claimAnswer takes the one-time claim on a person's answer before the
-// action starts: an exclusive file beside the profiles, so two processes on
-// this machine cannot both run on one answer, and a crash after the claim
+// action starts: an exclusive file under the user's home, so two processes of
+// one OS user cannot both run on one answer, and a crash after the claim
 // leaves the answer spent (a new one is needed) rather than reusable.
-func claimAnswer(answerID string) error {
-	dir, err := ProfilesDir()
+func claimAnswer(p Profile, answerID string) error {
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	dir = filepath.Join(filepath.Dir(dir), "check-claims")
+	dir := filepath.Join(home, ".capsule", "check-claims")
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, answerID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	// One claim per log and answer, and one per OS user whichever config
+	// directory the profile was loaded from.
+	key := checkSHA256Hex([]byte(p.Namespace + "\x00" + p.LogID + "\x00" + answerID))
+	f, err := os.OpenFile(filepath.Join(dir, key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return InputError("this ask_human answer was already claimed by a run of the approved action; a new answer is needed")
 	}
@@ -470,6 +568,7 @@ type recordActionResult struct {
 	Failure         string   `json:"failure,omitempty"`
 	Ran             bool     `json:"ran"`
 	ExitStatus      *int     `json:"exit_status,omitempty"`
+	Signal          string   `json:"signal,omitempty"`
 	AnswerCapsuleID string   `json:"answer_capsule_id,omitempty"`
 	RecordCapsuleID string   `json:"record_capsule_id"`
 	Reasons         []string `json:"reasons,omitempty"`
@@ -634,7 +733,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 				if errors.As(waitErr, &ee) {
 					code = ee.ExitCode()
 					if code < 0 {
-						record["signal"] = ee.String()
+						record["signal"], result.Signal = ee.String(), ee.String()
 					}
 				} else {
 					code = -1
@@ -732,7 +831,7 @@ func checkApproval(c *cobra.Command, t *Target, pin ProfileRulesChecker, path, a
 	}
 	// The claim comes last, after every check that can refuse, and before
 	// anything runs. A refusal ends the request: it is claimed too.
-	if err = claimAnswer(answerID); err != nil {
+	if err = claimAnswer(t.Profile, answerID); err != nil {
 		return "", "", "", err
 	}
 	return d, answerID, rec.CapsuleID, nil

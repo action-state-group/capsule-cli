@@ -448,7 +448,8 @@ func TestCheckPluginVectors(t *testing.T) {
 		case strings.HasPrefix(name, "invalid-result-"):
 			_, err := ParseCheckAnswer(raw)
 			assert.Error(t, err, name)
-			if docErr == nil {
+			// A JSON Schema cannot express a repeated member: the parser alone refuses it.
+			if docErr == nil && !strings.Contains(name, "duplicate") {
 				assert.Error(t, outSchema.Validate(doc), name)
 			}
 		default:
@@ -537,6 +538,11 @@ func TestRecordActionBindsThePluginsAnswerBytes(t *testing.T) {
 	checks, err := artifact.Verify(rec, keys)
 	require.NoError(t, err)
 	assert.True(t, checks["agent_output"].Bound && checks["agent_output"].Verified, "the plugin's answer is an original-bound agent_output")
+	for _, a := range rec.Artifacts {
+		if a.Name == "agent_output" {
+			assert.Equal(t, allowAnswer+"   \n", string(a.Content), "the retained original is the exact bytes the plugin printed")
+		}
+	}
 }
 
 func TestRecordActionStartFailureIsNotRecordedAsRan(t *testing.T) {
@@ -547,6 +553,13 @@ func TestRecordActionStartFailureIsNotRecordedAsRan(t *testing.T) {
 	assert.Equal(t, 1, ExitCode(err))
 	assert.Contains(t, out, "could not be started")
 	assert.Equal(t, 0, rig.ran(t))
+	i := strings.Index(out, `{"`)
+	require.GreaterOrEqual(t, i, 0, out)
+	var result map[string]any
+	require.NoError(t, json.NewDecoder(strings.NewReader(out[i:])).Decode(&result))
+	record := rig.payloadOf(t, result["record_capsule_id"].(string))
+	assert.Equal(t, false, record["ran"])
+	assert.NotEmpty(t, record["start_error"])
 }
 
 // A child's own exit status never reads as one of the core's states.
@@ -611,9 +624,41 @@ func TestRecordActionApprovalGuards(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 0, rig.ran(t))
 
+	// An ask_human answer that only sits in the artifact store, never appended
+	// to this profile's log, is not accepted even with a valid approval of it.
+	stray, err := ParseRequest([]byte(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"stray","ActionType":"fyi","Operator":"o","Developer":"d","Timestamp":"2026-09-08T00:00:00Z"},"payload":{"kind":"` + checkAnswerKind + `","effective_decision":"ask_human","action_digest":"` + digestOf(t, answerFile) + `"}}`))
+	require.NoError(t, err)
+	agentKey, err := PrivateKey(agent.Signing)
+	require.NoError(t, err)
+	sealed, err := Seal(stray, agentKey)
+	require.NoError(t, err)
+	tg, err := OpenTarget(t.Context(), agent, UseArtifacts)
+	require.NoError(t, err)
+	require.NoError(t, tg.Artifacts.Put(t.Context(), sealed))
+	require.NoError(t, tg.Close())
+	strayFile := filepath.Join(t.TempDir(), "stray.json")
+	b2, _ := json.Marshal(sealed)
+	require.NoError(t, os.WriteFile(strayFile, b2, 0o600))
+	strayApproval := filepath.Join(t.TempDir(), "stray-approval.json")
+	_, err = invoke(t, "", "record", "answer", "--profile", "person", "--check", strayFile, "--allow", "--reason", "ok", "--out", strayApproval)
+	require.NoError(t, err)
+	_, err = rig.act(t, "--approval", strayApproval)
+	require.Error(t, err)
+	assert.Equal(t, 0, rig.ran(t), "an answer outside this profile's log releases nothing")
+
 	// A spent one-time claim (a run that crashed after claiming) refuses the answer.
-	require.NoError(t, claimAnswer(answerID))
+	require.NoError(t, claimAnswer(agent, answerID))
 	_, err = rig.act(t, "--approval", approval)
 	require.Error(t, err)
 	assert.Equal(t, 0, rig.ran(t))
+}
+
+// digestOf reads the action digest an ask_human answer record carries.
+func digestOf(t *testing.T, answerFile string) string {
+	t.Helper()
+	rec, err := readRecord(answerFile)
+	require.NoError(t, err)
+	m, err := checkPayloadOf(rec)
+	require.NoError(t, err)
+	return m["action_digest"].(string)
 }

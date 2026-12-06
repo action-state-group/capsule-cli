@@ -90,7 +90,9 @@ other member, a second JSON value or another decision is not a conforming answer
 The command's own exit status is never the CLI's exit status: a non-zero child
 exits 1, and its exact status (or the signal that ended it) is in the JSON result and
 the action record, so 4, 7 and 8 always mean pending, held and refused. A command that
-cannot be started is recorded with `ran: false` and a `start_error`.
+is not found is refused before anything is checked (exit 2); one that is found but fails to
+start is recorded with `ran: false` and a `start_error`. A signal that ended the command is
+in the result's `signal`.
 
 A plugin that cannot answer is any of: the pinned executable missing, untrusted
 or changed (`unavailable`); no answer within the timeout (`timeout`); a non-zero
@@ -139,10 +141,11 @@ for the same `action_digest`, that answer is an entry of this profile's own log,
 no earlier action record ran on a person's answer to it. Both the approval and the
 answer must be signed capsules whose payload is the original the signature commits to
 (an unbound attachment is refused). The answer is claimed once, before the command
-starts, by an exclusive file beside the profiles (`check-claims/`): two runs on one
-machine cannot both start, and a run that crashed after claiming leaves the answer
-spent, so a new check answer is needed. The claim is local to the machine; the log
-scan covers other machines that share the log once their records are in it. With no `approver_keys` pinned, nothing can be approved. A `--refuse`
+starts, by an exclusive file under `~/.capsule/check-claims/` keyed by log and answer: two runs by one
+OS user cannot both start, and a run that crashed after claiming leaves the answer
+spent, so a new check answer is needed. The claim is local to the OS user; the log
+scan covers other machines that share the log once their records are in it, but it can only
+read records whose payload is retained, so purging action records from a store weakens it. With no `approver_keys` pinned, nothing can be approved. A `--refuse`
 answer ends the request and is recorded the same way.
 
 ## Writing a plugin
