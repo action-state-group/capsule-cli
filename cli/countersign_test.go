@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1219,9 +1220,9 @@ func TestCountersignRequestCommandReadsTheSignedTimeMarker(t *testing.T) {
 	profile, _ := profileFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	require.NoError(t, SaveProfile(profile, false))
-	var requests int
+	var requests atomic.Int64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		var submission countersignSubmission
 		decoder := json.NewDecoder(r.Body)
 		decoder.UseNumber()
@@ -1253,19 +1254,19 @@ func TestCountersignRequestCommandReadsTheSignedTimeMarker(t *testing.T) {
 			raw := timeMarkerFixture(t, tc.fixture)
 			path := filepath.Join(t.TempDir(), "bundle.json")
 			require.NoError(t, os.WriteFile(path, raw, 0o600))
-			requests = 0
+			requests.Store(0)
 			out, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", server.URL, "--window", "30d", "--bundle", path)
 			after, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)
 			if tc.refused != "" {
 				require.ErrorIs(t, err, ErrInput)
 				assert.ErrorContains(t, err, tc.refused)
-				assert.Zero(t, requests, "a refused bundle is never sent")
+				assert.Zero(t, requests.Load(), "a refused bundle is never sent")
 				assert.Equal(t, raw, after)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, 1, requests)
+			assert.EqualValues(t, 1, requests.Load())
 			assert.NotEqual(t, raw, after, "the countersignature is written back")
 			var result map[string]interface{}
 			require.NoError(t, json.Unmarshal([]byte(out), &result))
@@ -1290,6 +1291,20 @@ func TestCountersignTimeMarkerNote(t *testing.T) {
 	firstRecord(t, legacy)["evidence_record_header"] = map[string]interface{}{"record_type": "message"}
 	assert.Equal(t, "2 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", timeMarkerNote(legacy))
 	require.NoError(t, refuseCallerTimedBundle(decodedTimeMarkerFixture(t, "new-unmarked")))
+
+	// A header original held to its capsule's agent_input_digest is examined,
+	// so its record leaves the count.
+	withHeader := decodedTimeMarkerFixture(t, "legacy-record")
+	original := map[string]interface{}{"v": json.Number("1"), "book_id": "book-1", "seq": json.Number("3"), "record_type": "message", "epistemic_type": "statement", "committed_at": "2026-12-06T07:00:00Z", "links": []interface{}{}}
+	digest, err := canonical.JSONDigest(original)
+	require.NoError(t, err)
+	record := firstRecord(t, withHeader)
+	record["model_attestation"] = map[string]interface{}{"compute_attestation": map[string]interface{}{"agent_input_digest": digest}}
+	encoded, err := json.Marshal(original)
+	require.NoError(t, err)
+	withHeader["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{record["capsule_id"].(string): base64.RawURLEncoding.EncodeToString(encoded)}}
+	require.NoError(t, refuseCallerTimedBundle(withHeader))
+	assert.Equal(t, "2 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", timeMarkerNote(withHeader))
 
 	// Only a header the guard actually examined is left out of the count: a
 	// null or non-object records[] header, and an input original that is not an
