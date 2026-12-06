@@ -352,3 +352,26 @@ func TestPageGateRefusalThroughThePlugin(t *testing.T) {
 	assert.NoFileExists(t, out)
 	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
 }
+
+// bundle --html through the real plugin when the page gate refuses (the
+// capsule's chain parent is a record the bundle cannot carry): the bundle JSON is still the
+// one object on stdout, the refusal is printed once, exit 3, no page.
+func TestBundlePageGateRefusalThroughThePlugin(t *testing.T) {
+	installPresentationPlugin(t)
+	d := newDisclosureProfile(t)
+	path := filepath.Join(d.dir, "cites.json")
+	missing := strings.Repeat("0", 64)
+	req := fmt.Sprintf(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"cites","ActionType":"fyi","Operator":"example-operator","Developer":"example-developer","Timestamp":"2026-10-07T00:00:00Z"},"chain":{"parent_capsule_id":%q,"relation":"follows"},"payload":{"x":1}}`, missing)
+	require.NoError(t, os.WriteFile(path, []byte(req), 0o600))
+	root := d.run("publish", "--profile", "rep", "--request", path)["capsule_id"].(string)
+	d.checkpoint()
+	page := filepath.Join(d.dir, "p.html")
+
+	code, stdout, stderr := runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", page)
+	assert.Equal(t, 3, code, stderr)
+	assert.Equal(t, 1, strings.Count(stderr, "no page written"), stderr)
+	assert.NoFileExists(t, page)
+	var bundle map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &bundle), "one bundle object on stdout: %s", stdout)
+	assert.Contains(t, bundle, "records")
+}
