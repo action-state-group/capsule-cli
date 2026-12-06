@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -270,15 +271,84 @@ func TestHTMLOnAPluginKeptLogStaysWithTheOwner(t *testing.T) {
 	assert.Contains(t, out, "ran capsulectl-ledger: bundle")
 	assert.NotContains(t, out, "capsulectl-presentation")
 
-	// Checked directly, for a jsonl and for a sqlite store a plugin owns.
+	// Checked directly, for a jsonl and then for a sqlite store a plugin owns
+	// (ownedProfile names both "test": the later save replaces the earlier).
 	bundle, _, err := NewCommand().Find([]string{"bundle"})
 	require.NoError(t, err)
-	sqlite := ownedProfile(t, "sqlite", "ledger")
-	sqlite.Namespace = "ns"
-	require.NoError(t, SaveProfile(sqlite, true))
-	for _, p := range []Profile{owned, sqlite} {
+	check := func(p Profile) {
+		t.Helper()
+		loaded, err := LoadProfile(p.Name)
+		require.NoError(t, err)
+		require.Equal(t, p.Type, loaded.Type)
 		routed, err := routeToPresentation(bundle, []string{"--profile", p.Name, "--html", "x.html"})
 		assert.False(t, routed, p.Type)
 		assert.NoError(t, err)
 	}
+	check(owned)
+	sqlite := ownedProfile(t, "sqlite", "ledger")
+	sqlite.Namespace = "ns"
+	require.NoError(t, SaveProfile(sqlite, true))
+	check(sqlite)
+}
+
+// An inherited CAPSULECTL_PAGE_LINE opens nothing: the host drops it before it
+// starts a plugin, so only the core's own forward can run a core command in
+// the presentation plugin.
+func TestAnInheritedPageLineMarkOpensNoHiddenCommand(t *testing.T) {
+	d := newDisclosureProfile(t)
+	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
+	d.checkpoint()
+	installPresentationPlugin(t)
+	t.Setenv(pageLineEnv, "1")
+	entries := len(d.logIDs())
+	code, stdout, stderr := runCapsulectl(t, "presentation", "disclose", "--profile", "rep", "--root", root, "--out", filepath.Join(t.TempDir(), "d.json"))
+	assert.NotEqual(t, 0, code, stdout)
+	assert.Contains(t, stderr, "disclose is not a command of capsulectl presentation")
+	assert.Len(t, d.logIDs(), entries)
+}
+
+// The last --help value decides, as in the command's own parse: a later
+// --help=false leaves a page line a page line.
+func TestHTMLLastHelpValueDecides(t *testing.T) {
+	d := newDisclosureProfile(t)
+	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
+	d.checkpoint()
+	installPresentationPlugin(t)
+	page := filepath.Join(t.TempDir(), "x.html")
+	code, stdout, stderr := runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", page, "--help=true", "--help=false")
+	assert.Equal(t, 0, code, stdout+stderr)
+	assert.FileExists(t, page)
+}
+
+// The public entry keeps its plugin word in a refusal; a forwarded page line
+// does not.
+func TestPresentationRefusalNamesTheCommandTheUserRan(t *testing.T) {
+	installPresentationPlugin(t)
+	code, _, stderr := runCapsulectl(t, "presentation", "build", "--bogus")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "presentation build has no flag --bogus")
+}
+
+// A page the gate refuses, through the real plugin: disclose --html exits 3
+// before it writes a file or records anything (the bundle path's gate runs
+// in-process in refusal_causes_test.go).
+func TestPageGateRefusalThroughThePlugin(t *testing.T) {
+	installPresentationPlugin(t)
+	d := newDisclosureProfile(t)
+	// A report row cites a record the bundle does not carry: its page would
+	// show 0 of 1 rows (a disclosure carries the report document the gate reads).
+	missing := strings.Repeat("0", 64)
+	root := d.publish("report", fmt.Sprintf(`{"spec_version":"report/v1","title":"T","rows":[{"row_id":"r","label":"L","status":"same","references":[{"type":"agent-action-capsule","digest_alg":"sha256","digest":%q,"citation_purpose":"acted_on"}]}]}`, missing))
+	d.checkpoint()
+	dir := t.TempDir()
+	page, out := filepath.Join(dir, "p.html"), filepath.Join(dir, "d.json")
+
+	entries := len(d.logIDs())
+	code, stdout, stderr := runCapsulectl(t, "disclose", "--profile", "rep", "--root", root, "--html", page, "--out", out)
+	assert.Equal(t, 3, code, stdout)
+	assert.Contains(t, stderr, "would show 0 of 1 rows")
+	assert.Equal(t, 1, strings.Count(stderr, "no page written"), "the refusal is printed once: %s", stderr)
+	assert.NoFileExists(t, page)
+	assert.NoFileExists(t, out)
+	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
 }

@@ -251,12 +251,19 @@ func refusedCommand(c *cobra.Command) string {
 	if !c.HasParent() {
 		return c.CommandPath()
 	}
-	// A plugin's root is named by its display name in the path.
+	// A plugin's root is named by its display name in the path ("capsulectl
+	// presentation"): `capsulectl presentation build` keeps its plugin word,
+	// and a page line the core forwarded (`bundle`, `disclose`) is named as
+	// the core named it.
 	path := c.CommandPath()
-	for _, name := range []string{c.Root().DisplayName(), c.Root().Name()} {
+	for _, name := range []string{c.Root().Name(), "capsulectl"} {
 		if trimmed := strings.TrimPrefix(path, name+" "); trimmed != path {
-			return trimmed
+			path = trimmed
+			break
 		}
+	}
+	if runningPlugin != "" && os.Getenv(pageLineEnv) != "" {
+		path = strings.TrimPrefix(path, runningPlugin+" ")
 	}
 	return path
 }
@@ -804,7 +811,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 			for top.HasParent() && top.Parent().HasParent() {
 				top = top.Parent()
 			}
-			if hidden[top.Name()] && os.Getenv(pageLineEnv) == "" {
+			if hidden[top.Name()] && !(os.Getenv(pageLineEnv) != "" && pageLineCommands[top.Name()]) {
 				return InputError(fmt.Sprintf("%s is not a command of %s; run `%s --help` for its commands", top.Name(), root.DisplayName(), root.DisplayName()))
 			}
 			return nil

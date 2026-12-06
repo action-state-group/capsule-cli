@@ -604,7 +604,7 @@ func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile stri
 	// (profileInArgs): a CAPSULECTL_PROFILE exported in the operator's shell
 	// never reaches it, or the plugin would read it as selected.
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, ProfileEnv+"=")
+		return strings.HasPrefix(kv, ProfileEnv+"=") || strings.HasPrefix(kv, pageLineEnv+"=")
 	}), "CAPSULECTL_PLUGIN_API="+PluginAPI)
 	// The profile this command line selects goes with it, so a command the
 	// plugin runs back in the core uses the same one. --profile anywhere in

@@ -56,7 +56,7 @@ func (rawValue) Type() string   { return "raw" }
 // that a flag's value that looks like --profile=x or --html=x is not taken for
 // it: the last --profile value (else the inherited one), and whether --html
 // names a file. Flags c does not define (a plugin's) are skipped.
-func rawFlags(c *cobra.Command, args []string) (profile string, html bool) {
+func rawFlags(c *cobra.Command, args []string) (profile string, html, help bool) {
 	fs := pflag.NewFlagSet("route", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.ParseErrorsAllowlist.UnknownFlags = true
@@ -68,6 +68,9 @@ func rawFlags(c *cobra.Command, args []string) (profile string, html bool) {
 			clone.Value = rawValue{set: func(s string) { profile = s }}
 		case "html":
 			clone.Value = rawValue{set: func(s string) { html = s != "" }}
+		case "help":
+			// The last --help[=VALUE] wins, as pflag's own parse has it.
+			clone.Value = rawValue{set: func(s string) { on, err := strconv.ParseBool(s); help = err == nil && on }}
 		}
 		fs.AddFlag(clone)
 	})
@@ -75,12 +78,12 @@ func rawFlags(c *cobra.Command, args []string) (profile string, html bool) {
 	if profile == "" {
 		profile = inheritedProfile()
 	}
-	return profile, html
+	return profile, html, help
 }
 
 // selectedProfileName is the profile c's raw command line selects.
 func selectedProfileName(c *cobra.Command, args []string) string {
-	name, _ := rawFlags(c, args)
+	name, _, _ := rawFlags(c, args)
 	return name
 }
 
@@ -221,24 +224,13 @@ const presentationPluginName = "presentation"
 
 // pageLineEnv marks a command line the core forwarded to the presentation
 // plugin for a page, so the plugin runs the embedded core command it names;
-// without it, `capsulectl presentation <core command>` is not a command.
+// without it, `capsulectl presentation <core command>` is not a command. The
+// plugin host drops an inherited value before it starts any plugin, so only a
+// forward from routeToPresentation sets it, and only `bundle` and `disclose`
+// (pageLineCommands) are let through on it.
 const pageLineEnv = "CAPSULECTL_PAGE_LINE"
 
-// helpValueGiven reports a --help=VALUE that parses true before any "--": the
-// command prints its help, whatever else it names.
-func helpValueGiven(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		if v, ok := strings.CutPrefix(a, "--help="); ok {
-			if on, err := strconv.ParseBool(v); err == nil && on {
-				return true
-			}
-		}
-	}
-	return false
-}
+var pageLineCommands = map[string]bool{"bundle": true, "disclose": true}
 
 // routeToPresentation runs a raw `bundle` or `disclose` line that asks for a
 // page in the presentation plugin when this process has no page builder, and
@@ -251,8 +243,8 @@ func routeToPresentation(c *cobra.Command, args []string) (bool, error) {
 	if pageBuilder() != nil {
 		return false, nil
 	}
-	name, html := rawFlags(c, args)
-	if !html || name == "" || helpValueGiven(args) {
+	name, html, help := rawFlags(c, args)
+	if !html || name == "" || help {
 		return false, nil
 	}
 	p, err := LoadProfile(name)

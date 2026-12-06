@@ -465,7 +465,8 @@ release as capsulectl: save the release's
 then `capsulectl plugin install ./capsulectl-presentation`.
 Without it, `--html` refuses before it reads anything, writes a file or records
 a disclosure, and says so with that command; nothing is lost, and the same line
-works once the plugin is installed. The commands, flags and pages are the ones
+works once the plugin is installed. (A profile whose log a plugin keeps never gets a
+page from anyone: that plugin answers the line, as before.) The commands, flags and pages are the ones
 capsulectl v0.1.5 wrote itself.
 
 A page is written only for a bundle `verify --bundle` calls VALID, and only when a
