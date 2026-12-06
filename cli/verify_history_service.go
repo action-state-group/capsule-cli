@@ -51,7 +51,7 @@ func (x outcomeExchange) messages() (evidencerequest.Message, evidencerequest.Me
 // verification policy and the profile time.
 func serviceVerifier(holderKeys []string) (*evidencerequest.Verifier, error) {
 	return evidencerequest.NewVerifier(evidencerequest.TrustPolicy{ResponderKeys: holderKeys},
-		evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(DealClock()), nil)
+		evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(Clock()), nil)
 }
 
 func decodeDefinition(raw json.RawMessage) (any, error) {

@@ -214,7 +214,7 @@ func HistoryVerdict(file personalhistory.File, holderKeys []string) (historyRepo
 
 func historyEvaluate(file personalhistory.File, holderKeys []string) (historyReport, error) {
 	v, err := evidencerequest.NewVerifier(evidencerequest.TrustPolicy{ResponderKeys: holderKeys},
-		evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(DealClock()), nil)
+		evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(Clock()), nil)
 	if err != nil {
 		return historyReport{}, err
 	}

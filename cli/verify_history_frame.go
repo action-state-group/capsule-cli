@@ -243,7 +243,7 @@ func verifyStandardHistory(c *cobra.Command, derivation string, raw []byte, hold
 		return r, InputError("--history reply: " + err.Error())
 	}
 	v, err := evidencerequest.NewVerifier(evidencerequest.TrustPolicy{ResponderKeys: holderKeys},
-		evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(DealClock()), nil)
+		evidencerequest.VerificationPolicyFromPin(nil), evidencerequest.ProfileTime(Clock()), nil)
 	if err != nil {
 		return r, err
 	}

@@ -369,7 +369,7 @@ const (
 )
 
 func runFind(in findInput) (findReport, error) {
-	now := DealClock()
+	now := Clock()
 	allowPrivateAddresses = in.AllowPrivate
 	docs, reads, failures := gather(in)
 	rep := findReport{Carriers: reads, Failures: failures, NotRun: []string{
