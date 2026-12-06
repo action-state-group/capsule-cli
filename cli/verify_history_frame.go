@@ -30,6 +30,7 @@ var historyInstances = map[string]historyInstance{
 	standardhistory.Derivation:  {},
 	standardhistory.Derivation3: {},
 	standardhistory.Derivation4: {},
+	standardhistory.Derivation5: {},
 	outcomeInstance:             {reader: verifyOutcomeHistory},
 	// A staple is a derivation row, not a History instance (REGISTRY.md and
 	// history-frame-v0 §6): the reader is chosen by the file's own id.
@@ -216,7 +217,7 @@ func printedOctets(v json.RawMessage) (string, bool) {
 	return out.String(), true
 }
 
-// verifyStandardHistory evaluates a served standard_history/1, /3 or /4 answer
+// verifyStandardHistory evaluates a served standard_history/1, /3, /4 or /5 answer
 // (derivation is the file's history id): the
 // file holds the request and the reply octets as carried. The card is
 // checked with AAC's standardhistory.CheckAs; the policy, anchor and deal
