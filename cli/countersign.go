@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -310,6 +311,10 @@ func getJSON(ctx context.Context, client *http.Client, target string, out any) e
 	return DecodeJSONAs("the response from "+target, raw, out)
 }
 
+// newCountersignClient is the HTTP client `countersign request` sends with;
+// a test replaces it to reach a local TLS stub.
+var newCountersignClient = func() *http.Client { return &http.Client{Timeout: 30 * time.Second} }
+
 // refuseCallerTimedBundle refuses a bundle holding a record whose time the
 // caller stated rather than a clock read, in three forms. Each marker sits in
 // the digested evidence record header, so it cannot be stripped without
@@ -322,24 +327,36 @@ func getJSON(ctx context.Context, client *http.Client, target string, out any) e
 //   - `placed_records` above 0: a daily Close over placed records, refused even
 //     when the placed records themselves are not in the bundle.
 func refuseCallerTimedBundle(bundle map[string]interface{}) error {
+	_, err := checkCallerTimedBundle(bundle)
+	return err
+}
+
+// checkCallerTimedBundle is refuseCallerTimedBundle's check. It also returns
+// the ids of the capsules whose record header the bundle shows and the header
+// refusals therefore examined (a records[] header object, or a disclosed
+// header or input original that is an Evidence Record header held to the
+// capsule's agent_input_digest).
+func checkCallerTimedBundle(bundle map[string]interface{}) (map[string]bool, error) {
 	records, _ := bundle["records"].([]interface{})
+	shown := map[string]bool{}
 	// The signed marker member comes first: it is read only from a capsule
 	// whose producer signature verifies, and it alone is visible on a
 	// withheld bundle.
 	markers, err := verifiedTimeMarkers(records)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, raw := range records {
 		record, _ := raw.(map[string]interface{})
 		header, _ := record["evidence_record_header"].(map[string]interface{})
 		if id, _ := record["capsule_id"].(string); header != nil {
+			shown[id] = true
 			if err := checkMarkerAgreesWithHeader(markers, id, header); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if err := refuseCallerTimedHeader(header); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// A book-sealed record's header is the capsule's agent input, which a
@@ -350,12 +367,12 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	disclosures, _ := bundle["disclosures"].(map[string]interface{})
 	for _, id := range sortedKeys(disclosures) {
 		disclosure, _ := disclosures[id].(map[string]interface{})
-		input, shown := disclosure["agent_input"]
-		if !shown {
+		input, has := disclosure["agent_input"]
+		if !has {
 			continue
 		}
-		if err := refuseDisclosedHeader(records, markers, id, input); err != nil {
-			return err
+		if err := refuseDisclosedHeader(records, markers, shown, id, input); err != nil {
+			return nil, err
 		}
 	}
 	extensions, _ := bundle["extensions"].(map[string]interface{})
@@ -376,11 +393,11 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 		} else {
 			value = unreadableOriginal{}
 		}
-		if err := refuseDisclosedHeader(records, markers, id, value); err != nil {
-			return err
+		if err := refuseDisclosedHeader(records, markers, shown, id, value); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return shown, nil
 }
 
 // refuseDisclosedHeader checks a value shown for the capsule id (a disclosed
@@ -388,7 +405,7 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 // an Evidence Record header. When the bundle carries that capsule, the
 // header must digest to the capsule's agent_input_digest; otherwise it is not
 // the capsule's header and says nothing about it.
-func refuseDisclosedHeader(records []interface{}, markers map[string]timeMarker, id string, value interface{}) error {
+func refuseDisclosedHeader(records []interface{}, markers map[string]timeMarker, shown map[string]bool, id string, value interface{}) error {
 	if want, found := capsuleInputDigest(records, id); found {
 		got, err := canonical.JSONDigest(value)
 		if err != nil || got != want {
@@ -398,6 +415,9 @@ func refuseDisclosedHeader(records []interface{}, markers map[string]timeMarker,
 	header, _ := value.(map[string]interface{})
 	if !looksLikeRecordHeader(header) {
 		return nil
+	}
+	if _, found := capsuleInputDigest(records, id); found {
+		shown[id] = true
 	}
 	if err := checkMarkerAgreesWithHeader(markers, id, header); err != nil {
 		return err
@@ -495,7 +515,7 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 		id, _ := capsule["capsule_id"].(string)
 		name := "capsule " + strconv.Quote(id)
 		if !aacverify.Verify(capsule, nil, nil).OK {
-			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but its capsule_id does not match its content, so the member cannot be trusted")
+			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but is not a valid capsule (its capsule_id does not match its content, or another capsule check fails), so the member cannot be trusted")
 		}
 		if verdict, _ := envelope.VerifyRecordSignature(capsule); verdict != envelope.Authored {
 			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but its producer signature does not verify under its key_id, so the member cannot be trusted")
@@ -511,7 +531,7 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 		case marker.placed:
 			return nil, InputError("countersign request refuses this bundle: " + name + " was placed at a time the caller stated (its signed " + timeMarkerMember + " carries placement), not read from a clock")
 		case marker.placedRecords > 0:
-			return nil, InputError("countersign request refuses this bundle: " + name + " closes records placed at times the caller stated (its signed " + timeMarkerMember + " carries placed_records)")
+			return nil, InputError("countersign request refuses this bundle: " + name + " closes " + strconv.FormatUint(marker.placedRecords, 10) + " records placed at times the caller stated (its signed " + timeMarkerMember + " carries placed_records)")
 		}
 	}
 	return markers, nil
@@ -528,18 +548,17 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 // record is covered.
 func timeMarkerNote(bundle map[string]interface{}) string {
 	records, _ := bundle["records"].([]interface{})
-	extensions, _ := bundle["extensions"].(map[string]interface{})
-	originals, _ := extensions[InputOriginalsExtension].(map[string]interface{})
+	shown, err := checkCallerTimedBundle(bundle)
+	if err != nil {
+		return ""
+	}
 	unread := 0
 	for _, raw := range records {
 		record, _ := raw.(map[string]interface{})
 		if _, has := record[timeMarkerMember]; has {
 			continue
 		}
-		if _, has := record["evidence_record_header"]; has {
-			continue
-		}
-		if id, _ := record["capsule_id"].(string); originals[id] != nil {
+		if id, _ := record["capsule_id"].(string); shown[id] {
 			continue
 		}
 		unread++
@@ -547,7 +566,7 @@ func timeMarkerNote(bundle map[string]interface{}) string {
 	if unread == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %d records carry no time marker; this command did not check how they were timed.", unread, len(records))
+	return fmt.Sprintf("%d of %d records carry no time marker and show no record header; this command did not check how they were timed.", unread, len(records))
 }
 
 // checkMarkerAgreesWithHeader refuses a header shown for a capsule whose
@@ -563,16 +582,24 @@ func checkMarkerAgreesWithHeader(markers map[string]timeMarker, id string, heade
 	_, reproduced := header["reproduction"]
 	var count uint64
 	if value, present := header["placed_records"]; present && !isZeroCount(value) {
-		n, ok := markerCount(value)
-		if !ok {
-			return InputError("countersign request refuses this bundle: the " + timeMarkerMember + " of capsule " + strconv.Quote(id) + " disagrees with its record header (placed_records is not a count)")
+		// A header count that is not a count never equals a member's.
+		count = math.MaxUint64
+		if n, ok := markerCount(value); ok {
+			count = n
 		}
-		count = n
 	}
-	if marker.placed != placed || marker.reproduced != reproduced || marker.placedRecords != count {
-		return InputError("countersign request refuses this bundle: the " + timeMarkerMember + " of capsule " + strconv.Quote(id) + " disagrees with its record header's placement, placed_records or reproduction")
+	field := ""
+	switch {
+	case marker.placed != placed:
+		field = "placement"
+	case marker.placedRecords != count:
+		field = "placed_records"
+	case marker.reproduced != reproduced:
+		field = "reproduction"
+	default:
+		return nil
 	}
-	return nil
+	return InputError("countersign request refuses this bundle: capsule " + strconv.Quote(id) + " has an " + timeMarkerMember + " that disagrees with its record header on " + field)
 }
 
 // unreadableOriginal stands for an input-originals entry that is not base64url
@@ -1039,7 +1066,7 @@ func countersignCommands() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		client := &http.Client{Timeout: 30 * time.Second}
+		client := newCountersignClient()
 		entries, err := requestCountersignatures(c.Context(), client, service, submission, digest)
 		if err != nil {
 			return err

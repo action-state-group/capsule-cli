@@ -1210,39 +1210,70 @@ func firstRecord(t *testing.T, bundle map[string]interface{}) map[string]interfa
 	return record
 }
 
-// The command refuses each marked fixture before signing, sending or writing,
-// naming the marker; the unmarked fixture passes the guard and goes on to the
-// network (the unreachable .invalid service fails it, which is not a refusal).
+// The command, run against a local TLS countersign stub, refuses each marked
+// fixture before anything is signed, sent or written (the stub sees no
+// request and the bundle file is byte for byte unchanged), and sends the
+// unmarked and legacy fixtures once, writing the countersignature back; the
+// legacy one reports how many records carry no time marker.
 func TestCountersignRequestCommandReadsTheSignedTimeMarker(t *testing.T) {
 	profile, _ := profileFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	require.NoError(t, SaveProfile(profile, false))
+	var requests int
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var submission countersignSubmission
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		require.NoError(t, decoder.Decode(&submission))
+		entry, _ := countersignerEntry(t, mustDigest(t, submission.Bundle), []CountersignCheck{{Name: "chain_consistency", Result: "pass"}})
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(countersignSubmissionResponse{Countersignatures: []CountersignatureEntry{entry}}))
+	}))
+	defer server.Close()
+	old := newCountersignClient
+	newCountersignClient = func() *http.Client {
+		return &http.Client{Transport: server.Client().Transport, Timeout: 5 * time.Second}
+	}
+	t.Cleanup(func() { newCountersignClient = old })
+
 	cases := []struct {
 		fixture string
 		refused string
+		note    string
 	}{
-		{"placed-record", "was placed at a time the caller stated (its signed evidence_time_marker carries placement)"},
-		{"placed-close", "closes records placed at times the caller stated (its signed evidence_time_marker carries placed_records)"},
-		{"reproduced-record", "reproduced scratch book (its signed evidence_time_marker carries reproduction)"},
-		{"new-unmarked", ""},
-		{"legacy-record", ""},
+		{"placed-record", "was placed at a time the caller stated (its signed evidence_time_marker carries placement)", ""},
+		{"placed-close", "closes 2 records placed at times the caller stated (its signed evidence_time_marker carries placed_records)", ""},
+		{"reproduced-record", "reproduced scratch book (its signed evidence_time_marker carries reproduction)", ""},
+		{"new-unmarked", "", ""},
+		{"legacy-record", "", "3 of 3 records carry no time marker and show no record header; this command did not check how they were timed."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
 			raw := timeMarkerFixture(t, tc.fixture)
 			path := filepath.Join(t.TempDir(), "bundle.json")
 			require.NoError(t, os.WriteFile(path, raw, 0o600))
-			_, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", "https://countersign.invalid/", "--window", "30d", "--bundle", path)
-			if tc.refused == "" {
-				require.Error(t, err)
-				assert.NotErrorIs(t, err, ErrInput, "a bundle with no marked record is not refused")
-			} else {
+			requests = 0
+			out, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", server.URL, "--window", "30d", "--bundle", path)
+			after, readErr := os.ReadFile(path)
+			require.NoError(t, readErr)
+			if tc.refused != "" {
 				require.ErrorIs(t, err, ErrInput)
 				assert.ErrorContains(t, err, tc.refused)
+				assert.Zero(t, requests, "a refused bundle is never sent")
+				assert.Equal(t, raw, after)
+				return
 			}
-			after, err := os.ReadFile(path)
 			require.NoError(t, err)
-			assert.Equal(t, raw, after)
+			assert.Equal(t, 1, requests)
+			assert.NotEqual(t, raw, after, "the countersignature is written back")
+			var result map[string]interface{}
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			if tc.note == "" {
+				assert.NotContains(t, result, "time_marker_note")
+			} else {
+				assert.Equal(t, tc.note, result["time_marker_note"])
+			}
 		})
 	}
 }
@@ -1254,11 +1285,53 @@ func TestCountersignTimeMarkerNote(t *testing.T) {
 	assert.Empty(t, timeMarkerNote(decodedTimeMarkerFixture(t, "new-unmarked")))
 	legacy := decodedTimeMarkerFixture(t, "legacy-record")
 	require.NoError(t, refuseCallerTimedBundle(legacy))
-	assert.Equal(t, "3 of 3 records carry no time marker; this command did not check how they were timed.", timeMarkerNote(legacy))
+	assert.Equal(t, "3 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", timeMarkerNote(legacy))
 	// A shown header is checked by the header refusals, so it is not counted.
 	firstRecord(t, legacy)["evidence_record_header"] = map[string]interface{}{"record_type": "message"}
-	assert.Equal(t, "2 of 3 records carry no time marker; this command did not check how they were timed.", timeMarkerNote(legacy))
+	assert.Equal(t, "2 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", timeMarkerNote(legacy))
 	require.NoError(t, refuseCallerTimedBundle(decodedTimeMarkerFixture(t, "new-unmarked")))
+
+	// Only a header the guard actually examined is left out of the count: a
+	// null or non-object records[] header, and an input original that is not an
+	// Evidence Record header, are not.
+	for name, mutate := range map[string]func(bundle, record map[string]interface{}){
+		"null header":       func(_, record map[string]interface{}) { record["evidence_record_header"] = nil },
+		"non-object header": func(_, record map[string]interface{}) { record["evidence_record_header"] = "x" },
+		"business input original": func(bundle, record map[string]interface{}) {
+			input := map[string]interface{}{"order": "1"}
+			digest, err := canonical.JSONDigest(input)
+			require.NoError(t, err)
+			record["model_attestation"] = map[string]interface{}{"compute_attestation": map[string]interface{}{"agent_input_digest": digest}}
+			raw, err := json.Marshal(input)
+			require.NoError(t, err)
+			bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{record["capsule_id"].(string): base64.RawURLEncoding.EncodeToString(raw)}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bundle := decodedTimeMarkerFixture(t, "legacy-record")
+			mutate(bundle, firstRecord(t, bundle))
+			require.NoError(t, refuseCallerTimedBundle(bundle))
+			assert.Equal(t, "3 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", timeMarkerNote(bundle))
+		})
+	}
+}
+
+// Every record is checked, not only the first: a later capsule carrying a
+// placed member under a valid identity and signature refuses the bundle and is
+// named, behind a first record that is a verified {"rule":1}.
+func TestCountersignRefusesAMarkedLaterRecord(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	bundle := decodedTimeMarkerFixture(t, "new-unmarked")
+	require.NoError(t, refuseCallerTimedBundle(bundle))
+	records := bundle["records"].([]interface{})
+	later := records[len(records)-1].(map[string]interface{})
+	later[timeMarkerMember] = map[string]interface{}{"rule": json.Number("1"), "placement": "stated"}
+	resealCapsule(t, later, key)
+	err = refuseCallerTimedBundle(bundle)
+	require.ErrorIs(t, err, ErrInput)
+	assert.ErrorContains(t, err, later["capsule_id"].(string))
+	assert.ErrorContains(t, err, "carries placement")
 }
 
 // A member behind a valid capsule_id and producer signature (resealed with a
@@ -1345,7 +1418,11 @@ func TestCountersignRefusesUntrustedOrInvalidTimeMarker(t *testing.T) {
 		{"id matches content, signature corrupted", func(r map[string]interface{}) {
 			resealCapsule(t, r, key)
 			sig := r["signature"].(string)
-			r["signature"] = sig[:len(sig)-2] + "00"
+			flipped := "0"
+			if sig[len(sig)-1] == '0' {
+				flipped = "1"
+			}
+			r["signature"] = sig[:len(sig)-1] + flipped
 		}, "producer signature does not verify"},
 	}
 	for _, tc := range untrusted {
@@ -1390,12 +1467,13 @@ func TestCountersignTimeMarkerMustAgreeWithAVisibleHeader(t *testing.T) {
 		member map[string]interface{}
 		header map[string]interface{}
 		agrees bool
+		field  string
 	}{
-		{"rule only against a plain header", map[string]interface{}{"rule": one}, header(nil), true},
-		{"rule only against a placed header", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placement": placement}), false},
-		{"rule only against a reproduced header", map[string]interface{}{"rule": one}, header(map[string]interface{}{"reproduction": map[string]interface{}{"clock": "caller"}}), false},
-		{"rule only against a Close over placed records", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placed_records": json.Number("2")}), false},
-		{"rule only against a zero count", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placed_records": json.Number("0")}), true},
+		{"rule only against a plain header", map[string]interface{}{"rule": one}, header(nil), true, ""},
+		{"rule only against a placed header", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placement": placement}), false, "placement"},
+		{"rule only against a reproduced header", map[string]interface{}{"rule": one}, header(map[string]interface{}{"reproduction": map[string]interface{}{"clock": "caller"}}), false, "reproduction"},
+		{"rule only against a Close over placed records", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placed_records": json.Number("2")}), false, "placed_records"},
+		{"rule only against a zero count", map[string]interface{}{"rule": one}, header(map[string]interface{}{"placed_records": json.Number("0")}), true, ""},
 	}
 	for _, tc := range cases {
 		build := func(t *testing.T, ownHeader bool) (map[string]interface{}, map[string]interface{}) {
@@ -1423,7 +1501,7 @@ func TestCountersignTimeMarkerMustAgreeWithAVisibleHeader(t *testing.T) {
 			err := refuseCallerTimedBundle(bundle)
 			check(t, err)
 			if !tc.agrees {
-				assert.ErrorContains(t, err, "disagrees with its record header")
+				assert.ErrorContains(t, err, "disagrees with its record header on "+tc.field)
 			}
 		})
 		t.Run(tc.name+", disclosed header", func(t *testing.T) {
@@ -1432,7 +1510,7 @@ func TestCountersignTimeMarkerMustAgreeWithAVisibleHeader(t *testing.T) {
 			err := refuseCallerTimedBundle(bundle)
 			check(t, err)
 			if !tc.agrees {
-				assert.ErrorContains(t, err, "disagrees with its record header")
+				assert.ErrorContains(t, err, "disagrees with its record header on "+tc.field)
 			}
 		})
 		t.Run(tc.name+", input original", func(t *testing.T) {
@@ -1443,7 +1521,7 @@ func TestCountersignTimeMarkerMustAgreeWithAVisibleHeader(t *testing.T) {
 			err = refuseCallerTimedBundle(bundle)
 			check(t, err)
 			if !tc.agrees {
-				assert.ErrorContains(t, err, "disagrees with its record header")
+				assert.ErrorContains(t, err, "disagrees with its record header on "+tc.field)
 			}
 		})
 	}
