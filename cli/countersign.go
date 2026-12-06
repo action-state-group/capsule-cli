@@ -330,12 +330,14 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	}
 	// A book-sealed record's header is the capsule's agent input, which a
 	// bundle carries outside records[]: as a disclosure, or as an opt-in
-	// original in the input-originals extension (base64url JSON bytes).
+	// original in the input-originals extension (base64url JSON bytes). Each
+	// is held to its capsule's agent_input_digest first, so a header whose
+	// marker was stripped or swapped is refused rather than trusted.
 	disclosures, _ := bundle["disclosures"].(map[string]interface{})
 	for _, id := range sortedKeys(disclosures) {
 		disclosure, _ := disclosures[id].(map[string]interface{})
 		header, _ := disclosure["agent_input"].(map[string]interface{})
-		if err := refuseDisclosedHeader(header); err != nil {
+		if err := refuseDisclosedHeader(records, id, header); err != nil {
 			return err
 		}
 	}
@@ -351,20 +353,44 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 		if err != nil {
 			continue
 		}
-		if err := refuseDisclosedHeader(header); err != nil {
+		if err := refuseDisclosedHeader(records, id, header); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// refuseDisclosedHeader applies the header check to a disclosed agent input
-// only when it is an Evidence Record header.
-func refuseDisclosedHeader(header map[string]interface{}) error {
+// refuseDisclosedHeader checks a header shown for the capsule id, only when it
+// is an Evidence Record header. When the bundle carries that capsule, the
+// header must digest to the capsule's agent_input_digest; otherwise it is not
+// the capsule's header and says nothing about it.
+func refuseDisclosedHeader(records []interface{}, id string, header map[string]interface{}) error {
 	if !looksLikeRecordHeader(header) {
 		return nil
 	}
+	if want, found := capsuleInputDigest(records, id); found {
+		got, err := canonical.JSONDigest(header)
+		if err != nil || got != want {
+			return InputError("countersign request refuses this bundle: the header shown for capsule " + strconv.Quote(id) + " does not match its agent_input_digest")
+		}
+	}
 	return refuseCallerTimedHeader(header)
+}
+
+// capsuleInputDigest returns the agent_input_digest the capsule with this id
+// commits, when records[] holds it and it commits one.
+func capsuleInputDigest(records []interface{}, id string) (string, bool) {
+	for _, raw := range records {
+		record, _ := raw.(map[string]interface{})
+		if record["capsule_id"] != id {
+			continue
+		}
+		attestation, _ := record["model_attestation"].(map[string]interface{})
+		compute, _ := attestation["compute_attestation"].(map[string]interface{})
+		digest, ok := compute["agent_input_digest"].(string)
+		return digest, ok
+	}
+	return "", false
 }
 
 func sortedKeys(m map[string]interface{}) []string {

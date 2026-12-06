@@ -18,6 +18,7 @@ import (
 	"time"
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
+	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/checkpointed-local-log/go/checkpoint"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	"github.com/action-state-group/checkpointed-local-log/go/store/memory"
@@ -267,6 +268,19 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 		return nil, nil
 	}
 
+	// redigest makes the capsule commit the header as it now stands, so a test
+	// that edits a marker still exercises the marker check, not the digest check.
+	redigest := func(t *testing.T, bundle map[string]interface{}, input map[string]interface{}) {
+		digest, err := canonical.JSONDigest(input)
+		require.NoError(t, err)
+		for _, raw := range bundle["records"].([]interface{}) {
+			record := raw.(map[string]interface{})
+			if record["capsule_id"] == "062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2" {
+				record["model_attestation"].(map[string]interface{})["compute_attestation"].(map[string]interface{})["agent_input_digest"] = digest
+			}
+		}
+	}
+
 	t.Run("close over placed records", func(t *testing.T) {
 		bundle, input := load(t)
 		require.Equal(t, "close", input["record_type"])
@@ -277,7 +291,15 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 	t.Run("count removed passes the guard", func(t *testing.T) {
 		bundle, input := load(t)
 		delete(input, "placed_records")
+		redigest(t, bundle, input)
 		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("a swapped header is refused, not trusted", func(t *testing.T) {
+		bundle, input := load(t)
+		delete(input, "placed_records") // marker stripped, capsule still commits the original
+		err := refuseCallerTimedBundle(bundle)
+		require.ErrorContains(t, err, "does not match its agent_input_digest")
+		assert.ErrorIs(t, err, ErrInput)
 	})
 	t.Run("an ordinary input naming placement is not a header", func(t *testing.T) {
 		bundle, input := load(t)
@@ -290,6 +312,7 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 	t.Run("identifiers are quoted in the refusal", func(t *testing.T) {
 		bundle, input := load(t)
 		input["book_id"] = "b\n\x1b[31mx"
+		redigest(t, bundle, input)
 		err := refuseCallerTimedBundle(bundle)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "\x1b")
@@ -305,6 +328,7 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 		}}
 		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "closes records placed")
 		delete(input, "placed_records")
+		redigest(t, bundle, input)
 		clean, err := json.Marshal(input)
 		require.NoError(t, err)
 		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
@@ -316,6 +340,7 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 		bundle, input := load(t)
 		delete(input, "placed_records")
 		input["placement"] = map[string]interface{}{"clock": "stated", "time_rung": "self_attested", "actual_commit_at": "2026-12-06T08:37:07Z"}
+		redigest(t, bundle, input)
 		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "was placed at a time the caller stated")
 	})
 }
