@@ -528,30 +528,22 @@ var errApprovalSpent = InputError("approval used, command did not run, ask again
 // all find it already there. A crash after the claim leaves the answer spent:
 // a new check answer is needed.
 func (s checkSealer) claim(ctx context.Context, answer artifact.Record) (claimID string, err error) {
-	capsule, err := emit.DecodePayload(answer.Capsule)
+	record, err := s.claimRecord(answer)
 	if err != nil {
 		return "", err
 	}
-	ts, _ := capsule["timestamp"].(string)
-	at, err := time.Parse(time.RFC3339Nano, ts)
-	if err != nil {
-		return "", InputError("the check answer carries no readable timestamp")
-	}
-	body, _ := json.Marshal(map[string]any{"kind": checkClaimKind, "answer_capsule_id": answer.CapsuleID})
-	record, err := Seal(Request{
-		Version: "capsule-seal-request/v1",
-		Capsule: emit.Input{ActionID: "check-claim:" + answer.CapsuleID, ActionType: emit.ActionTypeFYI, Operator: "capsulectl", Developer: "capsulectl", Timestamp: at},
-		Payload: body,
-	}, s.key)
-	if err != nil {
-		return "", err
-	}
-	if _, err = s.t.Artifacts.Get(ctx, record.CapsuleID); errors.Is(err, artifact.ErrNotFound) {
-		if err = s.t.Artifacts.Put(ctx, record); err != nil {
+	// Another claimant, signing with another key, may put the same capsule id
+	// first with a different envelope: a conflict is fine when the stored
+	// claim is there to read, and the append below then decides who is first.
+	if _, err = s.t.Artifacts.Get(ctx, record.CapsuleID); err != nil {
+		if !errors.Is(err, artifact.ErrNotFound) {
 			return "", err
 		}
-	} else if err != nil {
-		return "", err
+		if putErr := s.t.Artifacts.Put(ctx, record); putErr != nil {
+			if _, err = s.t.Artifacts.Get(ctx, record.CapsuleID); err != nil {
+				return "", putErr
+			}
+		}
 	}
 	id, err := hex.DecodeString(record.CapsuleID)
 	if err != nil {
@@ -565,6 +557,26 @@ func (s checkSealer) claim(ctx context.Context, answer artifact.Record) (claimID
 		return record.CapsuleID, errApprovalSpent
 	}
 	return record.CapsuleID, nil
+}
+
+// claimRecord is the claim capsule for an ask_human answer: deterministic, so
+// every claimant, and a later reader, derives the same capsule id.
+func (s checkSealer) claimRecord(answer artifact.Record) (artifact.Record, error) {
+	capsule, err := emit.DecodePayload(answer.Capsule)
+	if err != nil {
+		return artifact.Record{}, err
+	}
+	ts, _ := capsule["timestamp"].(string)
+	at, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return artifact.Record{}, InputError("the check answer carries no readable timestamp")
+	}
+	body, _ := json.Marshal(map[string]any{"kind": checkClaimKind, "answer_capsule_id": answer.CapsuleID})
+	return Seal(Request{
+		Version: "capsule-seal-request/v1",
+		Capsule: emit.Input{ActionID: "check-claim:" + answer.CapsuleID, ActionType: emit.ActionTypeFYI, Operator: "capsulectl", Developer: "capsulectl", Timestamp: at},
+		Payload: body,
+	}, s.key)
 }
 
 // NewRecordCommand is `record`: the governed action and the person's
@@ -891,7 +903,8 @@ func checkApproval(c *cobra.Command, t *Target, sealer checkSealer, pin ProfileR
 	if used, err := checkAnswerReleased(c.Context(), t, answerID); err != nil {
 		return res, err
 	} else if used {
-		return approvalResult{AnswerID: answerID}, errApprovalSpent
+		claimRec, _ := sealer.claimRecord(answerRec)
+		return approvalResult{AnswerID: answerID, ClaimID: claimRec.CapsuleID}, errApprovalSpent
 	}
 	d, _ := m["decision"].(string)
 	if d != DecisionAllow && d != DecisionRefuse {

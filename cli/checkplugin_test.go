@@ -321,6 +321,15 @@ func TestRecordActionAskHumanWaitsForASignedSingleUseAnswer(t *testing.T) {
 	_, err = rig.act(t, "--approval", approval)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "approval used, command did not run, ask again")
+	// The not-run record cites the claim even when the approval was spent by a completed run.
+	var spent string
+	require.NoError(t, checkScanLog(t.Context(), rigTarget(t), func(_ string, _ artifact.Record, m map[string]any) bool {
+		if m != nil && m["check"] == "approval_spent" {
+			spent, _ = m["claim_capsule_id"].(string)
+		}
+		return false
+	}))
+	assert.NotEmpty(t, spent, "the approval_spent record cites a claim capsule")
 	assert.Equal(t, 1, rig.ran(t))
 
 	// No approver pinned: nothing can be approved.
@@ -675,4 +684,15 @@ func digestOf(t *testing.T, answerFile string) string {
 	m, err := checkPayloadOf(rec)
 	require.NoError(t, err)
 	return m["action_digest"].(string)
+}
+
+// rigTarget opens the agent profile's target for reading its log in a test.
+func rigTarget(t *testing.T) *Target {
+	t.Helper()
+	p, err := LoadProfile("agent")
+	require.NoError(t, err)
+	tg, err := OpenTarget(t.Context(), p, UseRead)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tg.Close()) })
+	return tg
 }
