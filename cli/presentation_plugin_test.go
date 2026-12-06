@@ -203,12 +203,82 @@ func TestHTMLForwardsTheRawCommandLine(t *testing.T) {
 }
 
 // No profile selected: the command says so itself; the plugin is not asked.
-// A profile whose log a plugin keeps never builds a page, so --html there is
-// the command's own refusal, not a plugin forward.
+// (A profile a plugin keeps is TestHTMLOnAPluginKeptLogStaysWithTheOwner.)
 func TestHTMLIsNotForwardedWhenNoPageCanBeBuilt(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	pluginRoot(t)
 	code, stdout, stderr := runCapsulectl(t, "bundle", "--root", "x", "--html", filepath.Join(t.TempDir(), "x.html"))
 	assert.NotEqual(t, 0, code, stdout)
 	assert.NotContains(t, stderr, notInstalled)
+}
+
+// Only the core forwards a page line: capsulectl presentation takes build and
+// list, and a core command named after it is not a command of the plugin.
+func TestPresentationPluginRunsNoHiddenCoreCommandOnItsOwn(t *testing.T) {
+	d := newDisclosureProfile(t)
+	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
+	d.checkpoint()
+	installPresentationPlugin(t)
+	entries := len(d.logIDs())
+	code, stdout, stderr := runCapsulectl(t, "presentation", "disclose", "--profile", "rep", "--root", root, "--out", filepath.Join(t.TempDir(), "d.json"))
+	assert.NotEqual(t, 0, code, stdout)
+	assert.Contains(t, stderr, "disclose is not a command of capsulectl presentation")
+	assert.Len(t, d.logIDs(), entries, "no disclosure goes on record")
+}
+
+// --help=true prints the help before any plugin is asked for; a missing
+// plugin is not the answer to a help request.
+func TestHTMLHelpValueNeedsNoPlugin(t *testing.T) {
+	d := newDisclosureProfile(t)
+	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
+	pluginRoot(t)
+	code, stdout, stderr := runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", filepath.Join(t.TempDir(), "x.html"), "--help=true")
+	assert.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout+stderr, "Usage:")
+}
+
+// A refusal from the forwarded command names the command as the core does, not
+// as the plugin's display name.
+func TestForwardedRefusalNamesTheCommand(t *testing.T) {
+	d := newDisclosureProfile(t)
+	root := d.publish("check-config", `{"check":"config file","result":"same"}`)
+	d.checkpoint()
+	installPresentationPlugin(t)
+	code, _, stderr := runCapsulectl(t, "bundle", "--profile", "rep", "--root", root, "--html", filepath.Join(t.TempDir(), "x.html"), "extra")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "capsulectl: bundle takes no positional arguments")
+}
+
+// `presentation build` and `list` without the plugin say how to get it.
+func TestPresentationWithoutThePluginNamesTheInstall(t *testing.T) {
+	pluginRoot(t)
+	code, _, stderr := runCapsulectl(t, "presentation", "build")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "capsulectl plugin install ./capsulectl-presentation")
+}
+
+// A profile whose log a plugin keeps, or whose store one owns, never reaches
+// the presentation plugin: the log's owner answers an --html line, and the
+// presentation plugin routing it back would loop.
+func TestHTMLOnAPluginKeptLogStaysWithTheOwner(t *testing.T) {
+	root := pluginRoot(t)
+	writeLauncher(t, root, "capsulectl-ledger", firstPartyLauncher("ledger"), 0o755)
+	writeLauncher(t, root, "capsulectl-presentation", strings.Replace(firstPartyLauncher("ledger"), `"name":"ledger"`, `"name":"presentation"`, 1), 0o755)
+	owned := ownedProfile(t, "jsonl", "ledger")
+	out, err := invoke(t, "", "bundle", "--profile", owned.Name, "--root", "abc", "--html", filepath.Join(t.TempDir(), "x.html"))
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "ran capsulectl-ledger: bundle")
+	assert.NotContains(t, out, "capsulectl-presentation")
+
+	// Checked directly, for a jsonl and for a sqlite store a plugin owns.
+	bundle, _, err := NewCommand().Find([]string{"bundle"})
+	require.NoError(t, err)
+	sqlite := ownedProfile(t, "sqlite", "ledger")
+	sqlite.Namespace = "ns"
+	require.NoError(t, SaveProfile(sqlite, true))
+	for _, p := range []Profile{owned, sqlite} {
+		routed, err := routeToPresentation(bundle, []string{"--profile", p.Name, "--html", "x.html"})
+		assert.False(t, routed, p.Type)
+		assert.NoError(t, err)
+	}
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -218,6 +219,27 @@ func pageBuilder() func(map[string]interface{}, string) ([]byte, error) {
 // one (`bundle --html`, `disclose --html`) run in it.
 const presentationPluginName = "presentation"
 
+// pageLineEnv marks a command line the core forwarded to the presentation
+// plugin for a page, so the plugin runs the embedded core command it names;
+// without it, `capsulectl presentation <core command>` is not a command.
+const pageLineEnv = "CAPSULECTL_PAGE_LINE"
+
+// helpValueGiven reports a --help=VALUE that parses true before any "--": the
+// command prints its help, whatever else it names.
+func helpValueGiven(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if v, ok := strings.CutPrefix(a, "--help="); ok {
+			if on, err := strconv.ParseBool(v); err == nil && on {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // routeToPresentation runs a raw `bundle` or `disclose` line that asks for a
 // page in the presentation plugin when this process has no page builder, and
 // reports whether it did. It runs before the command reads its flags, opens
@@ -230,18 +252,19 @@ func routeToPresentation(c *cobra.Command, args []string) (bool, error) {
 		return false, nil
 	}
 	name, html := rawFlags(c, args)
-	if !html || name == "" {
+	if !html || name == "" || helpValueGiven(args) {
 		return false, nil
 	}
 	p, err := LoadProfile(name)
 	if err != nil {
 		return true, Hint(ErrInput, err.Error())
 	}
-	if p.HasPluginLog() {
+	if p.HasPluginLog() || p.HasOwnedStore() || p.OwnerUndeclared() {
+		// The log's owner (or the command's own refusal, with its fix) answers.
 		return false, nil
 	}
 	if runningPlugin == presentationPluginName {
 		return true, InputError("capsulectl-presentation was built without a page builder, so it cannot write a page")
 	}
-	return true, forwardToPluginAs(c, presentationPluginName, append(commandPath(c), args...), name)
+	return true, forwardToPluginAs(c, presentationPluginName, append(commandPath(c), args...), name, pageLineEnv+"=1")
 }

@@ -460,7 +460,9 @@ hands every `--html` line, and `presentation build` and `presentation list`,
 to `capsulectl-presentation` (built from this repository's
 `cmd/capsulectl-presentation`, released beside capsulectl as
 `capsulectl-presentation-<version>-<os>-<arch>`). Install it once from the same
-release as capsulectl: `capsulectl plugin install ./capsulectl-presentation`.
+release as capsulectl: save the release's
+`capsulectl-presentation-<version>-<os>-<arch>` file as `capsulectl-presentation`,
+then `capsulectl plugin install ./capsulectl-presentation`.
 Without it, `--html` refuses before it reads anything, writes a file or records
 a disclosure, and says so with that command; nothing is lost, and the same line
 works once the plugin is installed. The commands, flags and pages are the ones

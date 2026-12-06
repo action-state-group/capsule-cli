@@ -172,11 +172,11 @@ func ForwardToPlugin(c *cobra.Command, name string, args []string) error {
 
 // forwardToPluginAs is ForwardToPlugin with the profile the plugin inherits
 // named instead of scanned out of args.
-func forwardToPluginAs(c *cobra.Command, name string, args []string, profile string) error {
+func forwardToPluginAs(c *cobra.Command, name string, args []string, profile string, extraEnv ...string) error {
 	plugins, refused := discoverPluginsAndRefusals()
 	for _, info := range plugins {
 		if info.Name == name {
-			return execPluginAs(c, info, args, profile)
+			return execPluginAs(c, info, args, profile, extraEnv...)
 		}
 	}
 	return missingPluginError(name, refused)
@@ -351,6 +351,7 @@ func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Comman
 	runningPlugin = meta.Name
 	hideCoreInHelp = meta.OwnCommandsOnly
 	root := newCommand(false, cmds)
+	hideCoreInHelp = false
 	root.Use = pluginLauncherPrefix + meta.Name
 	// It is reached as `capsulectl <name>`, so its help and its messages
 	// name its commands that way: `capsulectl ledger history`.

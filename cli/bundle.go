@@ -603,7 +603,7 @@ func bundleCommands() []*cobra.Command {
 			if htmlPath != "" && profile.HasPluginLog() && use == "disclose" {
 				return errJSONLPage // before anything is opened or put on record
 			}
-			if htmlPath != "" && !profile.HasPluginLog() && pageBuilder() == nil {
+			if htmlPath != "" && !profile.HasPluginLog() && !profile.HasOwnedStore() && pageBuilder() == nil {
 				// routeToPresentation sends every such line to the plugin; this
 				// holds if a raw reading and the parsed flags ever disagree.
 				return InputError("no page written: this process has no page builder; run it through capsulectl with the presentation plugin installed")

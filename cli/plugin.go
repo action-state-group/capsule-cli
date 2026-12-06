@@ -589,7 +589,7 @@ func execPlugin(c *cobra.Command, info pluginInfo, args []string) error {
 
 // execPluginAs is execPlugin with the profile the plugin inherits named, for a
 // caller that read the selection with the command's own flags.
-func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile string) error {
+func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile string, extraEnv ...string) error {
 	checked, err := CheckedTrustedPath(info.path)
 	if err != nil {
 		return InputError("refusing to run plugin from an untrusted path")
@@ -612,6 +612,7 @@ func execPluginAs(c *cobra.Command, info pluginInfo, args []string, profile stri
 	if profile != "" {
 		cmd.Env = append(cmd.Env, ProfileEnv+"="+profile)
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	// A plugin that calls core back (sealing, verify, profile show) needs to
 	// find this binary; on a host whose PATH lacks the install folder (a hosted
 	// chat never has ~/.local/bin on it) a bare "capsulectl" fails. Core knows

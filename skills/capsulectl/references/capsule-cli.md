@@ -227,7 +227,8 @@ release) and `capsulectl plugin remove NAME` exist for the user. When a
 command says a plugin is not installed, stop and show the user the exact command it prints; never run `plugin
 install` or `plugin remove` yourself. `bundle --html`, `disclose --html` and
 `presentation build|list` write and read pages in the `presentation` plugin
-(`capsulectl plugin install ./capsulectl-presentation`); without it they
+(the release's `capsulectl-presentation-<version>-<os>-<arch>` file saved as
+`capsulectl-presentation`, then `capsulectl plugin install ./capsulectl-presentation`); without it they
 refuse before writing or recording anything.
 
 ## Seal a Result
