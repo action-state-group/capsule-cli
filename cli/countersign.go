@@ -321,15 +321,32 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 	for _, raw := range records {
 		record, _ := raw.(map[string]interface{})
 		header, _ := record["evidence_record_header"].(map[string]interface{})
-		if _, marked := header["reproduction"]; marked {
-			return InputError("countersign request refuses this bundle: it comes from a reproduced scratch book (a record header carries reproduction), whose times were given by the caller")
+		if err := refuseCallerTimedHeader(header); err != nil {
+			return err
 		}
-		if _, placed := header["placement"]; placed {
-			return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " was placed at a time the caller stated (its header carries placement), not read from a clock")
+	}
+	// A book-sealed record's header is the capsule's agent input, which a
+	// bundle carries only as a disclosure (records[] holds just the capsule).
+	disclosures, _ := bundle["disclosures"].(map[string]interface{})
+	for _, raw := range disclosures {
+		disclosure, _ := raw.(map[string]interface{})
+		header, _ := disclosure["agent_input"].(map[string]interface{})
+		if err := refuseCallerTimedHeader(header); err != nil {
+			return err
 		}
-		if count, present := header["placed_records"]; present && !isZeroCount(count) {
-			return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " closes records placed at times the caller stated (its header carries placed_records)")
-		}
+	}
+	return nil
+}
+
+func refuseCallerTimedHeader(header map[string]interface{}) error {
+	if _, marked := header["reproduction"]; marked {
+		return InputError("countersign request refuses this bundle: it comes from a reproduced scratch book (a record header carries reproduction), whose times were given by the caller")
+	}
+	if _, placed := header["placement"]; placed {
+		return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " was placed at a time the caller stated (its header carries placement), not read from a clock")
+	}
+	if count, present := header["placed_records"]; present && !isZeroCount(count) {
+		return InputError("countersign request refuses this bundle: " + describeHeaderRecord(header) + " closes records placed at times the caller stated (its header carries placed_records)")
 	}
 	return nil
 }
@@ -719,6 +736,11 @@ func countersignCommands() *cobra.Command {
 			if writePath == "" {
 				return InputError("--out is required when building a fresh bundle (no existing --bundle file to update)")
 			}
+		}
+		// Before the disclosures refusal below, so a bundle that discloses a
+		// placed record names that reason, not only the disclosure.
+		if err := refuseCallerTimedBundle(bundle); err != nil {
+			return err
 		}
 		if _, present := bundle["disclosures"]; present {
 			return InputError("countersign request refuses a bundle carrying disclosures; only a withheld (payloads none) bundle may be submitted")

@@ -243,6 +243,73 @@ func TestCountersignRequestRefusesCallerTimedHeaders(t *testing.T) {
 	}
 }
 
+// TestCountersignRefusesDisclosedPlacedHeaders: a book-sealed record's header
+// is the capsule's agent input, carried in the bundle only as a disclosure.
+// The evidencebook-produced fixture (evidencebook#1325 head 2c804678) is a
+// daily Close with placed_records 4 whose placed records are not in the
+// bundle; it is refused, and the same bundle with the count removed passes
+// this guard. A disclosed placement member is refused the same way.
+func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
+	load := func(t *testing.T) (map[string]interface{}, map[string]interface{}) {
+		raw, err := os.ReadFile(filepath.Join("testdata", "countersign", "eb-1325-placed-close-bundle.json"))
+		require.NoError(t, err)
+		bundle, err := DecodeBundleJSON(raw)
+		require.NoError(t, err)
+		disclosures, ok := bundle["disclosures"].(map[string]interface{})
+		require.True(t, ok)
+		require.Len(t, disclosures, 1)
+		for _, d := range disclosures {
+			input, ok := d.(map[string]interface{})["agent_input"].(map[string]interface{})
+			require.True(t, ok)
+			return bundle, input
+		}
+		return nil, nil
+	}
+
+	t.Run("close over placed records", func(t *testing.T) {
+		bundle, input := load(t)
+		require.Equal(t, "close", input["record_type"])
+		err := refuseCallerTimedBundle(bundle)
+		require.ErrorContains(t, err, "close record (effects/case/urn:tau2:airline:gpt-4.1:task-1:trial-0#8) closes records placed")
+		assert.ErrorIs(t, err, ErrInput)
+	})
+	t.Run("count removed passes the guard", func(t *testing.T) {
+		bundle, input := load(t)
+		delete(input, "placed_records")
+		require.NoError(t, refuseCallerTimedBundle(bundle))
+	})
+	t.Run("disclosed placement", func(t *testing.T) {
+		bundle, input := load(t)
+		delete(input, "placed_records")
+		input["placement"] = map[string]interface{}{"clock": "stated", "time_rung": "self_attested", "actual_commit_at": "2026-12-06T08:37:07Z"}
+		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "was placed at a time the caller stated")
+	})
+}
+
+// TestCountersignRequestCommandRefusesPlacedCloseBundle runs the real
+// `countersign request` command on the evidencebook-produced placed Close
+// fixture: it exits with the input-error code naming the placed records (not
+// the generic disclosures refusal), before any request is made (the service
+// host is unresolvable, so a send would fail differently) and leaves the
+// bundle file's bytes unchanged.
+func TestCountersignRequestCommandRefusesPlacedCloseBundle(t *testing.T) {
+	profile, _ := profileFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	require.NoError(t, SaveProfile(profile, false))
+	raw, err := os.ReadFile(filepath.Join("testdata", "countersign", "eb-1325-placed-close-bundle.json"))
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+
+	_, err = invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", "https://countersign.invalid/", "--window", "30d", "--bundle", path)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, ExitCode(ErrInput), ExitCode(err))
+	assert.ErrorContains(t, err, "closes records placed at times the caller stated")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, raw, after)
+}
+
 // TestIsZeroCount: only the number 0 (either decoded form) is a zero count.
 func TestIsZeroCount(t *testing.T) {
 	assert.True(t, isZeroCount(json.Number("0")))
