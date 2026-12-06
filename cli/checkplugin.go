@@ -509,7 +509,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 			return e
 		}
 		var obj map[string]any
-		if e = DecodeJSONAs("--context", ctxBytes, &obj); e != nil || len(ctxBytes) > checkMaxContext {
+		if e = DecodeJSONAs("--context", ctxBytes, &obj); e != nil || obj == nil || len(ctxBytes) > checkMaxContext {
 			return InputError("--context must be one JSON object file of at most 64 KiB")
 		}
 	}
@@ -604,7 +604,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 		}
 		// Nothing runs unless the answer is sealed and appended first.
 		answerID, e := checker.SealAnswer(c.Context(), actionDigest, out)
-		if e != nil {
+		if e != nil && !errors.Is(e, errCheckReadBack) { // a read back failure: appended all the same
 			return e
 		}
 		result.AnswerCapsuleID, result.Decision, result.Failure = answerID, out.Decision, out.Failure
@@ -660,7 +660,7 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 		record["exit_status"] = *result.ExitStatus
 	}
 	pub, req, e := checker.SealActionRecord(c.Context(), actionDigest, record)
-	if e != nil && pub.CapsuleID != "" && !errors.Is(e, ErrCheckSigner) {
+	if errors.Is(e, errCheckReadBack) {
 		e = nil // appended; only the read back that checks the signer failed
 	}
 	if e != nil {

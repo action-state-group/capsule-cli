@@ -71,6 +71,11 @@ type CheckLog interface {
 	Claim(ctx context.Context, rec artifact.Record) (claimID string, inserted bool, err error)
 }
 
+// errCheckReadBack marks a capsule the log appended but whose read back, to
+// check the signer, failed: the capsule is in the log (the Publication's
+// CapsuleID is set) but was not verified.
+var errCheckReadBack = errors.New("read back the sealed capsule")
+
 // Checker runs a pinned check plugin and seals its capsules into Log.
 type Checker struct {
 	Log CheckLog
@@ -147,6 +152,9 @@ func (c Checker) request(kind, digest string, payload map[string]any, idPrefix .
 		return Request{}, InputError("the action digest must be the 64 hex characters CheckActionDigest returns")
 	}
 	payload = maps.Clone(payload)
+	if payload == nil {
+		payload = map[string]any{}
+	}
 	payload["kind"] = kind
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -205,6 +213,9 @@ func (c Checker) SealAnswer(ctx context.Context, actionDigest string, out CheckO
 	req.AgentOutput = agentOutput
 	pub, err := c.publish(ctx, req)
 	if err != nil {
+		if errors.Is(err, errCheckReadBack) {
+			return pub.CapsuleID, err // appended, signer unchecked: the caller treats it as not sealed
+		}
 		return "", err
 	}
 	return pub.CapsuleID, nil
@@ -223,7 +234,7 @@ func (c Checker) publish(ctx context.Context, req Request) (Publication, error) 
 		// The capsule is appended (pub.CapsuleID is set) but its signer could
 		// not be checked: a caller whose action already ran completes with
 		// FindActionRecord, not by sealing a second record.
-		return pub, fmt.Errorf("read back the sealed capsule: %w", err)
+		return pub, fmt.Errorf("%w: %w", errCheckReadBack, err)
 	}
 	if _, err := artifact.Verify(rec, []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}); err != nil {
 		return pub, fmt.Errorf("%w: %v", ErrCheckSigner, err)
@@ -268,12 +279,15 @@ func (c Checker) PublishFrozen(ctx context.Context, req Request) (Publication, e
 // completion looks here first so it never seals a second record. A record
 // that says approval_spent is not the action's record.
 func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAnswerCapsuleID string) (id string, found bool, err error) {
-	pub := []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}
-	err = checkScan(ctx, c.Log, func(rid string, rec artifact.Record, m map[string]any) bool {
-		if _, verr := artifact.Verify(rec, pub); verr != nil {
-			return false // not sealed under the checker's key: not its record
+	own := []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}
+	err = checkScan(ctx, c.Log, func(rid string, rec artifact.Record, _ map[string]any) bool {
+		// Only a record signed by Key whose payload is the original the
+		// signature commits to is the checker's record.
+		m, verr := verifiedPayload(rec, own)
+		if verr != nil {
+			return false
 		}
-		if m == nil || m["kind"] != checkRecordKind || m["check"] != "answered" || m["answer_capsule_id"] != answerCapsuleID {
+		if m["kind"] != checkRecordKind || m["check"] != "answered" || m["answer_capsule_id"] != answerCapsuleID {
 			return false
 		}
 		human, _ := m["human_answer_capsule_id"].(string)

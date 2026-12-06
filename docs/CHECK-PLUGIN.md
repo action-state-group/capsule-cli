@@ -179,9 +179,13 @@ checker := cli.Checker{
 }
 digest := cli.CheckActionDigest(name, payloadDigest, argv, program, cwd, contextBytes)
 out, err := checker.Run(ctx, cli.CheckInput{ /* action, identity, context */ })
-if err != nil { /* the input broke the contract: nothing ran */ }
+if err != nil {
+    return err // the input broke the contract: nothing ran
+}
 answerID, err := checker.SealAnswer(ctx, digest, out)
-if err != nil { /* not sealed: do not run the action */ }
+if err != nil {
+    return err // not sealed: do not run the action
+}
 if out.Decision == cli.DecisionAllow {
     // run the action, then seal its record (SealActionRecord)
 }

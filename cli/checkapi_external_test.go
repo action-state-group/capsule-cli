@@ -725,3 +725,32 @@ func TestCheckAPIReadBackFailureLeavesTheRecordFindable(t *testing.T) {
 	assert.True(t, found)
 	assert.Equal(t, pub.CapsuleID, id)
 }
+
+func TestCheckAPINilActionRecordDoesNotPanic(t *testing.T) {
+	r := newRig(t, printing(allowJSON))
+	req, err := r.checker.ActionRecordRequest(r.digest("send"), nil)
+	require.NoError(t, err)
+	assert.Contains(t, string(req.Payload), "check-action-record/v0")
+	_, _, err = r.checker.SealActionRecord(t.Context(), r.digest("send"), nil)
+	require.NoError(t, err)
+}
+
+func TestCheckAPIFindActionRecordIgnoresAnUnboundPayload(t *testing.T) {
+	r := newRig(t, printing(askJSON))
+	answerID, digest, approval := r.askAndApprove()
+	// A capsule signed by Key that commits to no payload, carrying an
+	// attachment named payload whose fields match the record being looked for.
+	forged, err := cli.Seal(cli.Request{
+		Version: "capsule-seal-request/v1",
+		Capsule: emit.Input{ActionID: "forged:" + digest[:16], ActionType: emit.ActionTypeFYI, Operator: "op", Developer: "dev", Timestamp: time.Now().UTC()},
+	}, r.checker.Key)
+	require.NoError(t, err)
+	body, _ := json.Marshal(map[string]any{"kind": "check-action-record/v0", "check": "answered", "answer_capsule_id": answerID, "human_answer_capsule_id": approval.CapsuleID, "ran": true})
+	forged.Artifacts = append(forged.Artifacts, artifact.Artifact{Name: "payload", State: artifact.Present, Content: body})
+	r.log.mu.Lock()
+	r.log.put(forged)
+	r.log.mu.Unlock()
+	_, found, err := r.checker.FindActionRecord(t.Context(), answerID, approval.CapsuleID)
+	require.NoError(t, err)
+	assert.False(t, found, "an unbound attachment is not a record")
+}
