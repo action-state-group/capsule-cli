@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -327,19 +329,51 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 		}
 	}
 	// A book-sealed record's header is the capsule's agent input, which a
-	// bundle carries only as a disclosure (records[] holds just the capsule).
+	// bundle carries outside records[]: as a disclosure, or as an opt-in
+	// original in the input-originals extension (base64url JSON bytes).
 	disclosures, _ := bundle["disclosures"].(map[string]interface{})
-	for _, raw := range disclosures {
-		disclosure, _ := raw.(map[string]interface{})
+	for _, id := range sortedKeys(disclosures) {
+		disclosure, _ := disclosures[id].(map[string]interface{})
 		header, _ := disclosure["agent_input"].(map[string]interface{})
-		if !looksLikeRecordHeader(header) {
+		if err := refuseDisclosedHeader(header); err != nil {
+			return err
+		}
+	}
+	extensions, _ := bundle["extensions"].(map[string]interface{})
+	originals, _ := extensions[InputOriginalsExtension].(map[string]interface{})
+	for _, id := range sortedKeys(originals) {
+		encoded, _ := originals[id].(string)
+		decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+		if err != nil {
 			continue
 		}
-		if err := refuseCallerTimedHeader(header); err != nil {
+		header, err := DecodeBundleJSON(decoded)
+		if err != nil {
+			continue
+		}
+		if err := refuseDisclosedHeader(header); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// refuseDisclosedHeader applies the header check to a disclosed agent input
+// only when it is an Evidence Record header.
+func refuseDisclosedHeader(header map[string]interface{}) error {
+	if !looksLikeRecordHeader(header) {
+		return nil
+	}
+	return refuseCallerTimedHeader(header)
+}
+
+func sortedKeys(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func refuseCallerTimedHeader(header map[string]interface{}) error {

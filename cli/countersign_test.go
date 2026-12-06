@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -293,6 +294,23 @@ func TestCountersignRefusesDisclosedPlacedHeaders(t *testing.T) {
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "\x1b")
 		assert.NotContains(t, err.Error(), "\n")
+	})
+	t.Run("header carried only in the input-originals extension", func(t *testing.T) {
+		bundle, input := load(t)
+		original, err := json.Marshal(input)
+		require.NoError(t, err)
+		delete(bundle, "disclosures")
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(original),
+		}}
+		require.ErrorContains(t, refuseCallerTimedBundle(bundle), "closes records placed")
+		delete(input, "placed_records")
+		clean, err := json.Marshal(input)
+		require.NoError(t, err)
+		bundle["extensions"] = map[string]interface{}{InputOriginalsExtension: map[string]interface{}{
+			"062c91035526fffe127434b6b8130948953d78bc8a8bfbb433c8d8fa4c76afb2": base64.RawURLEncoding.EncodeToString(clean),
+		}}
+		require.NoError(t, refuseCallerTimedBundle(bundle))
 	})
 	t.Run("disclosed placement", func(t *testing.T) {
 		bundle, input := load(t)
