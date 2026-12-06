@@ -17,7 +17,10 @@ agent ──> capsulectl record action --name NAME -- COMMAND
 
 `record` is the existing record verb group beside `publish`; it adds no new
 top-level verb. Only commands run through `record action` are governed. Verbs that
-seal records on their own (`publish`) are not gated by it.
+seal records on their own (`publish`) are not gated by it. `record action` and
+`record answer` need a profile whose log the core keeps; a profile whose log a plugin
+keeps is refused with that message, and the plugin's own verbs are gated by that
+plugin routing its checker through this contract.
 
 ## Configuring a plugin
 
@@ -48,17 +51,19 @@ vectors in [schemas/check-plugin-vectors](../schemas/check-plugin-vectors)):
 
 ```json
 {"schema":"check-plugin-input/v0",
- "action":{"name":"send-payment","payload_digest":"sha256:<64 hex>","payload":{"...":"only with send_payload"}},
+ "action":{"name":"send-payment","payload_digest":"sha256:<64 hex>","argv_digest":"sha256:<64 hex>","payload":{"...":"only with send_payload"}},
  "identity":{"operator":"alice","developer":"acme-agent-team"},
  "context":{"profile":"work","task":"free JSON object from the caller"}}
 ```
 
 `payload_digest` is the SHA-256 of the `--payload` file's bytes (of nothing when
-there is none). The core sends no environment beyond `PATH` and `HOME`.
+there is none); `argv_digest` is the SHA-256 of the JSON array of the command's argv.
+The plugin judges this declared action. The core binds the action digest (below) to
+what it then runs but does not sandbox the command. The core sends no environment beyond `PATH` and `HOME`.
 
 ## Output: `check-plugin-result/v0`
 
-Exactly one JSON object on stdout, exit status 0 ([schema](../schemas/check-plugin-result-v0.json)):
+Exactly one JSON object on stdout, exit status 0, with `reasons` always present as an array (empty only for `allow`) ([schema](../schemas/check-plugin-result-v0.json)):
 
 ```json
 {"schema":"check-plugin-result/v0",
@@ -76,11 +81,16 @@ other member, a second JSON value or another decision is not a conforming answer
 
 | Answer | The action | Exit | Recorded |
 |---|---|---|---|
-| `allow` | runs | the command's own | answer capsule, then action record (`ran: true`, exit status) |
+| `allow` | runs | 0, or 1 if the command failed | answer capsule, then action record (`ran: true`, exit status) |
 | `refuse` | does not run | 8 | answer capsule, action record (`ran: false`) |
 | `ask_human` | does not run until a person answers | 7 | answer capsule, action record (`ran: false`) |
 | plugin cannot answer | does not run | 8 | answer capsule with the failure class and the digest of the raw output, action record |
-| no check plugin pinned | runs | the command's own | action record says `check: none_configured` |
+| no check plugin pinned | runs | 0, or 1 if the command failed | action record says `check: none_configured` |
+
+The command's own exit status is never the CLI's exit status: a non-zero child
+exits 1, and its exact status (or the signal that ended it) is in the JSON result and
+the action record, so 4, 7 and 8 always mean pending, held and refused. A command that
+cannot be started is recorded with `ran: false` and a `start_error`.
 
 A plugin that cannot answer is any of: the pinned executable missing, untrusted
 or changed (`unavailable`); no answer within the timeout (`timeout`); a non-zero
@@ -106,8 +116,10 @@ payload whose `kind` names them:
   answer, an exact digest binding), `human_answer_capsule_id` when a person's
   answer released it, `ran`, `decision` and `exit_status`.
 
-`action_digest` is the SHA-256 of the action's name, payload digest, exact argv
-and context digest, so an approval binds to the action as it runs.
+`action_digest` is the SHA-256 of the action's name, payload digest, exact argv, the
+program path it resolves to, the working directory and the context digest, so an
+approval binds to the action as it runs. The conforming answer's bytes are also bound
+as the capsule's `agent_output` (an original-bound attachment).
 
 ## `ask_human`
 
@@ -123,8 +135,14 @@ capsulectl record action --profile agent --name NAME --approval approval.json --
 The rerun does not ask the plugin again. It runs only if the approval file is
 signed by a key in the pin's `approver_keys` (never the agent's own key unless a
 deployment pins it), answers an `ask_human` answer capsule of this profile's log
-for the same `action_digest`, and no earlier action record cites it: an approval is
-single use. With no `approver_keys` pinned, nothing can be approved. A `--refuse`
+for the same `action_digest`, that answer is an entry of this profile's own log, and
+no earlier action record ran on a person's answer to it. Both the approval and the
+answer must be signed capsules whose payload is the original the signature commits to
+(an unbound attachment is refused). The answer is claimed once, before the command
+starts, by an exclusive file beside the profiles (`check-claims/`): two runs on one
+machine cannot both start, and a run that crashed after claiming leaves the answer
+spent, so a new check answer is needed. The claim is local to the machine; the log
+scan covers other machines that share the log once their records are in it. With no `approver_keys` pinned, nothing can be approved. A `--refuse`
 answer ends the request and is recorded the same way.
 
 ## Writing a plugin

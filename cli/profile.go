@@ -423,6 +423,12 @@ func (p Profile) validate() error {
 			return InputError("rules_checker definition_digests must each be 64 lowercase hex characters: edit the profile file to correct them")
 		}
 	}
+	if pr := p.RulesChecker.Protocol; pr != "" && pr != CheckProtocol {
+		return InputError("rules_checker protocol must be " + CheckProtocol + " or left out, not " + pr + ": edit the profile file")
+	}
+	if _, e := ParseKeys(p.RulesChecker.ApproverKeys); e != nil {
+		return InputError("rules_checker approver_keys must be 32-byte Ed25519 public keys in hex: edit the profile file")
+	}
 	if k := p.RulesChecker.Kind; k != "" && !slices.Contains(RulesKinds, k) {
 		return InputError("rules_checker kind must be one of " + strings.Join(RulesKinds, ", ") + ", not " + k + ": edit the profile file")
 	}

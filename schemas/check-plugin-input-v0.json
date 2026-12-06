@@ -10,10 +10,11 @@
     "action": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "payload_digest"],
+      "required": ["name", "payload_digest", "argv_digest"],
       "properties": {
         "name": {"type": "string", "minLength": 1},
         "payload_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "argv_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "SHA-256 of the JSON array of the command's argv."},
         "payload": {"description": "Present only when the pin sets send_payload."}
       }
     },

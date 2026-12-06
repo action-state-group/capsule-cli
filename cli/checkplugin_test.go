@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -388,6 +390,21 @@ func TestRecordActionSealFailures(t *testing.T) {
 		require.ErrorIs(t, err, ErrPending, out)
 		assert.Equal(t, 1, rig.ran(t))
 		assert.Contains(t, out, "capsulectl publish --request")
+		// Finishing the printed request records the action without running it again.
+		require.NoError(t, os.Chmod(rig.store, 0o700))
+		require.NoError(t, filepath.WalkDir(rig.store, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				return os.Chmod(p, 0o600)
+			}
+			return err
+		}))
+		_, frozen, ok := strings.Cut(out, "request:\n")
+		require.True(t, ok)
+		frozenPath := filepath.Join(t.TempDir(), "frozen.json")
+		require.NoError(t, os.WriteFile(frozenPath, []byte(strings.TrimSpace(frozen)), 0o600))
+		_, err = invoke(t, "", "publish", "--profile", "agent", "--request", frozenPath)
+		require.NoError(t, err)
+		assert.Equal(t, 1, rig.ran(t), "completing the record ran nothing")
 	})
 }
 
@@ -448,4 +465,155 @@ func TestCheckPluginBaseSkillCarriesTheOneLine(t *testing.T) {
 	}
 	_, err := os.Stat("../examples/check-allowlist/SKILL.md")
 	assert.NoError(t, err, "the example plugin ships its own skill")
+}
+
+func TestRecordActionNonconformingAllowsDoNotRun(t *testing.T) {
+	for name, answer := range map[string]string{
+		"no reasons member": `{"schema":"check-plugin-result/v0","decision":"allow","plugin":{"name":"p","version":"1"}}`,
+		"null reasons":      `{"schema":"check-plugin-result/v0","decision":"allow","reasons":null,"plugin":{"name":"p","version":"1"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rig := newCheckRig(t, nil)
+			bin := rig.plugin(t, "checker", "cat >/dev/null; echo '"+answer+"'\n")
+			path := filepath.Join(t.TempDir(), "pin.json")
+			require.NoError(t, os.WriteFile(path, []byte(pinFor(bin)(rig)), 0o600))
+			_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", path)
+			require.NoError(t, err)
+			result, err := rig.act(t)
+			require.ErrorIs(t, err, ErrRefused)
+			assert.Equal(t, 0, rig.ran(t))
+			assert.Equal(t, checkNonconforming, result["failure"])
+		})
+	}
+}
+
+// The plugin reads the payload digest and the argv digest by default, and the
+// payload itself only when the pin opts in.
+func TestRecordActionPluginInputDefaultsToDigestsAndOptsInToPayload(t *testing.T) {
+	for _, optIn := range []bool{false, true} {
+		rig := newCheckRig(t, nil)
+		seen := filepath.Join(t.TempDir(), "stdin.json")
+		bin := rig.plugin(t, "checker", "cat > "+seen+"; echo '"+allowAnswer+"'\n")
+		b, _ := json.Marshal(map[string]any{"command": []string{bin}, "protocol": CheckProtocol, "send_payload": optIn})
+		path := filepath.Join(t.TempDir(), "pin.json")
+		require.NoError(t, os.WriteFile(path, b, 0o600))
+		_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", path)
+		require.NoError(t, err)
+		payload := filepath.Join(t.TempDir(), "payload.json")
+		require.NoError(t, os.WriteFile(payload, []byte(`{"amount":"12"}`), 0o600))
+		_, err = rig.act(t, "--payload", payload)
+		require.NoError(t, err)
+		raw, err := os.ReadFile(seen)
+		require.NoError(t, err)
+		var in CheckInput
+		require.NoError(t, DecodeJSON(raw, &in))
+		assert.Equal(t, CheckInputSchema, in.Schema)
+		assert.Equal(t, "sha256:"+checkSHA256Hex([]byte(`{"amount":"12"}`)), in.Action.PayloadDigest)
+		assert.Regexp(t, `^sha256:[0-9a-f]{64}$`, in.Action.ArgvDigest)
+		if optIn {
+			assert.JSONEq(t, `{"amount":"12"}`, string(in.Action.Payload))
+		} else {
+			assert.Empty(t, in.Action.Payload, "the payload stays off the plugin's stdin unless the pin opts in")
+		}
+	}
+}
+
+func TestRecordActionBindsThePluginsAnswerBytes(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	bin := rig.plugin(t, "checker", "cat >/dev/null; printf '%s' '"+allowAnswer+"   \n'\n")
+	path := filepath.Join(t.TempDir(), "pin.json")
+	require.NoError(t, os.WriteFile(path, []byte(pinFor(bin)(rig)), 0o600))
+	_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", path)
+	require.NoError(t, err)
+	result, err := rig.act(t)
+	require.NoError(t, err)
+	out := filepath.Join(t.TempDir(), "rec.json")
+	_, err = invoke(t, "", "get", "--profile", "agent", "--capsule-id", result["answer_capsule_id"].(string), "--raw", "--output", out)
+	require.NoError(t, err)
+	rec, err := readRecord(out)
+	require.NoError(t, err)
+	p, _ := LoadProfile("agent")
+	keys, _ := ParseKeys(p.TrustedKeys)
+	checks, err := artifact.Verify(rec, keys)
+	require.NoError(t, err)
+	assert.True(t, checks["agent_output"].Bound && checks["agent_output"].Verified, "the plugin's answer is an original-bound agent_output")
+}
+
+func TestRecordActionStartFailureIsNotRecordedAsRan(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	broken := writeLauncher(t, t.TempDir(), "broken", "#!/nonexistent/interpreter\n", 0o755)
+	out, err := invoke(t, "", "record", "action", "--profile", "agent", "--name", "send", "--", broken)
+	require.Error(t, err, out)
+	assert.Equal(t, 1, ExitCode(err))
+	assert.Contains(t, out, "could not be started")
+	assert.Equal(t, 0, rig.ran(t))
+}
+
+// A child's own exit status never reads as one of the core's states.
+func TestRecordActionChildExitStatusStaysApart(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	for _, code := range []int{4, 7, 8} {
+		out, err := invoke(t, "", "record", "action", "--profile", "agent", "--name", "send", "--", "sh", "-c", "exit "+strconv.Itoa(code))
+		require.Error(t, err, out)
+		assert.Equal(t, 1, ExitCode(err), "child exit %d", code)
+		assert.Contains(t, out, `"exit_status":`+strconv.Itoa(code))
+	}
+	_ = rig
+}
+
+func TestRecordActionApprovalWithoutACheckPluginIsRefused(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	out, err := invoke(t, "", "record", "action", "--profile", "agent", "--name", "send", "--approval", "nope.json", "--", "sh", "-c", "printf x >> "+rig.counter)
+	require.ErrorIs(t, err, ErrInput, out)
+	assert.Equal(t, 0, rig.ran(t))
+}
+
+// An approval is refused when its payload is an unbound attachment, when the
+// answer was never an entry of this log, and when its one-time claim is spent.
+func TestRecordActionApprovalGuards(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	ask := `cat >/dev/null; echo '{"schema":"check-plugin-result/v0","decision":"ask_human","reasons":[{"code":"big","text":"x"}],"plugin":{"name":"sh","version":"1"}}'` + "\n"
+	bin := rig.plugin(t, "checker", ask)
+	b, _ := json.Marshal(map[string]any{"command": []string{bin}, "protocol": CheckProtocol, "approver_keys": []string{rig.approverPub}})
+	path := filepath.Join(t.TempDir(), "pin.json")
+	require.NoError(t, os.WriteFile(path, b, 0o600))
+	_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", path)
+	require.NoError(t, err)
+	result, err := rig.act(t)
+	require.ErrorIs(t, err, ErrPaused)
+	answerID := result["answer_capsule_id"].(string)
+
+	agent, err := LoadProfile("agent")
+	require.NoError(t, err)
+	person, _ := newJSONLProfile(t, "person", agent.TrustedKeys...)
+	person.Signing.Value = hex.EncodeToString(rig.approverKey.Seed())
+	person.TrustedKeys = append(person.TrustedKeys, rig.approverPub)
+	require.NoError(t, SaveProfile(person, true))
+	answerFile := filepath.Join(t.TempDir(), "answer.json")
+	_, err = invoke(t, "", "get", "--profile", "agent", "--capsule-id", answerID, "--raw", "--output", answerFile)
+	require.NoError(t, err)
+	approval := filepath.Join(t.TempDir(), "approval.json")
+	_, err = invoke(t, "", "record", "answer", "--profile", "person", "--check", answerFile, "--allow", "--reason", "ok", "--out", approval)
+	require.NoError(t, err)
+
+	// Unbound payload: strip the binding from the attachment.
+	rec, err := readRecord(approval)
+	require.NoError(t, err)
+	for i := range rec.Artifacts {
+		if rec.Artifacts[i].Name == "payload" {
+			rec.Artifacts[i].Binding = ""
+		}
+	}
+	raw, _ := json.Marshal(rec)
+	unbound := filepath.Join(t.TempDir(), "unbound.json")
+	require.NoError(t, os.WriteFile(unbound, raw, 0o600))
+	_, err = rig.act(t, "--approval", unbound)
+	require.Error(t, err)
+	assert.Equal(t, 0, rig.ran(t))
+
+	// A spent one-time claim (a run that crashed after claiming) refuses the answer.
+	require.NoError(t, claimAnswer(answerID))
+	_, err = rig.act(t, "--approval", approval)
+	require.Error(t, err)
+	assert.Equal(t, 0, rig.ran(t))
 }
