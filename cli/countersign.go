@@ -270,7 +270,7 @@ func (r refuseRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	// Nothing in a refused redirect's body is used.
 	_ = resp.Body.Close()
-	return nil, InputError(fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed: the signed submission goes only to the --service URL. Confirm the service's address with its operator, then pass that HTTPS URL as --service", resp.StatusCode))
+	return nil, InputError(fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed: the --service URL received the signed submission, and it was sent nowhere else. Confirm the service's address with its operator, then pass that HTTPS URL as --service", resp.StatusCode))
 }
 
 // postJSON POSTs a JSON body and decodes a JSON response, rejecting unknown

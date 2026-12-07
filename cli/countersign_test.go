@@ -1621,6 +1621,7 @@ func TestCountersignRequestRefusesRedirects(t *testing.T) {
 			assert.Equal(t, 2, ExitCode(err))
 			shown := SafeError(err)
 			assert.Contains(t, shown, fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed", tc.status))
+			assert.Contains(t, shown, "the --service URL received the signed submission, and it was sent nowhere else")
 			if tc.location != "" {
 				assert.NotContains(t, shown, tc.location)
 			}
