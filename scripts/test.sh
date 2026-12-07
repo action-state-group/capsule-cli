@@ -19,6 +19,20 @@ fi
 shard_index=${BASH_REMATCH[1]}
 shard_count=${BASH_REMATCH[2]}
 
+# `--packages ./a ./b`, last on the command line, runs only those packages
+# (the light check, scripts/check.sh --light). An argument, not a variable, so
+# nothing inherited narrows the complete suite.
+packages=(./...)
+if [[ "${1:-}" == --packages ]]; then
+  shift
+  if (($# == 0 || shard_count > 1)); then
+    printf '%s\n' '--packages needs at least one package, and no shard.' >&2
+    exit 1
+  fi
+  packages=("$@")
+  set --
+fi
+
 # The page tests open their pages in Chrome (CAPSULECTL_CHROME), and the
 # Go/Python agreement tests run the Python verifiers pinned in
 # scripts/python-verifiers.txt (CAPSULECTL_TEST_PYTHON). Both belong to the
@@ -79,7 +93,7 @@ if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
   export CAPSULE_CLI_TEST_MYSQL_PORT
 fi
 
-# Arguments are passed to go test. Two passes: every case under the race
+# Other arguments are passed to go test. Two passes: every case under the race
 # detector, then every case without it.
 #
 # CI runs the passes as separate jobs and splits the race pass across several:
@@ -135,10 +149,10 @@ printf 'Running all tests, including MySQL integration, on loopback port %s\n' "
 status=0
 for m in "${modules[@]}"; do
   if [[ "$pass" != plain ]]; then
-    (cd "$m" && timed "race $shard ($m)" ${@+"$@"} ${run[@]+"${run[@]}"} -race -count=1 -timeout=15m ./...) || status=$?
+    (cd "$m" && timed "race $shard ($m)" ${@+"$@"} ${run[@]+"${run[@]}"} -race -count=1 -timeout=15m "${packages[@]}") || status=$?
   fi
   if [[ "$pass" != race ]]; then
-    (cd "$m" && timed "plain $shard ($m)" ${@+"$@"} ${run[@]+"${run[@]}"} -count=1 -timeout=10m ./...) || status=$?
+    (cd "$m" && timed "plain $shard ($m)" ${@+"$@"} ${run[@]+"${run[@]}"} -count=1 -timeout=10m "${packages[@]}") || status=$?
   fi
 done
 exit "$status"
