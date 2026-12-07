@@ -42,20 +42,26 @@ selected=""
 while IFS= read -r path; do
   case "$path" in
   go.mod | go.sum)
-    # shellcheck disable=SC2001 # a prefix on every line
-    selected=$(sed "s|^$module/|./|" <<<"$listed")
+    selected=$(sed -e "s|^$module\$|.|" -e "s|^$module/|./|" <<<"$listed")
     break
     ;;
   esac
+  [[ -n "$path" ]] || continue
   dir=$path
+  found=""
   while [[ "$dir" == */* ]]; do
     dir=${dir%/*}
     if grep -qxF -- "$module/$dir" <<<"$listed"; then
-      selected="$selected
-./$dir"
+      found=./$dir
       break
     fi
   done
+  # The root package, when there is one, holds what no directory below does.
+  if [[ -z "$found" ]] && grep -qxF -- "$module" <<<"$listed"; then
+    found=.
+  fi
+  selected="$selected
+$found"
 done <<<"$paths"
 
 LC_ALL=C sort -u <<<"$selected" | sed '/^$/d'

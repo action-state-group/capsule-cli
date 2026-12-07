@@ -65,6 +65,12 @@ g branch base
 : >"$work/repo/pkg/testdata/é.json"
 got=$(bash "$work/repo/scripts/light-packages.sh" --since base | paste -sd ' ' -)
 [[ "$got" == ./pkg ]] || fail "a non-ASCII path selected '$got', want './pkg'"
+# A package at the module root, which this repository has none of.
+printf 'package m\n' >"$work/repo/root_test.go"
+got=$(bash "$work/repo/scripts/light-packages.sh" --since base | paste -sd ' ' -)
+[[ "$got" == '. ./pkg' ]] || fail "a root package file selected '$got', want '. ./pkg'"
+got=$(echo go.mod | bash "$work/repo/scripts/light-packages.sh" | paste -sd ' ' -)
+[[ "$got" == '. ./pkg' ]] || fail "go.mod with a root package selected '$got', want '. ./pkg'"
 
 mkdir "$work/broken" "$work/fake"
 printf '#!/bin/sh\nexit 1\n' >"$work/broken/go"
