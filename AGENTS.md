@@ -21,6 +21,6 @@ This repository will contain a CLI wrapper over emit, artifact storage, and CLL.
   and `report page renders and checks itself`; the eight race shards run on pushes to main,
   the nightly and manual runs, and a red main or nightly run opens a `ci-red` issue. A pull
   request job that is skipped or missing on the final head is run locally (`make check`)
-  before merge.
+  before merge; `seal-pr-capsule` tests nothing and has no local run.
 - Before an authorized commit, format, tidy modules, run tests and vet. Use DCO
   sign-off and conventional commit messages. Never commit secrets or local plans.

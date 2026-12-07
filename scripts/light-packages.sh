@@ -9,7 +9,8 @@
 #
 # A changed path inside a package directory belongs to the deepest one holding
 # it, testdata and embedded files included. A package is selected when it, or
-# any package its tests depend on, changed. Some tests also read or build files
+# any package its tests depend on, changed. cli's tests also build three
+# commands, so a change reaching one of those selects cli. Some tests read files
 # outside their package; those are listed below. Pull requests run every case
 # of every package without the race detector, and pushes to main and the nightly
 # run every case under it, so this list only has to name what is worth finding
@@ -22,8 +23,9 @@ if [[ "${1:-}" == --since ]] && (($# == 2)); then
   # Each git call in its own assignment, so a failure stops the script instead
   # of reading as "nothing changed".
   base=$(git merge-base "$2" HEAD)
-  tracked=$(git diff --no-renames --name-only "$base")
-  untracked=$(git ls-files --others --exclude-standard)
+  # -z: git's plain output quotes a non-ASCII path, which then names no package.
+  tracked=$(git diff --no-renames --name-only -z "$base" | tr '\0' '\n')
+  untracked=$(git ls-files --others --exclude-standard -z | tr '\0' '\n')
   paths=$(printf '%s\n%s\n' "$tracked" "$untracked")
 elif (($# == 0)); then
   paths=$(cat)
@@ -39,11 +41,12 @@ if [[ -z "$listed" ]]; then
   exit 1
 fi
 
-changed=""
+changed="" # packages that changed: their dependents run too
+also=""    # packages whose tests only read a changed file
 full=false
-mark() { # package directory...
+reads() { # package directory...
   local d
-  for d in "$@"; do changed="$changed $module/$d"; done
+  for d in "$@"; do also="$also $module/$d"; done
 }
 
 while IFS= read -r path; do
@@ -58,25 +61,26 @@ while IFS= read -r path; do
   # Prose. The one test that reads all of it, the repository walk, runs in
   # every light check.
   docs/* | changelog.d/*) continue ;;
+  # The changelog tool, which the fragment checks above the tests run.
+  .github/changelog_fragments.py | .github/test_changelog_fragments.py) continue ;;
   esac
   case "$path" in
-  skills/* | schemas/* | examples/*) mark cli cmd/skillgen ;;
-  cli/testdata/presentation-manifests/*) mark presentationplugin ;;
-  settlement/testdata/*) mark cli ;;
-  cmd/capsulectl/* | cmd/capsulectl-presentation/*) mark cli presentationplugin ;;
+  skills/* | schemas/* | examples/*) reads cli cmd/skillgen ;;
+  cli/testdata/presentation-manifests/*) reads presentationplugin ;;
+  settlement/testdata/*) reads cli ;;
   esac
   dir=$(dirname "$path")
   while [[ "$dir" != . ]] && ! grep -qxF "$module/$dir" <<<"$listed"; do
     dir=$(dirname "$dir")
   done
   if [[ "$dir" != . ]]; then
-    mark "$dir"
+    changed="$changed $module/$dir"
     continue
   fi
   case "$path" in
   *.go) full=true ;; # a new or deleted package
   *.md | LICENSE | NOTICE) ;;
-  *) mark cli ;; # cli's tests read the Makefile, action.yml, scripts and workflows
+  *) reads cli ;; # cli's tests read the Makefile, action.yml, scripts and workflows
   esac
 done <<<"$paths"
 
@@ -84,11 +88,11 @@ if $full; then
   printf '%s\n' "$listed" | sed "s|^$module/|./|" | LC_ALL=C sort
   exit 0
 fi
-[[ -n "$changed" ]] || exit 0
+[[ -n "$changed$also" ]] || exit 0
 
 # Each package's own dependencies and its test binary's, in one go list.
 graph=$(go list -test -f '{{.ImportPath}}|{{join .Deps " "}}' ./...)
-awk -F'|' -v module="$module" -v listed="$(tr '\n' ' ' <<<"$listed")" -v changed="$changed" '
+awk -F'|' -v module="$module" -v listed="$(tr '\n' ' ' <<<"$listed")" -v changed="$changed" -v also="$also" '
   BEGIN {
     n = split(listed, l, " "); for (i = 1; i <= n; i++) known[l[i]] = 1
     n = split(changed, c, " "); for (i = 1; i <= n; i++) hit[c[i]] = 1
@@ -99,5 +103,12 @@ awk -F'|' -v module="$module" -v listed="$(tr '\n' ' ' <<<"$listed")" -v changed
     if (name in hit) sel[name] = 1
     n = split($2, d, " "); for (i = 1; i <= n; i++) if (d[i] in hit) sel[name] = 1
   }
-  END { for (p in sel) print "./" substr(p, length(module) + 2) }
+  END {
+    # The commands cli tests build (binary_words, presentation_plugin and
+    # checkplugin tests).
+    if (sel[module "/cmd/capsulectl"] || sel[module "/cmd/capsulectl-presentation"] || sel[module "/examples/check-allowlist"])
+      sel[module "/cli"] = 1
+    n = split(also, a, " "); for (i = 1; i <= n; i++) if (a[i] in known) sel[a[i]] = 1
+    for (p in sel) if (sel[p]) print "./" substr(p, length(module) + 2)
+  }
 ' <<<"$graph" | LC_ALL=C sort

@@ -31,18 +31,21 @@ expect scripts/test.sh "$all"
 expect gone/gone.go "$all"
 # A package and everything whose tests depend on it.
 expect cmd/skillgen/main_test.go ./cmd/skillgen
-expect presentationplugin/assets/builtin/x.json './cmd/capsulectl-presentation ./presentationplugin'
+# cli's tests build the commands, so what reaches one reaches cli.
+expect presentationplugin/assets/builtin/x.json './cli ./cmd/capsulectl-presentation ./presentationplugin'
+expect cmd/capsulectl/main.go './cli ./cmd/capsulectl'
+expect examples/check-allowlist/main.go './cli ./cmd/skillgen ./examples/check-allowlist'
 cli_users='./cli ./cmd/capsulectl ./cmd/capsulectl-presentation ./presentationplugin'
 expect cli/testdata/countersign-v1.json "$cli_users"
 expect settlement/testdata/vectors/cases.json "$cli_users ./settlement"
-# Files tests read or build from outside their package.
-with_skillgen='./cli ./cmd/capsulectl ./cmd/capsulectl-presentation ./cmd/skillgen ./presentationplugin'
-expect schemas/skill-spec-v0.json "$with_skillgen"
-expect skills/capsulectl/SKILL.md "$with_skillgen"
-expect Makefile "$cli_users"
-expect .github/workflows/release.yml "$cli_users"
+# Files tests read from outside their package.
+expect schemas/skill-spec-v0.json './cli ./cmd/skillgen'
+expect skills/capsulectl/SKILL.md './cli ./cmd/skillgen'
+expect Makefile ./cli
+expect .github/workflows/release.yml ./cli
 # Prose reaches no package.
 expect 'README.md CONTRIBUTING.md docs/design/x.md changelog.d/x.md' ''
+expect .github/changelog_fragments.py ''
 
 # The walk test the light check always runs still has that name: `go test -run`
 # passes when nothing matches.
@@ -61,6 +64,18 @@ g commit -q --allow-empty -m two
 if bash "$work/repo/scripts/light-packages.sh" --since other >/dev/null 2>&1; then
   fail "no common ancestor must fail"
 fi
+# A non-ASCII path, which git quotes unless asked not to, still finds its
+# package.
+mkdir -p "$work/repo/pkg/testdata"
+printf 'module example.test/m\n\ngo 1.22\n' >"$work/repo/go.mod"
+printf 'package pkg\n' >"$work/repo/pkg/pkg.go"
+g add go.mod pkg scripts
+g commit -q -m three
+g branch base
+: >"$work/repo/pkg/testdata/é.json"
+got=$(bash "$work/repo/scripts/light-packages.sh" --since base | paste -sd ' ' -)
+[[ "$got" == ./pkg ]] || fail "a non-ASCII path selected '$got', want './pkg'"
+
 mkdir "$work/broken" "$work/fake"
 printf '#!/bin/sh\nexit 1\n' >"$work/broken/go"
 chmod +x "$work/broken/go"
