@@ -1,0 +1,1 @@
+- Docs: the capsulectl skill reference and README now say which successful commands print something other than a result object and list exit codes 0 to 8; the skill reference no longer names a `StoreID` field that `profile show` does not print (#740).
