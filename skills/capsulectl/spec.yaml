@@ -166,8 +166,9 @@ verbs:
       commitment; go on only when the verdict is VERIFIED. Keep --offline:
       without it the command sends a request to the party. Even with
       --offline it can write on this machine: the first time it verifies an
-      unwitnessed party it saves that party's checkpoint, and later runs are
-      checked against it.
+      unwitnessed party it saves a checkpoint for each of that party's
+      streams. Read the result's `pin` lines: VERIFIED alone does not say the
+      log still extends a saved checkpoint.
     emits: (no capsule — a local check; the saved checkpoint is the command's own)
     emission_mode: not-consequential
 
@@ -242,7 +243,8 @@ verbs:
       the output). With --history the file's kind picks the keys: a stapled
       history card (what the ask round returns) takes --counterparty-key and
       --checkpoint-key; a History its holder gave you, such as
-      personal_history_basic/1, takes --holder-key.
+      personal_history_basic/1, takes --holder-key. Take every key from the
+      party by another channel, never from the file being checked.
     emits: (no capsule — checking is local validation, not a consequential action)
     emission_mode: not-consequential
 
@@ -324,9 +326,11 @@ five_verbs_elsewhere: |-
   match answers) returns `ok` and its `findings`. `ok: true` means the record
   is well formed and matches its id; it does not check the signature or the
   record's place in the ledger. `verdict` in that answer is the one sealed
-  in the record (`executed` unless the request sent `blocked`). The `/seal`
-  answer's `anchored` and `anchor_status` describe an older, opt-in channel
-  and read `false` and `skipped` by default; the server's
+  in the record; a dispatch and a confirmed outcome both read `executed`, so
+  it does not say the outcome was confirmed. The `/seal` answer's `anchored`
+  and `anchor_status` describe an older, opt-in per-record channel and read
+  `false` and `skipped` by default (not sent over it); neither says whether a
+  checkpoint was witnessed. The server's
   [README](https://github.com/action-state-group/capsule-evidence/blob/main/examples/seal-server/README.md#record-and-verify)
   has the field details. `GET /health` says the server is up, and
   Ctrl-C stops it. These records go to the

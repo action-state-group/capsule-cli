@@ -86,13 +86,16 @@ newer checkpoint. Pin the party's keys, obtained independently, with
 them a validly signed refusal or head from any key is accepted.
 
 A profile file must be readable by its owner only (`chmod 600`). One that is
-not gets the same error as a missing profile. `profile list` tells them apart:
-it still lists a profile whose mode is wrong. Its file is `NAME.yaml` under
-`$XDG_CONFIG_HOME/capsule/profiles/` (default `~/.config/capsule/profiles/`).
+not gets the same error as a missing profile. Before creating one, check
+`NAME.yaml` under `$XDG_CONFIG_HOME/capsule/profiles/` (default
+`~/.config/capsule/profiles/`): it must be a regular file, not a link, that you
+can read and that grants group and others nothing.
 
 A configured store may not be initialized yet; a command can then fail with
-only `operation failed`. Setting it up is the operator's step: stop, and ask
-them to run `capsulectl store init --profile NAME`. Do not run it yourself.
+only `operation failed`, which other faults give too. Setting a store up is the
+operator's step: stop, show them the target `profile show` names, and ask them
+to confirm it is the intended store and, if it is new, to run
+`capsulectl store init --profile NAME`. Do not run it yourself.
 
 ## Enumerate
 
@@ -131,7 +134,8 @@ CLL inclusion. Missing original content is a limitation, not a match.
 stapled history card (the [Ask](#ask) round) takes `--counterparty-key` and
 `--checkpoint-key`; a History its holder gave you, such as
 `personal_history_basic/1`, takes `--holder-key`. A key flag for the other
-kind is refused (exit 2).
+kind is refused (exit 2). Take every key from the party by another channel,
+never from the file being checked.
 `verify --capsule` passes on exit 0 with `capsule_identity` and
 `producer_signature_and_trust` `passed`; `verify --bundle` on exit 0 with
 verdict `VALID`; `verify --history` on `ACCEPTED`.
@@ -386,8 +390,10 @@ there and run every step below there.
    ```
 
    This is not only a read: the first `VERIFIED` run for an unwitnessed party
-   saves its checkpoint beside your profiles, and later runs are checked
-   against it (`--pin-dir DIR` keeps it elsewhere).
+   saves a checkpoint for each of its streams beside your profiles (`--pin-dir
+   DIR` keeps them elsewhere). Later runs report on them in `pin`: read it. A
+   line saying an extension was not checked means `VERIFIED` does not show
+   that this log extends the saved checkpoint.
 
 2. Write the request to a file. The answer is bound to these exact bytes: one
    line, members sorted, no spaces, **no trailing newline** (`printf '%s'`),
@@ -400,8 +406,10 @@ there and run every step below there.
    {"coverage":{"min_freshness":1},"deadline":"DEADLINE","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
    ```
 
-3. Send it, after "Before you send" above (a relay on a private network needs
-   the two flags given below step 5, here and in step 4):
+3. Send it, after "Before you send" above. For a relay on a private network,
+   add `--allow-private-network` to `mailbox ask` here and `mailbox poll` in
+   step 4, and `--relay-map` too if you reach it at another address than the
+   commitment names; poll with the same mapping the yes covered:
 
    ```sh
    capsulectl record action --profile NAME --name evidence.ask --payload request.json -- \
@@ -422,7 +430,9 @@ there and run every step below there.
    `status` is `answered`, `pending` or `absent` (the
    `deadline` passed); the last two exit 3. No polling interval is set: on
    `pending`, tell the person, and poll again when they ask or after a few
-   minutes, never in a tight loop. Go on only with `answered` and
+   minutes, never in a tight loop. Poll once shortly before the `deadline`: a
+   reply counts by when this machine first receives it, so one first fetched
+   after the deadline reads `absent` even if it was sent in time. Go on only with `answered` and
    `outcome` `envelope`, using the file this run names in `output`, never an
    older `answer.json`. A refusal is a signed reply whose `reason` is in that
    file; it holds no evidence. If the result lists `other_replies`, stop and
@@ -439,9 +449,9 @@ there and run every step below there.
 
    Only `verdict` `ACCEPTED` (exit 0) is verified evidence.
 
-A relay the operator runs on a private network needs
-`--relay-map wss://NAME=ws://HOST:PORT --allow-private-network` on `mailbox
-ask`, `poll`, `inbox` and `reply`.
+A relay on a private network needs `--allow-private-network` on `mailbox
+ask`, `poll`, `inbox` and `reply`. To reach a relay at another address than
+the commitment names, add `--relay-map wss://NAME=ws://HOST:PORT`.
 
 **When you are asked** (also under "Before you send"): `mailbox inbox --mailbox-key FILE --nostr-relay URL
 --out-dir DIR` writes each request to a file. Whatever keeps your log produces
