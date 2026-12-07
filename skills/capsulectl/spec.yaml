@@ -240,9 +240,10 @@ verbs:
       before treating it as authentic — including a record another verb in
       this same run just fetched with `get --raw`, or a bare capsule another
       implementation sealed (its shape is read from the file and named in
-      the output). With --history the file's kind picks the keys: a stapled
-      history card (what the ask round returns) takes --counterparty-key and
-      --checkpoint-key; a History its holder gave you, such as
+      the output). With --history the file's `history` or `profile` member
+      picks the keys: a stapled card (history_card/1, history_card/2 or
+      evidence-commitment/1; the ask round makes one) takes --counterparty-key
+      and --checkpoint-key; a History its holder gave you, such as
       personal_history_basic/1, takes --holder-key. Take every key from the
       party by another channel, never from the file being checked.
     emits: (no capsule — checking is local validation, not a consequential action)
@@ -329,8 +330,10 @@ five_verbs_elsewhere: |-
   in the record; a dispatch and a confirmed outcome both read `executed`, so
   it does not say the outcome was confirmed. The `/seal` answer's `anchored`
   and `anchor_status` describe an older, opt-in per-record channel and read
-  `false` and `skipped` by default (not sent over it); neither says whether a
-  checkpoint was witnessed. The server's
+  `false` and `skipped` by default (not sent over it). Where that channel is
+  on, `submitted` means sent with the result not yet known, not a failure,
+  and `anchored: true` means it confirmed. Neither says whether a checkpoint
+  was witnessed. The server's
   [README](https://github.com/action-state-group/capsule-evidence/blob/main/examples/seal-server/README.md#record-and-verify)
   has the field details. `GET /health` says the server is up, and
   Ctrl-C stops it. These records go to the

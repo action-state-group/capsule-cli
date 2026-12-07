@@ -130,9 +130,10 @@ Raw `--output` is an exact SDK record usable by verify; readable JSON must
 not be used to reconstruct signed bytes. Verification reports identity/
 signature/trust/content separately and does not establish business truth or
 CLL inclusion. Missing original content is a limitation, not a match.
-`verify --history` reads the file's kind and takes the matching keys: a
-stapled history card (the [Ask](#ask) round) takes `--counterparty-key` and
-`--checkpoint-key`; a History its holder gave you, such as
+`verify --history` reads the file's `history` or `profile` member and takes the
+matching keys: a stapled card (`history_card/1`, `history_card/2` or
+`evidence-commitment/1`; the [Ask](#ask) round makes one) takes
+`--counterparty-key` and `--checkpoint-key`; a History its holder gave you, such as
 `personal_history_basic/1`, takes `--holder-key`. A key flag for the other
 kind is refused (exit 2). Take every key from the party by another channel,
 never from the file being checked.
@@ -430,9 +431,11 @@ there and run every step below there.
    `status` is `answered`, `pending` or `absent` (the
    `deadline` passed); the last two exit 3. No polling interval is set: on
    `pending`, tell the person, and poll again when they ask or after a few
-   minutes, never in a tight loop. Poll once shortly before the `deadline`: a
-   reply counts by when this machine first receives it, so one first fetched
-   after the deadline reads `absent` even if it was sent in time. Go on only with `answered` and
+   minutes, never in a tight loop and never waiting past the `deadline`. A
+   reply counts by when this machine receives it, and a poll can take a while
+   (it asks each relay in turn), so start the last one several minutes before
+   the `deadline`: a reply received after it reads `absent` even if it was
+   sent in time. Go on only with `answered` and
    `outcome` `envelope`, using the file this run names in `output`, never an
    older `answer.json`. A refusal is a signed reply whose `reason` is in that
    file; it holds no evidence. If the result lists `other_replies`, stop and
