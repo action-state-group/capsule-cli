@@ -4,10 +4,11 @@ Commits are signed off (`git commit -s`, the Developer Certificate of Origin).
 CI checks formatting, module files, vet and the build, and runs every case
 without the race detector. The suite under the race detector runs on pushes
 to `main`, the nightly and manual runs, not on pull requests. Before every
-push run `make check-light`: the same checks, and both test passes of the
-Go packages whose files you changed. `make check` runs every pull request job but the
-capsule seal, and both test passes of every package. See "Tests" and
-"Continuous integration" in the README.
+push run `make check-light`: the quality checks, and both test passes of the
+Go packages holding a file you changed; packages that only import what changed
+are left to CI. `make check` runs every pull request job but the capsule seal,
+and both test passes of every package. See "Tests" and "Continuous
+integration" in the README.
 
 ## Changelog
 
