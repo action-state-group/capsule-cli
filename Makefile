@@ -19,7 +19,7 @@ test:
 check:
 	bash scripts/check.sh
 
-# Before every push: the quality checks and the tests the change reaches
+# Before every push: the quality checks and the tests the change touches
 # (scripts/check.sh --light).
 check-light:
 	bash scripts/check.sh --light

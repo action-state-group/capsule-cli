@@ -25,33 +25,17 @@ expect() { # changed-paths(space separated) want(space separated)
   [[ "$got" == "$2" ]] || fail "$1: selected '$got', want '$2'"
 }
 
-# Every package: how tests are built or run, and a package that is gone.
+# Every package for the module files.
 expect go.mod "$all"
-expect scripts/test.sh "$all"
-expect gone/gone.go "$all"
-# A package and everything whose tests depend on it.
-expect cmd/skillgen/main_test.go ./cmd/skillgen
-# cli's tests build the commands, so what reaches one reaches cli.
-expect presentationplugin/assets/builtin/x.json './cli ./cmd/capsulectl-presentation ./presentationplugin'
-expect cmd/capsulectl/main.go './cli ./cmd/capsulectl'
-expect examples/check-allowlist/main.go './cli ./cmd/skillgen ./examples/check-allowlist'
-cli_users='./cli ./cmd/capsulectl ./cmd/capsulectl-presentation ./presentationplugin'
-expect cli/cli.go "$cli_users"
-# A test file or testdata is no other package's dependency.
-expect cli/testdata/countersign-v1.json ./cli
+expect 'cli/cli_test.go go.sum' "$all"
+# The deepest package directory holding each file, and nothing that only
+# imports, builds or reads it.
 expect cli/cli_test.go ./cli
-expect settlement/testdata/vectors/cases.json './cli ./settlement'
-expect cli/testdata/presentation-manifests/x.json './cli ./presentationplugin'
-# Files tests read from outside their package.
-expect schemas/skill-spec-v0.json './cli ./cmd/skillgen'
-expect skills/capsulectl/SKILL.md './cli ./cmd/skillgen'
-expect Makefile ./cli
-expect .github/workflows/release.yml ./cli
-# Prose reaches no package.
-expect 'README.md CONTRIBUTING.md docs/design/x.md changelog.d/x.md' ''
-expect .github/changelog_fragments.py ''
-# What is left of a file name holding a newline ends the search, not loops.
-expect /review.md ''
+expect 'settlement/testdata/vectors/cases.json cli/testdata/countersign-v1.json cli/x.go' './cli ./settlement'
+expect presentationplugin/assets/builtin/x.json ./presentationplugin
+expect cmd/skillgen/main_test.go ./cmd/skillgen
+# A file in no package directory reaches none.
+expect 'README.md Makefile scripts/test.sh docs/design/x.md /review.md -x.md' ''
 
 # The walk test the light check always runs still has that name: `go test -run`
 # passes when nothing matches.

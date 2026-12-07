@@ -83,7 +83,7 @@ jobs:
     # Pull requests run the two plain shards only; the eight race shards run
     # on push to main and on the nightly, four at a time
     # (asg-agent-team-ethan#409). Before a push, `make check-light` runs both
-    # passes of the packages the change reaches; `make check` runs both of
+    # passes of the packages the change touches; `make check` runs both of
     # every package. scripts/test.sh
     # finds the runner's google-chrome for the page tests and installs the
     # pinned Python verifiers for the Go/Python agreement tests

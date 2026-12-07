@@ -5,7 +5,7 @@ CI checks formatting, module files, vet and the build, and runs every case
 without the race detector. The suite under the race detector runs on pushes
 to `main`, the nightly and manual runs, not on pull requests. Before every
 push run `make check-light`: the same checks, and both test passes of the
-packages your change reaches. `make check` runs every pull request job but the
+Go packages whose files you changed. `make check` runs every pull request job but the
 capsule seal, and both test passes of every package. See "Tests" and
 "Continuous integration" in the README.
 

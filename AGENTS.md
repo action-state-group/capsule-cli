@@ -16,7 +16,7 @@ This repository will contain a CLI wrapper over emit, artifact storage, and CLL.
   requests never conflict there.
 - Before every push: `make check-light` (needs python3, and Docker and Chrome when it
   runs tests). It runs the `quality` and changelog checks, the repository walk test, and
-  plain and race tests of the Go packages the change reaches (`scripts/light-packages.sh`).
+  plain and race tests of the Go packages holding a changed file (`scripts/light-packages.sh`).
   The full suite is CI's: pull requests run every case without the race detector (`test`)
   and `report page renders and checks itself`; the eight race shards run on pushes to main,
   the nightly and manual runs, and a red main or nightly run opens a `ci-red` issue. A pull

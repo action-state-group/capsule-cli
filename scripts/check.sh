@@ -5,8 +5,8 @@
 #
 #   - the quality job's checks and the changelog-fragments workflow;
 #   - the repository walk test (it reads nearly every file);
-#   - plain and race passes of the Go packages the change reaches since it left
-#     origin/main (scripts/light-packages.sh), through scripts/test.sh.
+#   - plain and race passes of the Go packages holding a file changed since it
+#     left origin/main (scripts/light-packages.sh), through scripts/test.sh.
 #
 # The rest of the suite is CI's: pull requests run every case without the race
 # detector and the report-page job; pushes to main and the nightly add every
@@ -78,7 +78,7 @@ python3 -B .github/changelog_fragments.py check
 if $light; then
   step the repository walk test
   go test -count=1 -run '^TestCoreNamesNoCompanyPlugin$' ./cli
-  step the packages this change reaches
+  step the packages this change touches
   selected=$(bash scripts/light-packages.sh --since origin/main)
   if [[ -z "$selected" ]]; then
     echo "none: no Go test to run"
