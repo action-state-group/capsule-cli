@@ -312,8 +312,11 @@ five_verbs_elsewhere: |-
   `confirms` (the first id) and `effect_status` `confirmed` to record the
   outcome. For example `{"action":"pay_invoice","operator":"acme",
   "developer":"billing-agent","input":{"invoice":"INV-1","amount":4200}}`.
-  `GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`; `GET /health`
-  says the server is up, and Ctrl-C stops it. These records go to the
+  `GET /verify?id=CAPSULE_ID` (or its first 8 or more characters; the first
+  match answers) returns `ok` and its `findings`. `ok: true` means the record
+  is well formed and matches its id; it does not check the signature or the
+  record's place in the ledger. `GET /health` says the server is up, and
+  Ctrl-C stops it. These records go to the
   server's own ledger, not to a `capsulectl` profile's log.
 
   **Ask.** [references/capsule-cli.md](references/capsule-cli.md#ask) walks one
