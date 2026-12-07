@@ -17,7 +17,8 @@ empty-list fallback.
 
 This document extends the reference `evaluation-compiler` carried
 (`references/capsule-cli.md` there) with the verbs it never needed:
-`contract validate`, `contract diff`, `discover`, and `plugin ls`. Everything below reflects
+`contract validate`, `contract diff`, `discover`, `plugin ls`, `disclose`
+and the ask commands. Everything below reflects
 the profile/get/verify/publish/cll contract as-is; nothing in those sections
 was changed for this skill.
 
@@ -73,6 +74,9 @@ Raw `--output` is an exact SDK record usable by verify; readable JSON must
 not be used to reconstruct signed bytes. Verification reports identity/
 signature/trust/content separately and does not establish business truth or
 CLL inclusion. Missing original content is a limitation, not a match.
+`verify --capsule` passes on exit 0 with `capsule_identity` and
+`producer_signature_and_trust` `passed`; `verify --bundle` on exit 0 with
+verdict `VALID`; `verify --history` on `ACCEPTED`.
 
 ## Publish
 
@@ -93,6 +97,17 @@ Persist the exact request, timestamp and action ID before the first publish.
 The CLI request field `payload` is committed at
 `model_attestation.compute_attestation.agent_input_digest` in verified
 records. Keep request field names and artifact binding paths distinct.
+
+```json
+{"spec_version": "capsule-seal-request/v1",
+ "capsule": {"ActionID": "order-17-shipped", "ActionType": "fyi",
+             "Operator": "acme", "Developer": "order-agent",
+             "Timestamp": "2026-12-07T19:00:00Z"},
+ "payload": {"order": "A-17", "total": "12.00 USD"}}
+```
+
+Use `ActionType` `fyi`: a `decide` Capsule is refused without a `disposition`
+block.
 
 To link a Capsule to the one it derives from, add a `Chain` block to the
 request `capsule` (same field spelling as `ActionID`/`ActionType`/
@@ -231,32 +246,143 @@ install` or `plugin remove` yourself. `bundle --html`, `disclose --html` and
 `capsulectl-presentation`, then `capsulectl plugin install ./capsulectl-presentation`); without it they
 refuse before writing or recording anything.
 
-## Seal a Result
+## Disclose
 
 ```sh
-capsulectl result build --profile NAME --result RESULT.json [--contract REF] [--out SEALED.json] [--capsule-out CAPSULE.json]
+capsulectl cll checkpoint create --profile NAME   # once the record is appended
+capsulectl disclose --profile NAME --root CAPSULE_ID --out BUNDLE.json
+capsulectl verify --bundle BUNDLE.json
 ```
 
-RESULT is an Evidence Result v0 document (agent-action-capsule
-`spec/evidence-result-v0.md`); the skill never writes one -- it seals what a
-judging step produced. Checked before anything is sealed: agent-action-capsule's
-Result gate (`evidenceresult`: its schema, under which every claim cites at
-least one record, and its cross-element rules: unique claim ids, buckets,
-coverage counts, revisions, `requirements_covered`, `coverage_report`); every
-claim names `--contract`, when given; every record a claim cites is in the
-profile's log, and its Capsule in the artifact store; the document has a
-canonical (JCS) form, so counts are integers (`7`, not `7.0`); `generated_at`
-is an RFC 3339 date-time. A close or calibration claim is checked against the
-records a bundle over the log carries: every Capsule in the log, read by its
-Capsule ID, with the payload original the artifact store holds for it, or as
-withheld when it holds none; so a calibration claim needs its summary's
-original retained, and a Close's state is read from every record's links.
-Everything else a claim states is sealed as stated. On success one Capsule
-whose payload is the Result is appended; it
-cites every record the Result cites (`acted_on`), so a bundle rooted on it
-carries them. Next: `cll checkpoint create`, then `disclose --root` with the
-`capsule_id`, then `presentation build --bundle` for the Result page (a
-plugin command: it needs the `presentation` plugin installed, like `--html`). A
-repeat with the same document and key returns the Capsule already in the
-log. On a book profile this is the book plugin's `book result build`, which
-seals into the evidence book.
+`disclose` writes an Evidence Bundle rooted on CAPSULE_ID that holds the whole
+log up to the latest checkpoint, **with the originals of every record in it**,
+not only the root and what it cites, and appends a Capsule recording the
+disclosure. (Only `agent_input` and `agent_output` originals that are still
+held are carried, and never those of earlier disclosure records.) Writing the
+file sends nothing. Before it leaves the machine, have the person review the
+file itself, and get their yes to sending it; list what it opens with:
+
+```sh
+jq '.disclosures' BUNDLE.json
+```
+ `--suppress agent_input` or `--suppress agent_output`
+withholds that member from all of them; there is no way to withhold one record. It refuses when no checkpoint covers the record; the
+checkpoint is part of this step and needs the profile's checkpoint key.
+`bundle --profile NAME --root CAPSULE_ID --out FILE` writes the same bundle
+without originals and records no disclosure.
+
+## Before you send
+
+Some commands send something off the machine. Before each:
+
+1. Copy every file you will send, and the commitment file that names where, into
+   a new directory, run the command on those copies and never change them there.
+   For `mailbox reply`, the working directory is the one `mailbox inbox` wrote:
+   write the reply beside that request's `.event.json` and `.request` and change
+   none of them; the command reads its relay there and marks the request
+   answered there.
+2. Show a person everything that leaves and where it goes, and wait for their
+   yes. A `--relay-map` changes where it goes: show the address it maps to.
+   Relay messages are not encrypted: the relay and anyone reading it see what
+   you send.
+
+   | Command | What leaves | Where |
+   |---|---|---|
+   | `mailbox ask` | the request file's bytes, the recipient's mailbox public key and a one-time sender key with its signature | the commitment's relays |
+   | `mailbox poll` | the request event id (covered by the yes for that request) | the same relays |
+   | `mailbox inbox` | your mailbox public key | the relay you name |
+   | `mailbox reply` | the reply file's bytes, the request event id, your mailbox public key and signature, and the asker's sender key | the relay the request came from |
+   | `countersign request` | the bundle, the window label, the profile's log id, its public key and a signature | the service URL |
+
+3. For `mailbox ask`, `mailbox reply` and `countersign request`, run it as
+   `capsulectl record action --profile NAME --name ACTION --payload FILE -- capsulectl ...`,
+   FILE being the copy you send, so the record binds those exact bytes. If a
+   check holds it (`ask_human`) and a person approves, rerun with exactly the
+   same arguments and files, adding only `--approval`.
+
+The command's own result is printed on **stderr**; stdout is `record action`'s
+result. For delivery read the former: if it lists any relay in `took`, the
+message is out, even if the command then failed because another relay did not
+take it, so do not send it again. For the record read the latter: if stderr
+says the action ran but its record is not sealed, report `evidence
+unavailable`, show the person the request it prints, and on their yes publish it
+with `publish` on the same profile; do not rerun the send.
+
+## Ask
+
+One party asks another for evidence over a Nostr mailbox the other party's
+evidence commitment names. You need, from the operator or the other party: the
+commitment file, and, never read out of the commitment itself, the party's key
+(`NODE_KEY`) and the key its log checkpoints are signed with
+(`CHECKPOINT_KEY`). Use a profile whose log `capsulectl` keeps. Work in one new
+directory for the whole round: copy the commitment into it, write the request
+there and run every step below there.
+
+1. Check how to ask. Go on only on verdict `VERIFIED`.
+
+   ```sh
+   capsulectl commitment find --file COMMITMENT.json --node-key NODE_KEY --offline
+   ```
+
+2. Write the request to a file. The answer is bound to these exact bytes: one
+   line, members sorted, no spaces, **no trailing newline** (`printf '%s'`),
+   a `nonce` you have not used before, and a `deadline`: a UTC time still
+   ahead, after which you stop waiting (replace `DEADLINE`, for example
+   `2027-01-02T12:00:00Z`). This asks for the party's history card, which a party answers to
+   anyone:
+
+   ```
+   {"coverage":{"min_freshness":1},"deadline":"DEADLINE","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
+   ```
+
+3. Send it, after "Before you send" above:
+
+   ```sh
+   capsulectl record action --profile NAME --name evidence.ask --payload request.json -- \
+     capsulectl mailbox ask --commitment COMMITMENT.json --node-key NODE_KEY --request request.json
+   ```
+
+   If its `took` lists a relay, poll with the `request_event_id` it prints on
+   stderr. If `took` is empty, delivery is unknown (a relay may have received
+   it without confirming): tell the person and do not resend on your own.
+
+4. Collect the answer:
+
+   ```sh
+   capsulectl mailbox poll --commitment COMMITMENT.json --node-key NODE_KEY \
+     --request request.json --request-event REQUEST_EVENT_ID --output answer.json
+   ```
+
+   `status` is `answered`, `pending` (poll again later) or `absent` (the
+   `deadline` passed); the last two exit 3. Go on only with `answered` and
+   `outcome` `envelope`, using the file this run names in `output`, never an
+   older `answer.json`. A refusal is a signed reply whose `reason` is in that
+   file; it holds no evidence. If the result lists `other_replies`, stop and
+   show the person every reply: they differ.
+
+5. Verify the answer. Put the request and the answer, byte for byte, in one
+   History file and check it with the keys you hold:
+
+   ```sh
+   jq -n --rawfile q request.json --rawfile r answer.json \
+     '{history:"history_card/1",request:{media_type:"application/json",octets_text:$q},reply:{media_type:"application/json",octets_text:$r}}' > history.json
+   capsulectl verify --history history.json --counterparty-key NODE_KEY --checkpoint-key CHECKPOINT_KEY
+   ```
+
+   Only `verdict` `ACCEPTED` (exit 0) is verified evidence.
+
+A relay the operator runs on a private network needs
+`--relay-map wss://NAME=ws://HOST:PORT --allow-private-network` on `mailbox
+ask`, `poll`, `inbox` and `reply`.
+
+**When you are asked** (also under "Before you send"): `mailbox inbox --mailbox-key FILE --nostr-relay URL
+--out-dir DIR` writes each request to a file. Whatever keeps your log produces
+the signed answer or refusal (a log plugin's `respond`, read from that
+plugin's skill); send it with `mailbox reply --mailbox-key FILE --event
+DIR/ID.event.json --reply ANSWER.json`, behind `record action`.
+
+**Countersignature:** `countersign request --profile NAME --service URL
+--bundle BUNDLE.json --window LABEL --out SIGNED.json` asks a service to sign
+over a bundle with no `disclosures` member (`bundle` writes one on a profile
+whose log `capsulectl` keeps), sent as "Before you send" says. `countersign verify --profile NAME --directory
+DIRECTORY.json SIGNED.json` checks what came back.
