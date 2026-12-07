@@ -118,6 +118,16 @@ verbs:
     emits: (the appended Capsule itself is the record; no wrapper capsule)
     emission_mode: primary-action
 
+  - name: cll checkpoint create
+    five_verb: record
+    args:
+      - "--profile NAME"
+    when: >-
+      Sign a checkpoint over the log's current tip, once a record you will
+      bundle or disclose has been appended. It sends nothing.
+    emits: (a signed checkpoint in the log; no capsule)
+    emission_mode: primary-action
+
   - name: record action
     five_verb: record
     args:
@@ -148,12 +158,12 @@ verbs:
     five_verb: ask
     args:
       - "--file FILE --node-key HEX --offline"
-      - "--node-id HEX --node-key HEX --nostr-relay URL"
     when: >-
-      Before asking a party for evidence, check the evidence commitment that
-      says how to ask it. --node-key is the key you already hold for that
-      party, from the operator or the party itself, never from the commitment;
-      go on only when the verdict is VERIFIED.
+      Before asking a party for evidence, check the commitment file the
+      operator or the party gave you, which says how to ask it. --node-key is
+      the key you already hold for that party, never one read from the
+      commitment; go on only when the verdict is VERIFIED. Keep --offline:
+      without it the command sends a request to the party.
     emits: (no capsule — finding and checking a commitment is a read)
     emission_mode: not-consequential
 
@@ -164,7 +174,9 @@ verbs:
     when: >-
       Ask the party for evidence: publish the request file's exact bytes to
       the relays its commitment names. The events are not encrypted. Show the
-      request file and the relays to a person and wait for their yes first.
+      request file and the relays (and any --relay-map) to a person and wait
+      for their yes; the same yes covers `mailbox poll` for this request,
+      which sends those relays the request event id.
     emits: (the command seals none; the `record action` around it records the send)
     emission_mode: record-action
 
@@ -173,9 +185,9 @@ verbs:
     args:
       - "--commitment FILE --node-key HEX --request FILE --request-event ID --output FILE"
     when: >-
-      Collect the answer to a request you published. It prints answered,
-      pending or absent, and writes only an answer the party's key signed for
-      this exact request. An answered request can be a signed refusal.
+      Collect the answer to a request you published. Go on only when this
+      run's result says status answered and outcome envelope, and use the
+      file it names; other_replies there must be compared, never ignored.
     emits: (no capsule — reading the answer is local inspection)
     emission_mode: not-consequential
 
@@ -185,8 +197,9 @@ verbs:
       - "--mailbox-key FILE --nostr-relay URL --out-dir DIR"
     when: >-
       When you are the party being asked, read the requests addressed to your
-      mailbox. Each answer is produced by whatever keeps your log; this skill
-      has no command that composes one.
+      mailbox; this sends the relay your mailbox public key, so name the
+      relay to a person first. Each answer is produced by whatever keeps your
+      log; this skill has no command that composes one.
     emits: (no capsule — reading requests is local inspection)
     emission_mode: not-consequential
 
@@ -197,7 +210,8 @@ verbs:
     when: >-
       Send a signed answer or refusal your log's keeper wrote, back to the
       relay the request came from. The events are not encrypted. Show the
-      reply file to a person and wait for their yes first.
+      reply file and that relay (and any --relay-map) to a person and wait
+      for their yes first.
     emits: (the command seals none; the `record action` around it records the send)
     emission_mode: record-action
 
@@ -207,8 +221,10 @@ verbs:
       - "--profile NAME --service URL --bundle FILE --window LABEL --out FILE"
     when: >-
       Ask a countersigning service the operator named to sign over a bundle
-      that carries no disclosures. Show the bundle file and the service URL to
-      a person and wait for their yes first.
+      that carries no disclosures (one `bundle` wrote). The request carries
+      the bundle, the window label, the profile's log id, its public key and
+      a signature. Show the bundle file, the window and the service URL to a
+      person and wait for their yes first.
     emits: (the command seals none; the `record action` around it records the send)
     emission_mode: record-action
 
@@ -229,10 +245,12 @@ verbs:
   - name: countersign verify
     five_verb: verify
     args:
-      - "BUNDLE"
+      - "--profile NAME --directory FILE BUNDLE"
     when: >-
-      Check every countersignature on a bundle before saying anyone
-      countersigned it.
+      Check every countersignature on a bundle, against a countersigner
+      directory the operator trusts, before saying anyone countersigned it;
+      read the named signer's own result, since a bundle with no
+      countersignature also exits 0.
     emits: (no capsule — checking a bundle is local validation)
     emission_mode: not-consequential
 
@@ -258,6 +276,17 @@ verbs:
     emits: (no capsule — reading a record is local inspection, not a consequential action)
     emission_mode: not-consequential
 
+  - name: bundle
+    five_verb: show
+    args:
+      - "--profile NAME --root CAPSULE_ID --out FILE"
+    when: >-
+      Build an Evidence Bundle that carries no originals, for a
+      countersignature or a check by someone else. Needs a checkpoint that
+      covers the record.
+    emits: (no capsule — writing a local file from the log)
+    emission_mode: not-consequential
+
   - name: disclose
     five_verb: show
     args:
@@ -274,7 +303,9 @@ five_verbs_elsewhere: |-
   `capsulectl` can use the local seal and verify HTTP endpoint, capsule-emit's
   [examples/seal-server](https://github.com/action-state-group/capsule-emit/tree/main/examples/seal-server):
   save its `seal_server.py`, `pip install capsule-emit fastapi uvicorn`, then
-  `python seal_server.py` (127.0.0.1:8042, no authentication). `POST /seal` with JSON `action`,
+  `CAPSULE_WITNESS=off python seal_server.py` (127.0.0.1:8042, no
+  authentication; without that variable a configured witness receives
+  checkpoint digests). `POST /seal` with JSON `action`,
   `operator`, `developer`, `input` and `output` returns a `capsule_id`; add
   `confirms` (the first id) and `effect_status` `confirmed` to record the
   outcome. `GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`. These
@@ -283,8 +314,9 @@ five_verbs_elsewhere: |-
   **Ask.** [references/capsule-cli.md](references/capsule-cli.md#ask) walks one
   round: the request file, the send, the answer and how to check it. Run each
   command that sends something through `record action`, so the send is
-  recorded:
-  `capsulectl record action --profile NAME --name evidence.ask -- capsulectl mailbox ask ...`.
+  recorded, and give `--payload` the file it sends, so the record binds those
+  exact bytes:
+  `capsulectl record action --profile NAME --name evidence.ask --payload request.json -- capsulectl mailbox ask ... --request request.json`.
 
   **Plugins.** `capsulectl plugin ls` lists the installed ones. A plugin adds
   its own commands and ships its own skill: read that skill before you call

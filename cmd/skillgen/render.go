@@ -81,10 +81,6 @@ func verbsWithMode(verbs []Verb, modes ...string) []Verb {
 	return out
 }
 
-func allVerbs(spec Spec) []Verb {
-	return append(append([]Verb{}, spec.Verbs...), spec.ExpertVerbs...)
-}
-
 func verbRow(b *strings.Builder, lead string, v Verb) {
 	args := "_(none)_"
 	if len(v.Args) > 0 {
@@ -167,7 +163,7 @@ func modeBullets(verbs []Verb) string {
 		fmt.Fprintf(&b, "- **primary action** — the verb's entire job already is creating or persisting\n  a capsule (%s). Running it\n  satisfies the invariant by itself; nothing wraps it.\n", verbNames(v))
 	}
 	if v := verbsWithMode(verbs, "record-action"); len(v) > 0 {
-		fmt.Fprintf(&b, "- **behind `record action`** — %s: each sends something off the machine and\n  seals nothing itself, so run it as `capsulectl record action --profile NAME\n  --name ACTION -- capsulectl <command> ...`.\n", verbNames(v))
+		fmt.Fprintf(&b, "- **behind `record action`** — %s: each sends something off the machine and\n  seals nothing itself, so run it as `capsulectl record action --profile NAME\n  --name ACTION --payload FILE -- capsulectl <command> ...`, FILE being the\n  file sent.\n", verbNames(v))
 	}
 	if v := verbsWithMode(verbs, "not-consequential"); len(v) > 0 {
 		fmt.Fprintf(&b, "- **not consequential** — %s: each runs, and that is the end of it —\n  **no wrapper seal, no synthetic evidence record.**\n", verbNames(v))

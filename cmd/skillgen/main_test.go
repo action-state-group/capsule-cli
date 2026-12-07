@@ -191,11 +191,12 @@ func TestCapsulectlSkillTeachesOnlyTheFourVerbs(t *testing.T) {
 		taught[v.Name] = v.FiveVerb
 	}
 	assert.Equal(t, map[string]string{
-		"publish": "record", "cll append": "record", "record action": "record", "record answer": "record",
+		"publish": "record", "cll append": "record", "cll checkpoint create": "record",
+		"record action": "record", "record answer": "record",
 		"commitment find": "ask", "mailbox ask": "ask", "mailbox poll": "ask",
 		"mailbox inbox": "ask", "mailbox reply": "ask", "countersign request": "ask",
 		"verify": "verify", "countersign verify": "verify",
-		"cll list": "show", "get": "show", "disclose": "show",
+		"cll list": "show", "get": "show", "bundle": "show", "disclose": "show",
 	}, taught)
 	assert.Equal(t, "record, ask, verify and show", taughtFiveVerbs(spec.Verbs))
 	assert.Equal(t, "record", taughtFiveVerbs(spec.Verbs[:1]))

@@ -8,7 +8,7 @@ set -euo pipefail
 #   - the CONSEQUENTIAL actions (discover, publish, cll append, record
 #     action, disclose) each map to a capsule (sealed or persisted);
 #   - the NOT-CONSEQUENTIAL actions (verify, contract validate, contract
-#     diff, plugin ls, cll list, get) run and produce no capsule at all --
+#     diff, plugin ls, cll list, get, bundle) run and produce no capsule at all --
 #     this script never calls `capsulectl seal` for any of them;
 #   - a failed evidence record fails closed (this skill's evidence policy:
 #     "report evidence unavailable, stop before the next consequential
@@ -180,12 +180,18 @@ jq -e '.producer_signature_and_trust=="passed" and .capsule_identity=="passed"' 
 echo "$action_capsule" >>"$capsules_file"
 echo "  ran + recorded + verified: record action -> $action_capsule" >&2
 
-echo "== 11/11 disclose (primary action; consequential) ==" >&2
+echo "== 11/11 cll checkpoint create, bundle, disclose (disclose is consequential) ==" >&2
 "$bin" cll checkpoint create --profile "$profile" >"$work/checkpoint.json"
-"$bin" disclose --profile "$profile" --root "$published_id" --out "$work/bundle.json" >"$work/disclose.json"
-"$bin" verify --bundle "$work/bundle.json" >"$work/bundle-verify.json"
+"$bin" bundle --profile "$profile" --root "$published_id" --out "$work/withheld.json" >"$work/bundle.json"
+before=$("$bin" cll list --profile "$profile" | jq '.entries|length')
+"$bin" disclose --profile "$profile" --root "$published_id" --out "$work/disclosed.json" >"$work/disclose.json"
+"$bin" verify --bundle "$work/disclosed.json" >"$work/disclosed-verify.json"
+after=$("$bin" cll list --profile "$profile" | jq '.entries|length')
+[[ "$after" -eq $((before + 1)) ]] || { echo "FAIL: disclose should append exactly one disclosure capsule (log went $before -> $after)" >&2; exit 1; }
 disclosure_capsule=$("$bin" cll list --profile "$profile" | jq -r '.entries[-1].capsule_id')
-[[ "$disclosure_capsule" != "$action_capsule" ]] || { echo "FAIL: disclose appended no disclosure capsule" >&2; exit 1; }
+"$bin" get --profile "$profile" --capsule-id "$disclosure_capsule" --raw --output "$work/disclosure-raw.json" >/dev/null
+"$bin" verify --profile "$profile" --capsule "$work/disclosure-raw.json" >"$work/disclosure-verify.json"
+jq -e '.producer_signature_and_trust=="passed" and .capsule_identity=="passed"' "$work/disclosure-verify.json" >/dev/null
 echo "$disclosure_capsule" >>"$capsules_file"
 echo "  disclosed + bundle verified: disclose -> $disclosure_capsule" >&2
 
@@ -197,8 +203,8 @@ distinct_capsules=$(sort -u "$capsules_file" | wc -l | tr -d ' ')
 echo >&2
 echo "== summary ==" >&2
 echo "consequential actions (discover, publish, cll append, record action, disclose): $consequential_actions capsule mappings (target: 5)" >&2
-echo "distinct capsules: $distinct_capsules (4 -- cll append's action maps onto discover's existing capsule, by design; it creates none of its own)" >&2
-echo "not-consequential actions (verify, contract validate, contract diff, plugin ls, cll list, get): 6, ran, zero seal calls made for any of them" >&2
+echo "distinct capsules: $distinct_capsules (expected 4: cll append's action maps onto discover's existing capsule, by design; it creates none of its own)" >&2
+echo "not-consequential actions (verify, contract validate, contract diff, plugin ls, cll list, get, bundle): 7, ran, zero seal calls made for any of them" >&2
 echo "elapsed: ${elapsed}s from a fresh capsulectl build through the last verb (target: under 3600s)" >&2
 
 if [[ "$consequential_actions" -ne 5 ]]; then

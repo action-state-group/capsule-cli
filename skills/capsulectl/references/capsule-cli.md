@@ -255,12 +255,14 @@ cites and their disclosed originals, and appends a Capsule recording the
 disclosure to the log. `--suppress agent_input` or `--suppress agent_output`
 withholds that member. It refuses when no checkpoint covers the record; the
 checkpoint is part of this step and needs the profile's checkpoint key.
+`bundle --profile NAME --root CAPSULE_ID --out FILE` writes the same bundle
+without originals and records no disclosure.
 
 ## Ask
 
 One party asks another for evidence over a Nostr mailbox the other party's
-evidence commitment names. You need, from the operator or the other party and
-never from the commitment itself: the commitment file, the party's key
+evidence commitment names. You need, from the operator or the other party: the
+commitment file, and, never read out of the commitment itself, the party's key
 (`NODE_KEY`) and the key its log checkpoints are signed with
 (`CHECKPOINT_KEY`).
 
@@ -272,25 +274,29 @@ never from the commitment itself: the commitment file, the party's key
 
 2. Write the request to a file. The answer is bound to these exact bytes: one
    line, members sorted, no spaces, **no trailing newline** (`printf '%s'`),
-   and a `nonce` you have not used before. This asks for the party's history
-   card, which a party answers to anyone:
+   a `nonce` you have not used before, and a `deadline` after which you stop
+   waiting. This asks for the party's history card, which a party answers to
+   anyone:
 
    ```
-   {"coverage":{"min_freshness":1},"derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
+   {"coverage":{"min_freshness":1},"deadline":"2026-12-08T12:00:00Z","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
    ```
 
 3. Show the request file and the commitment's relays to a person, wait for
-   their yes, then send it behind `record action`:
+   their yes, then send it behind `record action`, with the same file as
+   `--payload`:
 
    ```sh
-   capsulectl record action --profile NAME --name evidence.ask -- \
+   capsulectl record action --profile NAME --name evidence.ask --payload request.json -- \
      capsulectl mailbox ask --commitment COMMITMENT.json --node-key NODE_KEY --request request.json
    ```
 
-   `mailbox ask`'s own result, with `request_event_id`, is printed on
-   **stderr**; stdout is `record action`'s result. If it exits 4, the request
-   was sent and only its record is pending: publish the request it prints, and
-   do not send again.
+   `mailbox ask`'s own result is printed on **stderr**; stdout is `record
+   action`'s result. Read delivery from the former: if it lists any relay in
+   `took`, the request is out (even if the command then failed because another
+   relay did not take it), so poll with its `request_event_id` and do not send
+   again. Read the record from the latter: if stderr says the action ran but
+   its record is not sealed, publish the request it prints; do not rerun.
 
 4. Collect the answer:
 
@@ -300,11 +306,14 @@ never from the commitment itself: the commitment file, the party's key
    ```
 
    `status` is `answered`, `pending` (poll again later) or `absent` (the
-   request's `deadline` passed). `outcome` `envelope` is evidence; a refusal
-   carries a `reason` and no evidence.
+   `deadline` passed); the last two exit 3. Go on only with `answered` and
+   `outcome` `envelope`, using the file this run names in `output`, never an
+   older `answer.json`. A refusal is a signed reply whose `reason` is in that
+   file; it holds no evidence. If the result lists `other_replies`, keep them
+   and tell the person they differ.
 
-5. Verify the answer. Put the two files, byte for byte, in one History file and
-   check it with the keys you hold:
+5. Verify the answer. Put the request and the answer, byte for byte, in one
+   History file and check it with the keys you hold:
 
    ```sh
    jq -n --rawfile q request.json --rawfile r answer.json \
@@ -327,5 +336,6 @@ DIR/ID.event.json --reply ANSWER.json`, behind `record action`.
 
 **Countersignature:** `countersign request --profile NAME --service URL
 --bundle BUNDLE.json --window LABEL --out SIGNED.json` asks a service to sign
-over a bundle with no disclosures (`bundle --root ID --out FILE` writes one);
-`countersign verify SIGNED.json` checks what came back.
+over a bundle with no disclosures (`bundle` writes one), behind `record
+action` like any send. `countersign verify --profile NAME --directory
+DIRECTORY.json SIGNED.json` checks what came back.
