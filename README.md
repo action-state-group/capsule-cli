@@ -1495,7 +1495,7 @@ with `--out`; `permalink` prints a URL; `contract validate`, `contract diff`,
 `discover` and `map` print text by default; and a plugin's command prints
 whatever the plugin prints.
 Diagnostics never expose raw driver/config/service errors. Exit codes: 0 success,
-1 operational failure (including a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification, 4 durable delivery pending,
+1 operational failure or a failing verdict (an invalid document or bundle, a breaking contract diff, a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification, 4 durable delivery pending (also a `record action` command that ran but whose record is not sealed yet; do not run it again),
 5 frozen input/target conflict, 6 alarm (a monitor such as `deal canary watch`), 7 paused for the user (a step that needs the user's approval first), 8 refused by the check
 (`record action` ran nothing). A plugin's command that exits on its own keeps the
 plugin's exit status; one that is killed or cannot start exits 1. Inspect the exit code, not only a result object.
