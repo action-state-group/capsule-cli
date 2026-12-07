@@ -22,7 +22,8 @@ failing verdict (an invalid document or bundle, a breaking contract diff, a
 command that `record action` ran and that failed); 2 input; 3 partial
 verification; 4 publication pending; 5 conflict; 6 alarm; 7 paused for the user;
 8 refused by the check. If `record action` ran the command but could not seal
-its record, it exits 4: save the request printed on stderr to a file, finish
+its record, it exits 4: save the request printed on stderr to a file and, on
+the person's yes, finish
 with `capsulectl publish --profile NAME --request FILE` on the same profile,
 and do not run the command again. A plugin's command that exits on its
 own keeps the plugin's exit status; one that is killed or cannot start exits 1.
@@ -84,6 +85,15 @@ newer checkpoint. Pin the party's keys, obtained independently, with
 `--responder-key` (refusals) and `--responder-checkpoint-key` (`head`); without
 them a validly signed refusal or head from any key is accepted.
 
+A profile file must be readable by its owner only (`chmod 600`). One that is
+not gets the same error as a missing profile. `profile list` tells them apart:
+it still lists a profile whose mode is wrong. Its file is `NAME.yaml` under
+`$XDG_CONFIG_HOME/capsule/profiles/` (default `~/.config/capsule/profiles/`).
+
+A configured store may not be initialized yet; a command can then fail with
+only `operation failed`. Setting it up is the operator's step: stop, and ask
+them to run `capsulectl store init --profile NAME`. Do not run it yourself.
+
 ## Enumerate
 
 ```sh
@@ -117,6 +127,11 @@ Raw `--output` is an exact SDK record usable by verify; readable JSON must
 not be used to reconstruct signed bytes. Verification reports identity/
 signature/trust/content separately and does not establish business truth or
 CLL inclusion. Missing original content is a limitation, not a match.
+`verify --history` reads the file's kind and takes the matching keys: a
+stapled history card (the [Ask](#ask) round) takes `--counterparty-key` and
+`--checkpoint-key`; a History its holder gave you, such as
+`personal_history_basic/1`, takes `--holder-key`. A key flag for the other
+kind is refused (exit 2).
 `verify --capsule` passes on exit 0 with `capsule_identity` and
 `producer_signature_and_trust` `passed`; `verify --bundle` on exit 0 with
 verdict `VALID`; `verify --history` on `ACCEPTED`.
@@ -134,8 +149,11 @@ changing `ReadOnly` as granting SQL privileges or adding a signing key.
 
 REQUEST uses `capsule-seal-request/v1`, a `capsule` object with `ActionID`,
 `ActionType`, `Operator`, `Developer`, `Timestamp`, and a `payload` carrying
-whatever this action's record needs to hold. Resolve real operator/developer
-identities from the profile and the skill's own name — never invent them.
+whatever this action's record needs to hold. Use real identities, never
+invented ones. `Operator` is the `Operator` that `profile show` prints; when it
+is empty, ask the person. The profile holds no developer: `Developer` is the
+name of the agent or skill writing the record (`record action` uses
+`capsulectl` unless given `--developer`).
 Persist the exact request, timestamp and action ID before the first publish.
 The CLI request field `payload` is committed at
 `model_attestation.compute_attestation.agent_input_digest` in verified
@@ -367,6 +385,10 @@ there and run every step below there.
    capsulectl commitment find --file COMMITMENT.json --node-key NODE_KEY --offline
    ```
 
+   This is not only a read: the first `VERIFIED` run for an unwitnessed party
+   saves its checkpoint beside your profiles, and later runs are checked
+   against it (`--pin-dir DIR` keeps it elsewhere).
+
 2. Write the request to a file. The answer is bound to these exact bytes: one
    line, members sorted, no spaces, **no trailing newline** (`printf '%s'`),
    a `nonce` you have not used before, and a `deadline`: a UTC time still
@@ -378,7 +400,8 @@ there and run every step below there.
    {"coverage":{"min_freshness":1},"deadline":"DEADLINE","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
    ```
 
-3. Send it, after "Before you send" above:
+3. Send it, after "Before you send" above (a relay on a private network needs
+   the two flags given below step 5, here and in step 4):
 
    ```sh
    capsulectl record action --profile NAME --name evidence.ask --payload request.json -- \
@@ -396,8 +419,10 @@ there and run every step below there.
      --request request.json --request-event REQUEST_EVENT_ID --output answer.json
    ```
 
-   `status` is `answered`, `pending` (poll again later) or `absent` (the
-   `deadline` passed); the last two exit 3. Go on only with `answered` and
+   `status` is `answered`, `pending` or `absent` (the
+   `deadline` passed); the last two exit 3. No polling interval is set: on
+   `pending`, tell the person, and poll again when they ask or after a few
+   minutes, never in a tight loop. Go on only with `answered` and
    `outcome` `envelope`, using the file this run names in `output`, never an
    older `answer.json`. A refusal is a signed reply whose `reason` is in that
    file; it holds no evidence. If the result lists `other_replies`, stop and

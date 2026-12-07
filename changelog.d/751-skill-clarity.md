@@ -1,0 +1,1 @@
+- Docs: the capsulectl skill says that `publish` needs a human's yes, who runs `store init`, the profile file mode, where `Operator` and `Developer` come from, what `commitment find --offline` writes, which keys `verify --history` takes, and what the seal server's response fields mean; the README's skill paragraph names the four verbs (#751).

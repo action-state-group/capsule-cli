@@ -156,16 +156,20 @@ cp -r capsule-cli/skills/capsulectl /path/to/project/capsulectl-skill
 echo 'Before calling capsulectl, read and follow capsulectl-skill/AGENTS.md.' >> /path/to/project/AGENTS.md
 ```
 
-The skill teaches five verbs: record (`publish`, `cll append`,
-`result build`), verify (`verify`) and show (`cll list`, `get`); check and ask
-belong to the agent skill of the plugin that adds book and deal commands. Setup and operator commands
-(`contract validate`, `contract diff`, `discover`, `plugin ls`, `judge pin`,
-`judge drift pin`, `judge drift reports`, `calibration summarize`) are expert
-verbs, kept with their instructions in `references/expert.md`. Verbs that take
-`--profile` need a profile and an initialized store first; the
-[Quickstart](#quickstart-no-database-server) above makes one.
-The skill never writes a scope file or a schema for you: `discover --scope`
-and `contract validate --schema` always name files you supply.
+The skill teaches four verbs: record (`publish`, `cll append`,
+`cll checkpoint create`, `record action`, `record answer`), ask
+(`commitment find`, `mailbox ask`/`poll`/`inbox`/`reply`,
+`countersign request`), verify (`verify`, `countersign verify`) and show
+(`cll list`, `get`, `bundle`, `disclose`). A program that does not run
+`capsulectl` can record through a local seal and verify server the skill points
+at. Check is an extension an installed plugin adds, with its own skill.
+`contract validate`, `contract diff`, `discover` and `plugin ls` are expert
+verbs, kept with their instructions in `references/expert.md`. Commands that
+use a profile's artifact store or log need the profile and an initialized store
+first. Setting them up, `store init` included, is the operator's step, not the
+skill's; the [Quickstart](#quickstart-no-database-server) above shows it. The
+skill never writes a scope file or a schema for you: `discover --scope` and
+`contract validate --schema` always name files you supply.
 
 The two renderings, and `references/expert.md`, are generated, never edited
 by hand. `cmd/skillgen`, the repository's second binary, validates
