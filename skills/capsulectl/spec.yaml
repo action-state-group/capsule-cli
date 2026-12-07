@@ -226,8 +226,9 @@ verbs:
   - name: verify
     five_verb: verify
     args:
-      - "--profile NAME"
-      - "--capsule FILE"
+      - "--profile NAME --capsule FILE"
+      - "--bundle FILE"
+      - "--history FILE --counterparty-key HEX --checkpoint-key HEX"
     when: >-
       Confirm a Capsule's identity, signature, trust and bound artifacts
       before treating it as authentic — including a record another verb in
@@ -287,9 +288,11 @@ verbs:
     args:
       - "--profile NAME --root CAPSULE_ID --out FILE"
     when: >-
-      Build an Evidence Bundle that carries the disclosed originals, to hand
-      to someone else. Say what it discloses and wait for a person's yes
-      before it leaves the machine. Needs a checkpoint that covers the record.
+      Build an Evidence Bundle that carries originals, to hand to someone else.
+      It carries the originals of EVERY record in the log up to the latest
+      checkpoint, not only the root's: show a person what `cll list` holds and
+      wait for their yes before the file leaves the machine. Needs a checkpoint
+      that covers the record.
     emits: (a disclosure Capsule appended to the log, sealed by the verb)
     emission_mode: primary-action
 
@@ -303,11 +306,15 @@ five_verbs_elsewhere: |-
   checkpoint digests). Only `action` is required; numbers in `input` and
   `output` must be integers or decimal strings; `CAPSULE_SEAL_PORT` and
   `CAPSULE_LEDGER` change the port and the ledger directory (by default it is
-  made where the server starts). `POST /seal` with JSON `action`,
+  made where the server starts, beside its private signing key,
+  `capsule-ledger.signing_key.pem`: never share or commit that file). `POST /seal` with JSON `action`,
   `operator`, `developer`, `input` and `output` returns a `capsule_id`; add
   `confirms` (the first id) and `effect_status` `confirmed` to record the
-  outcome. `GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`. These
-  records go to the server's own ledger, not to a `capsulectl` profile's log.
+  outcome. For example `{"action":"pay_invoice","operator":"acme",
+  "developer":"billing-agent","input":{"invoice":"INV-1","amount":4200}}`.
+  `GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`; `GET /health`
+  says the server is up, and Ctrl-C stops it. These records go to the
+  server's own ledger, not to a `capsulectl` profile's log.
 
   **Ask.** [references/capsule-cli.md](references/capsule-cli.md#ask) walks one
   round: what leaves the machine, the request file, the send, the answer and

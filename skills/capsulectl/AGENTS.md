@@ -54,12 +54,12 @@ each to its command.
 | ask | `mailbox inbox` | `--mailbox-key FILE --nostr-relay URL --out-dir DIR` | When you are the party being asked, read the requests addressed to your mailbox; it sends the relay your mailbox public key ("Before you send"). Each answer is produced by whatever keeps your log; this skill has no command that composes one. | (no capsule — reading requests is local inspection) | not consequential — no capsule |
 | ask | `mailbox reply` | `--mailbox-key FILE --event FILE --reply FILE` | Send a signed answer or refusal your log's keeper wrote, back to the relay the request came from. It sends: follow "Before you send" first. | (the command seals none; the `record action` around it records the send) | run it behind `record action` |
 | ask | `countersign request` | `--profile NAME --service URL --bundle FILE --window LABEL --out FILE` | Ask a countersigning service the operator named to sign over a bundle `bundle` wrote that has no disclosures member. It sends: follow "Before you send" first. | (the command seals none; the `record action` around it records the send) | run it behind `record action` |
-| verify | `verify` | `--profile NAME`<br>`--capsule FILE` | Confirm a Capsule's identity, signature, trust and bound artifacts before treating it as authentic — including a record another verb in this same run just fetched with `get --raw`, or a bare capsule another implementation sealed (its shape is read from the file and named in the output). | (no capsule — checking a bundle is local validation, not a consequential action) | not consequential — no capsule |
+| verify | `verify` | `--profile NAME --capsule FILE`<br>`--bundle FILE`<br>`--history FILE --counterparty-key HEX --checkpoint-key HEX` | Confirm a Capsule's identity, signature, trust and bound artifacts before treating it as authentic — including a record another verb in this same run just fetched with `get --raw`, or a bare capsule another implementation sealed (its shape is read from the file and named in the output). | (no capsule — checking a bundle is local validation, not a consequential action) | not consequential — no capsule |
 | verify | `countersign verify` | `--profile NAME --directory FILE BUNDLE` | Check every countersignature on a bundle, against a countersigner directory the operator trusts, before saying anyone countersigned it; read the named signer's own result, since a bundle with no countersignature also exits 0. | (no capsule — checking a bundle is local validation) | not consequential — no capsule |
 | show | `cll list` | `--profile NAME`<br>`--profile NAME --after N --through N --limit N` | Read the profile's checkpointed log in sequence order — to find an entry, to page through a range, or to confirm an append landed. | (no capsule — reading the log is local inspection, not a consequential action) | not consequential — no capsule |
 | show | `get` | `--profile NAME --capsule-id ID`<br>`--profile NAME --capsule-id ID --raw --output FILE` | Read an existing artifact SDK record by capsule_id — plain for inspection, --raw when the exact bytes must be handed to verify. | (no capsule — reading a record is local inspection, not a consequential action) | not consequential — no capsule |
 | show | `bundle` | `--profile NAME --root CAPSULE_ID --out FILE` | Build an Evidence Bundle that carries no originals, for a countersignature or a check by someone else, on a profile whose log capsulectl keeps. Needs a checkpoint that covers the record. | (no capsule — writing a local file from the log) | not consequential — no capsule |
-| show | `disclose` | `--profile NAME --root CAPSULE_ID --out FILE` | Build an Evidence Bundle that carries the disclosed originals, to hand to someone else. Say what it discloses and wait for a person's yes before it leaves the machine. Needs a checkpoint that covers the record. | (a disclosure Capsule appended to the log, sealed by the verb) | primary action (running it *is* the record) |
+| show | `disclose` | `--profile NAME --root CAPSULE_ID --out FILE` | Build an Evidence Bundle that carries originals, to hand to someone else. It carries the originals of EVERY record in the log up to the latest checkpoint, not only the root's: show a person what `cll list` holds and wait for their yes before the file leaves the machine. Needs a checkpoint that covers the record. | (a disclosure Capsule appended to the log, sealed by the verb) | primary action (running it *is* the record) |
 
 **Record from a program.** A program or agent that does not run
 `capsulectl` can use the local seal and verify HTTP endpoint, capsule-emit's
@@ -70,11 +70,15 @@ authentication; without that variable a configured witness receives
 checkpoint digests). Only `action` is required; numbers in `input` and
 `output` must be integers or decimal strings; `CAPSULE_SEAL_PORT` and
 `CAPSULE_LEDGER` change the port and the ledger directory (by default it is
-made where the server starts). `POST /seal` with JSON `action`,
+made where the server starts, beside its private signing key,
+`capsule-ledger.signing_key.pem`: never share or commit that file). `POST /seal` with JSON `action`,
 `operator`, `developer`, `input` and `output` returns a `capsule_id`; add
 `confirms` (the first id) and `effect_status` `confirmed` to record the
-outcome. `GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`. These
-records go to the server's own ledger, not to a `capsulectl` profile's log.
+outcome. For example `{"action":"pay_invoice","operator":"acme",
+"developer":"billing-agent","input":{"invoice":"INV-1","amount":4200}}`.
+`GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`; `GET /health`
+says the server is up, and Ctrl-C stops it. These records go to the
+server's own ledger, not to a `capsulectl` profile's log.
 
 **Ask.** [references/capsule-cli.md](references/capsule-cli.md#ask) walks one
 round: what leaves the machine, the request file, the send, the answer and

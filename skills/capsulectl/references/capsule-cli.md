@@ -74,6 +74,9 @@ Raw `--output` is an exact SDK record usable by verify; readable JSON must
 not be used to reconstruct signed bytes. Verification reports identity/
 signature/trust/content separately and does not establish business truth or
 CLL inclusion. Missing original content is a limitation, not a match.
+`verify --capsule` passes on exit 0 with `capsule_identity` and
+`producer_signature_and_trust` `passed`; `verify --bundle` on exit 0 with
+verdict `VALID`; `verify --history` on `ACCEPTED`.
 
 ## Publish
 
@@ -97,13 +100,14 @@ records. Keep request field names and artifact binding paths distinct.
 
 ```json
 {"spec_version": "capsule-seal-request/v1",
- "capsule": {"ActionID": "order-17-accept", "ActionType": "fyi",
+ "capsule": {"ActionID": "order-17-shipped", "ActionType": "fyi",
              "Operator": "acme", "Developer": "order-agent",
              "Timestamp": "2026-12-07T19:00:00Z"},
  "payload": {"order": "A-17", "total": "12.00 USD"}}
 ```
 
-`ActionType` is `fyi` (something was done) or `decide` (a decision).
+`ActionType` is `fyi` for something that happened or was done, `decide` for a
+decision you took.
 
 To link a Capsule to the one it derives from, add a `Chain` block to the
 request `capsule` (same field spelling as `ActionID`/`ActionType`/
@@ -250,10 +254,12 @@ capsulectl disclose --profile NAME --root CAPSULE_ID --out BUNDLE.json
 capsulectl verify --bundle BUNDLE.json
 ```
 
-`disclose` writes an Evidence Bundle carrying the root record, the records it
-cites and their disclosed originals, and appends a Capsule recording the
-disclosure to the log. `--suppress agent_input` or `--suppress agent_output`
-withholds that member. It refuses when no checkpoint covers the record; the
+`disclose` writes an Evidence Bundle rooted on CAPSULE_ID that holds the whole
+log up to the latest checkpoint, **with the originals of every record in it**,
+not only the root and what it cites, and appends a Capsule recording the
+disclosure. Tell the person every record `cll list` shows before the file
+leaves the machine. `--suppress agent_input` or `--suppress agent_output`
+withholds that member from all of them; there is no way to withhold one record. It refuses when no checkpoint covers the record; the
 checkpoint is part of this step and needs the profile's checkpoint key.
 `bundle --profile NAME --root CAPSULE_ID --out FILE` writes the same bundle
 without originals and records no disclosure.
@@ -299,7 +305,11 @@ One party asks another for evidence over a Nostr mailbox the other party's
 evidence commitment names. You need, from the operator or the other party: the
 commitment file, and, never read out of the commitment itself, the party's key
 (`NODE_KEY`) and the key its log checkpoints are signed with
-(`CHECKPOINT_KEY`). Use a profile whose log `capsulectl` keeps.
+(`CHECKPOINT_KEY`). Use a profile whose log `capsulectl` keeps. Work in one new
+directory for the whole round: copy the commitment into it, write the request
+there and run every step below there. If the operator says a relay is on a
+private network, add `--relay-map wss://NAME=ws://HOST:PORT
+--allow-private-network` to `mailbox ask` and `mailbox poll`.
 
 1. Check how to ask. Go on only on verdict `VERIFIED`.
 
