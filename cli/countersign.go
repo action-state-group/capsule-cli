@@ -258,6 +258,11 @@ const maxCountersignResponse = 1 << 20
 // postJSON POSTs a JSON body and decodes a JSON response, rejecting unknown
 // fields and any non-200 status the same way the rest of the CLI treats an
 // untrusted network response: named failures, no pass-through.
+//
+// It follows no redirect, whatever client it is given: the body is signed and
+// goes only to target, the address the person approved. A 307 or 308 would
+// otherwise re-send it elsewhere, plain HTTP included. The answered Location is
+// not shown, so the error never suggests an address the service chose.
 func postJSON(ctx context.Context, client *http.Client, target string, body, out any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -268,11 +273,16 @@ func postJSON(ctx context.Context, client *http.Client, target string, body, out
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	direct := *client
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := direct.Do(req)
 	if err != nil {
 		return fmt.Errorf("request to %s failed: %w", target, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return InputError(fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed: the signed submission goes only to the --service URL. Confirm the service's address with its operator, then pass that HTTPS URL as --service", resp.StatusCode))
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCountersignResponse+1))
 	if err != nil {
 		return err
