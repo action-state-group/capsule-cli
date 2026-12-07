@@ -60,12 +60,16 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	publish := []string{"publish", "--profile", p.Name, "--request", request}
 	list := []string{"cll", "list", "--profile", p.Name}
 	get := []string{"get", "--profile", p.Name, "--capsule-id", id}
-	refused := func(args []string, missing string) {
+	run := "run `capsulectl store init --profile " + p.Name + "`"
+	refused := func(args []string, missing string, next ...string) {
 		t.Helper()
+		if len(next) == 0 {
+			next = []string{run}
+		}
 		code, _, stderr := runCapsulectl(t, args...)
 		assert.Equal(t, 1, code, args)
 		assert.Contains(t, stderr, "store is not initialized: "+missing, args)
-		assert.Contains(t, stderr, "capsulectl store init --profile "+p.Name, args)
+		assert.Contains(t, stderr, next[0], args)
 	}
 	suppressed := func(args []string) {
 		t.Helper()
@@ -87,6 +91,18 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	refused(list, "it has no log "+strconv.Quote(p.LogID))
 	refused(get, "it has no artifact tables")
 
+	// A read-only profile is not told to run what it would refuse.
+	readOnly := p
+	readOnly.Name, readOnly.ReadOnly = "reader", true
+	require.NoError(t, SaveProfile(readOnly, false))
+	refused([]string{"cll", "list", "--profile", "reader"}, "it has no log "+strconv.Quote(p.LogID), "its operator runs `capsulectl store init` with a writable profile")
+
+	// The log without the artifact tables.
+	_, coordinate, err := connection(p)
+	require.NoError(t, err)
+	require.NoError(t, initLog(t.Context(), p, coordinate, p.LogID))
+	refused(publish, "it has no artifact tables")
+
 	code, _, stderr := runCapsulectl(t, "store", "init", "--profile", p.Name)
 	require.Equal(t, 0, code, stderr)
 	code, _, stderr = runCapsulectl(t, publish...)
@@ -97,7 +113,22 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 
 	// The schema is there, but not this log.
 	other := append(append([]string{}, list...), "--log-id", "other-log")
-	refused(other, `it has no log "other-log"`)
+	// The profile's own `store init` would not create a log a flag named.
+	refused(other, `it has no log "other-log"`, `its operator runs `+"`capsulectl store init`"+` with a writable profile for this store whose log_id is "other-log"`)
+
+	// The artifact tables without the log: a stored record is still readable.
+	var stored string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT capsule_id FROM capsule_store_capsules WHERE namespace=?", p.Namespace).Scan(&stored))
+	exec("DELETE FROM cll_nodes")
+	exec("DELETE FROM cll_entries")
+	exec("DELETE FROM cll_meta")
+	code, _, stderr = runCapsulectl(t, "get", "--profile", p.Name, "--capsule-id", stored)
+	require.Equal(t, 0, code, stderr)
+	refused(list, "it has no log "+strconv.Quote(p.LogID))
+	code, _, stderr = runCapsulectl(t, "store", "init", "--profile", p.Name)
+	require.Equal(t, 0, code, stderr)
+	code, _, stderr = runCapsulectl(t, publish...)
+	require.Equal(t, 0, code, stderr)
 
 	// Entries without their metadata are damage, not a new store.
 	exec("DELETE FROM cll_meta WHERE log_id=?", p.LogID)
@@ -105,9 +136,12 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	suppressed(publish)
 	exec("DROP TABLE cll_meta")
 	suppressed(list)
+	// Nodes alone are damage too.
+	exec("INSERT INTO cll_nodes(log_id,position,node) VALUES(?,?,?)", p.LogID, 0, make([]byte, 32))
+	exec("DELETE FROM cll_entries")
+	suppressed(list)
 
 	// Unreadable metadata likewise.
-	exec("DELETE FROM cll_entries")
 	exec("DELETE FROM cll_nodes")
 	code, _, stderr = runCapsulectl(t, "store", "init", "--profile", p.Name)
 	require.Equal(t, 0, code, stderr)

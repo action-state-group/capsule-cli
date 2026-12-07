@@ -271,8 +271,11 @@ func OpenTarget(ctx context.Context, p Profile, use TargetUse) (*Target, error) 
 	}
 	t, err := openTarget(ctx, p, use)
 	var logErr *logOpenError
-	if use != UseInitialization && errors.As(err, &logErr) && logNeverProvisioned(ctx, p) {
-		return nil, notInitialized(p, "it has no log "+strconv.Quote(p.LogID), "a writable profile whose log_id is "+strconv.Quote(p.LogID))
+	// Only a failure that a missing log can cause is looked into: the CLL
+	// reports missing metadata as ErrCorrupt.
+	if use != UseInitialization && !p.HasOwnedStore() && errors.As(err, &logErr) &&
+		(errors.Is(logErr, cll.ErrCorrupt) || missingTable(logErr)) && logNeverProvisioned(ctx, p) {
+		return nil, notInitialized(p, "it has no log "+strconv.Quote(p.LogID))
 	}
 	return t, err
 }
@@ -286,22 +289,24 @@ type logOpenError struct{ error }
 
 func (e *logOpenError) Unwrap() error { return e.error }
 
-func notInitialized(p Profile, missing, on string) error {
-	return Hint(errStoreNotInitialized, missing+"; run `capsulectl store init --profile "+p.Name+"` ("+on+")")
-}
-
-// probe runs a read that selects at most one row of a sqlite or mysql store.
-// missing reports that the store lacks the row or its table; any other failure
-// is returned, and says nothing about what the store holds.
-func probe(ctx context.Context, db *sql.DB, query string, args ...any) (missing bool, err error) {
-	var one int
-	err = db.QueryRowContext(ctx, query, args...).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) || missingTable(err) {
-		return true, nil
+// notInitialized names the `store init` that provisions what p was opened
+// for. `store init --profile` is offered only when it would: a read-only
+// profile refuses it, and it initializes the saved log_id, not one a flag
+// named for this run.
+func notInitialized(p Profile, missing string) error {
+	saved, err := LoadProfile(p.Name)
+	if p.ReadOnly || err != nil || saved.LogID != p.LogID {
+		on := "`capsulectl store init` with a writable profile for this store"
+		if p.LogID != "" {
+			on += " whose log_id is " + strconv.Quote(p.LogID)
+		}
+		return Hint(errStoreNotInitialized, missing+"; its operator runs "+on)
 	}
-	return false, err
+	return Hint(errStoreNotInitialized, missing+"; run `capsulectl store init --profile "+p.Name+"`")
 }
 
+// missingTable reports that a sqlite or mysql query named a table the store
+// does not have.
 func missingTable(err error) bool {
 	var mysqlErr *driver.MySQLError
 	if errors.As(err, &mysqlErr) {
@@ -311,8 +316,9 @@ func missingTable(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table")
 }
 
-// logNeverProvisioned reports whether p's store holds neither metadata nor
-// entries for its log. Entries without metadata are damage, not a new store.
+// logNeverProvisioned reports whether p's store holds nothing at all for its
+// log. Anything left without the metadata is damage, not a new store. A probe
+// that fails otherwise says nothing, so it reports false.
 func logNeverProvisioned(ctx context.Context, p Profile) bool {
 	if p.Type != "sqlite" && p.Type != "mysql" {
 		return false
@@ -326,26 +332,25 @@ func logNeverProvisioned(ctx context.Context, p Profile) bool {
 	for _, query := range []string{
 		"SELECT 1 FROM cll_meta WHERE log_id=? LIMIT 1",
 		"SELECT 1 FROM cll_entries WHERE log_id=? LIMIT 1",
+		"SELECT 1 FROM cll_nodes WHERE log_id=? LIMIT 1",
+		"SELECT 1 FROM cll_witnesses WHERE log_id=? LIMIT 1",
 	} {
-		if missing, err := probe(ctx, db, query, p.LogID); err != nil || !missing {
+		var one int
+		if err := db.QueryRowContext(ctx, query, p.LogID).Scan(&one); !errors.Is(err, sql.ErrNoRows) && !missingTable(err) {
 			return false
 		}
 	}
 	return true
 }
 
-// explainArtifacts replaces an artifact store failure with the store init
-// refusal when the store's table is not there. It is applied to a failed call,
-// never at open, so a caller may still open first and Init the store itself.
-func (t *Target) explainArtifacts(ctx context.Context, err error) error {
-	if err == nil || t.db == nil {
+// explainArtifacts replaces an artifact store failure that is a missing table
+// with the store init refusal. It is applied to a failed call, never at open,
+// so a caller may still open first and Init the store itself.
+func (t *Target) explainArtifacts(err error) error {
+	if t.db == nil || t.Profile.HasOwnedStore() || !missingTable(err) {
 		return err
 	}
-	var one int
-	if probeErr := t.db.QueryRowContext(ctx, "SELECT 1 FROM capsule_store_capsules LIMIT 1").Scan(&one); !missingTable(probeErr) {
-		return err
-	}
-	return notInitialized(t.Profile, "it has no artifact tables", "a writable profile with a namespace")
+	return notInitialized(t.Profile, "it has no artifact tables")
 }
 
 // ownerMarker is what a sqlite store records about its owner.
@@ -646,7 +651,7 @@ func (t *Target) preparePublication(ctx context.Context, r Request, private ed25
 		return Publication{}, ErrPartial
 	}
 	if err = t.Artifacts.Put(ctx, record); err != nil {
-		return Publication{}, t.explainArtifacts(ctx, err)
+		return Publication{}, t.explainArtifacts(err)
 	}
 	return Publication{Namespace: t.Profile.Namespace, LogID: t.Profile.LogID, CapsuleID: record.CapsuleID, State: "pending"}, nil
 }
