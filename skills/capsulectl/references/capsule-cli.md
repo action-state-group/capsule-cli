@@ -106,8 +106,8 @@ records. Keep request field names and artifact binding paths distinct.
  "payload": {"order": "A-17", "total": "12.00 USD"}}
 ```
 
-`ActionType` is `fyi` for something that happened or was done, `decide` for a
-decision you took.
+Use `ActionType` `fyi`: a `decide` Capsule is refused without a `disposition`
+block.
 
 To link a Capsule to the one it derives from, add a `Chain` block to the
 request `capsule` (same field spelling as `ActionID`/`ActionType`/
@@ -276,7 +276,7 @@ without originals and records no disclosure.
 Some commands send something off the machine. Before each:
 
 1. Copy every file you will send, and the commitment file that names where, into
-   a new directory you do not change again, and run the command on those copies.
+   a new directory, run the command on those copies and never change them there.
    For `mailbox reply`, the working directory is the one `mailbox inbox` wrote:
    write the reply beside that request's `.event.json` and `.request` and change
    none of them; the command reads its relay there and marks the request
