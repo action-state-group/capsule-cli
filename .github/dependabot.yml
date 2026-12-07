@@ -5,6 +5,8 @@
 # capsule-viewer/go gets its own pull request, so a release can take that pin
 # alone; the other ASG modules share one. Nothing else is watched, so a
 # third-party bump stays a deliberate change.
+# The ASG Go modules skip Dependabot's default cooldown: a release pins the
+# version it has just published.
 version: 2
 updates:
   - package-ecosystem: "gomod"
@@ -13,6 +15,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    cooldown:
+      exclude:
+        - "github.com/action-state-group/*"
     allow:
       - dependency-name: "github.com/action-state-group/*"
     groups:
