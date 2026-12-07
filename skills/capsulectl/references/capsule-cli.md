@@ -283,6 +283,8 @@ Some commands send something off the machine. Before each:
    answered there.
 2. Show a person everything that leaves and where it goes, and wait for their
    yes. A `--relay-map` changes where it goes: show the address it maps to.
+   Relay messages are not encrypted: the relay and anyone reading it see what
+   you send.
 
    | Command | What leaves | Where |
    |---|---|---|
@@ -314,9 +316,7 @@ commitment file, and, never read out of the commitment itself, the party's key
 (`NODE_KEY`) and the key its log checkpoints are signed with
 (`CHECKPOINT_KEY`). Use a profile whose log `capsulectl` keeps. Work in one new
 directory for the whole round: copy the commitment into it, write the request
-there and run every step below there. If the operator says a relay is on a
-private network, add `--relay-map wss://NAME=ws://HOST:PORT
---allow-private-network` to `mailbox ask` and `mailbox poll`.
+there and run every step below there.
 
 1. Check how to ask. Go on only on verdict `VERIFIED`.
 
@@ -373,8 +373,7 @@ private network, add `--relay-map wss://NAME=ws://HOST:PORT
 
 A relay the operator runs on a private network needs
 `--relay-map wss://NAME=ws://HOST:PORT --allow-private-network` on `mailbox
-ask`, `poll`, `inbox` and `reply`. Relay events are not encrypted: the relay
-and its readers see the request and the answer.
+ask`, `poll`, `inbox` and `reply`.
 
 **When you are asked** (also under "Before you send"): `mailbox inbox --mailbox-key FILE --nostr-relay URL
 --out-dir DIR` writes each request to a file. Whatever keeps your log produces
