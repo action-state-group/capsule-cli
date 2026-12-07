@@ -65,7 +65,7 @@ capsulectl cll list --profile NAME --after AFTER --through THROUGH --limit 1000
 
 AFTER is exclusive, THROUGH inclusive. Omit through for discovery. Result
 fields: entries (sequence, capsule_id, appended_at), next_after, log_id,
-store_id. Default limit 100; maximum 1000. next_after is a cursor, not
+spec_version, voice. Default limit 100; maximum 1000. next_after is a cursor, not
 has_more. Preserve through across pages. Stop at through or an empty page;
 reject non-advancing cursors on nonempty pages. Account for every entry even
 when excluded from downstream work.
