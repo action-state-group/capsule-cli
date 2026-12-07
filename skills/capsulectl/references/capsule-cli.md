@@ -430,12 +430,10 @@ there and run every step below there.
 
    `status` is `answered`, `pending` or `absent` (the
    `deadline` passed); the last two exit 3. No polling interval is set: on
-   `pending`, tell the person, and poll again when they ask or after a few
-   minutes, never in a tight loop and never waiting past the `deadline`. A
-   reply counts by when this machine receives it, and a poll can take a while
-   (it asks each relay in turn), so start the last one several minutes before
-   the `deadline`: a reply received after it reads `absent` even if it was
-   sent in time. Go on only with `answered` and
+   `pending`, tell the person, and poll again every few minutes while a poll
+   can still finish before the `deadline`, never in a tight loop. A reply
+   counts only if this machine receives it by the `deadline`.
+   Go on only with `answered` and
    `outcome` `envelope`, using the file this run names in `output`, never an
    older `answer.json`. A refusal is a signed reply whose `reason` is in that
    file; it holds no evidence. If the result lists `other_replies`, stop and
