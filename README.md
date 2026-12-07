@@ -1488,11 +1488,17 @@ SCRAPI witness the profile names and has no SCRAPI witness of its own.
 
 ## Output and known limitations
 
-Successful stdout is one JSON object:
-`{"spec_version":"capsule-cli-result/v1",...}`.
+A result is one JSON object on stdout:
+`{"spec_version":"capsule-cli-result/v1",...}`. Not every successful command
+prints one: `bundle` and `disclose` print the Evidence Bundle itself, or nothing
+with `--out`; `permalink` prints a URL; `contract validate`, `contract diff`,
+`discover` and `map` print text by default; and a plugin's command prints
+whatever the plugin prints.
 Diagnostics never expose raw driver/config/service errors. Exit codes: 0 success,
-1 operational failure, 2 invalid input/profile, 3 partial verification, 4 durable delivery pending,
-5 frozen input/target conflict, 6 alarm (a monitor such as `deal canary watch`), 7 paused for the user (a deal step that needs the user's approval first). Inspect the exit code, not only a result object.
+1 operational failure or a failing verdict (an invalid document or bundle, a breaking contract diff, a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification, 4 durable delivery pending (also a `record action` command that ran but whose record is not sealed yet; do not run it again),
+5 frozen input/target conflict, 6 alarm (a monitor such as `deal canary watch`), 7 paused for the user (a step that needs the user's approval first), 8 refused by the check
+(`record action` ran nothing). A plugin's command that exits on its own keeps the
+plugin's exit status; one that is killed or cannot start exits 1. Inspect the exit code, not only a result object.
 Verification lists passed/not-performed checks instead of calling all evidence valid.
 
 Only `store init` calls CLL `Init` and provisions selected library schemas.

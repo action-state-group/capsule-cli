@@ -5,15 +5,28 @@ Compatible implementation: capsule-cli, installed on the execution host as
 skill; invoke it as `capsulectl`. Requires a configured profile on the
 execution host. No database credentials belong in prompts or skill output.
 
-All successful stdout is a flat JSON object with `spec_version=capsule-cli-result/v1`.
-There is no result wrapper. Check process exit status before parsing; a JSON
+A result object is a flat JSON object with `spec_version=capsule-cli-result/v1`;
+there is no result wrapper. Not every successful command prints one. For
+example, `bundle` and `disclose` print the Evidence Bundle itself, or nothing
+with `--out FILE`; `permalink` prints a URL; `contract validate`, `contract diff`,
+`discover` and `map` print text by default; and a plugin's command prints
+whatever the plugin prints. Check process exit status before parsing; a JSON
 report does not imply success. Every result object carries `voice` (`silent`,
 `ask`, `line`, `report` or `error`) and, when it speaks, `say`: the words to
-tell the user, verbatim. A command that fails without printing a result
-prints one object with `voice: "error"`, `hold: true`, `say` and the reason in
-`error`, after the usual stderr line and with the same exit status. Errors: 1 operational, 2 input, 3 partial
-verification, 4 publication pending, 5 conflict. Never suppress errors with an
-empty-list fallback.
+tell the user, verbatim. A command that fails having written nothing to
+stdout prints one object with `voice: "error"`, `hold: true`, `say` and the
+reason in `error`, after the usual stderr line and with the same exit status;
+one that already printed a report (such as `contract validate`) and a plugin's
+command that ran do not. Exit codes: 0 success; 1 operational failure or a
+failing verdict (an invalid document or bundle, a breaking contract diff, a
+command that `record action` ran and that failed); 2 input; 3 partial
+verification; 4 publication pending; 5 conflict; 6 alarm; 7 paused for the user;
+8 refused by the check. If `record action` ran the command but could not seal
+its record, it exits 4: save the request printed on stderr to a file, finish
+with `capsulectl publish --profile NAME --request FILE` on the same profile,
+and do not run the command again. A plugin's command that exits on its
+own keeps the plugin's exit status; one that is killed or cannot start exits 1.
+Never suppress errors with an empty-list fallback.
 
 This document extends the reference `evaluation-compiler` carried
 (`references/capsule-cli.md` there) with the verbs it never needed:
@@ -32,7 +45,10 @@ capsulectl profile show NAME
 `profile list` returns `{"profiles":[NAME, …]}` — the configured profile
 names, for discovery only (it carries no store/namespace details). Resolve a
 specific one with `profile show NAME` (NAME is positional, not a `--profile`
-flag). Read `StoreID`, `Namespace` and `LogID` to freeze the target;
+flag). Read `Type`, `Connection` (`Host`, `Port`, `Database`, `URL`), `Namespace` and
+`LogID` to freeze the target. For `sqlite` and `jsonl`, `Database` is a path,
+and a relative one resolves against the working directory: freeze the absolute
+path and run from the same directory.
 `ReadOnly` describes write configuration. Do not save the entire profile or
 its credentials in the run or skill output. The store backend (`Type`) may be
 `mysql`, `sqlite` or `jsonl`; all three expose the same CLL/get/verify/
