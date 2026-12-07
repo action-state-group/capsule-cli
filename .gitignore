@@ -6,3 +6,4 @@ coverage.out
 /capsulectl
 /capsule
 .DS_Store
+__pycache__/
