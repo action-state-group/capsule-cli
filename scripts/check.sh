@@ -72,8 +72,8 @@ step build
 make build
 
 step changelog fragments
-python3 .github/changelog_fragments.py check
-(cd .github && python3 -m unittest test_changelog_fragments)
+python3 -B .github/changelog_fragments.py check
+(cd .github && python3 -B -m unittest test_changelog_fragments)
 
 if $light; then
   step the repository walk test
