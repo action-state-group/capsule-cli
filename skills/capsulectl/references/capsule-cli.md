@@ -45,8 +45,8 @@ capsulectl profile show NAME
 `profile list` returns `{"profiles":[NAME, …]}` — the configured profile
 names, for discovery only (it carries no store/namespace details). Resolve a
 specific one with `profile show NAME` (NAME is positional, not a `--profile`
-flag). Read `Type`, `Connection` (`Host`, `Port`, `Database`, `URL`), `Namespace` and
-`LogID` to freeze the target. For `sqlite` and `jsonl`, `Database` is a path,
+flag). Read `Type`, `Connection` (`Host`, `Port`, `Database`, `URL`, `RequesterID`),
+`Namespace` and `LogID` to freeze the target. For `sqlite` and `jsonl`, `Database` is a path,
 and a relative one resolves against the working directory: freeze the absolute
 path and run from the same directory.
 `ReadOnly` describes write configuration. Do not save the entire profile or
@@ -58,9 +58,9 @@ adds `record_type`, `record_id` and `capsule_carried`. Its internal records
 are listed only with `--all`.
 
 `Type` may also be `mesh-plugin`, a remote profile with no artifact store or
-CLL backend, so what this reference reads from or writes to a store does not
-apply to it. It is for reading another party's book (needs the evidence book
-plugin):
+CLL backend, so commands that read or write a store, such as `cll`, `get` and
+`publish`, do not apply to it. It is for reading another party's book (needs
+the evidence book plugin):
 
 ```sh
 capsulectl book remote head --profile NAME --party PEER_ID
@@ -71,8 +71,18 @@ capsulectl book remote request --profile NAME --party PEER_ID --request FILE
 
 Freeze the target as `Connection.URL` (the mesh node) and the party, not
 `Namespace` or `LogID`. `head`, `list`, `get`, and a `request` file that names
-no `requester_id`, need the profile's `Connection.RequesterID` (the node's own
-full peer id, 64 lowercase hex) and are refused without it.
+no `requester_id`, need the profile's `Connection.RequesterID`: the node's own
+full peer id (64 lowercase hex, not the short id its status shows), set with
+`capsulectl profile update --profile NAME --requester-id ID`. They are refused
+without it.
+
+Each of the four sends a request off the machine, so first show the person the
+party and what will be asked. Record bundles come back as the party sent them,
+not verified, and `verify --bundle` does not accept them: do not treat one as
+checked. `head` checks the checkpoint's signature but cannot detect a withheld
+newer checkpoint. Pin the party's keys, obtained independently, with
+`--responder-key` (refusals) and `--responder-checkpoint-key` (`head`); without
+them a validly signed refusal or head from any key is accepted.
 
 ## Enumerate
 
