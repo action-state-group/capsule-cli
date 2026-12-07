@@ -1564,89 +1564,71 @@ func TestCountersignDuplicateTimeMarkerKeysFoldBeforeTheGuard(t *testing.T) {
 }
 
 // `countersign request` sends the signed submission to the --service URL and
-// nowhere else (#738): no redirect is followed, whatever its status or scheme,
-// the bundle file stays as it was, and the error never repeats the address the
-// service answered with.
+// nowhere else (#738): no redirect is followed, whatever its status, scheme or
+// Location, the bundle file stays as it was, and the error never repeats the
+// address the service answered with.
 func TestCountersignRequestRefusesRedirects(t *testing.T) {
 	profile, _ := profileFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	require.NoError(t, SaveProfile(profile, false))
 
-	var targetRequests, serviceRequests atomic.Int64
+	var targetRequests atomic.Int64
 	count := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { targetRequests.Add(1) })
 	tlsTarget := httptest.NewTLSServer(count)
 	defer tlsTarget.Close()
 	plainTarget := httptest.NewServer(count)
 	defer plainTarget.Close()
-
-	var status int
-	var location string
-	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		serviceRequests.Add(1)
-		if location != "" {
-			w.Header().Set("Location", location)
-		}
-		w.WriteHeader(status)
-	}))
-	defer service.Close()
 	old := newCountersignClient
-	newCountersignClient = func() *http.Client {
-		return &http.Client{Transport: service.Client().Transport, Timeout: 5 * time.Second}
-	}
 	t.Cleanup(func() { newCountersignClient = old })
 
-	request := func(t *testing.T) error {
-		raw := timeMarkerFixture(t, "new-unmarked")
-		path := filepath.Join(t.TempDir(), "bundle.json")
-		require.NoError(t, os.WriteFile(path, raw, 0o600))
-		serviceRequests.Store(0)
-		targetRequests.Store(0)
-		_, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", service.URL, "--window", "30d", "--bundle", path)
-		after, readErr := os.ReadFile(path)
-		require.NoError(t, readErr)
-		assert.EqualValues(t, 1, serviceRequests.Load())
-		assert.Zero(t, targetRequests.Load(), "nothing reaches the redirect target")
-		assert.Equal(t, raw, after)
-		return err
-	}
-
-	for _, tc := range []struct {
-		status int
-		target string
-	}{
-		{http.StatusMovedPermanently, tlsTarget.URL},
-		{http.StatusFound, tlsTarget.URL},
-		{http.StatusSeeOther, tlsTarget.URL},
-		{http.StatusTemporaryRedirect, tlsTarget.URL},
-		{http.StatusPermanentRedirect, tlsTarget.URL},
-		{http.StatusTemporaryRedirect, plainTarget.URL},
-		{http.StatusPermanentRedirect, plainTarget.URL},
-		// No Location: Go hands a 307 or 308 back without following.
-		{http.StatusTemporaryRedirect, ""},
-	} {
-		t.Run(fmt.Sprintf("%d to %s", tc.status, tc.target), func(t *testing.T) {
-			status, location = tc.status, tc.target
-			err := request(t)
-			require.ErrorIs(t, err, ErrInput)
-			shown := SafeError(err)
-			assert.Contains(t, shown, fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed", tc.status))
-			if tc.target != "" {
-				assert.NotContains(t, shown, tc.target)
-			}
-		})
-	}
-	// A Location Go cannot use fails inside the client, still without a second request.
 	for _, tc := range []struct {
 		name     string
 		status   int
 		location string
 	}{
+		{"301", http.StatusMovedPermanently, tlsTarget.URL},
+		{"302", http.StatusFound, tlsTarget.URL},
+		{"303", http.StatusSeeOther, tlsTarget.URL},
+		{"307", http.StatusTemporaryRedirect, tlsTarget.URL},
+		{"308", http.StatusPermanentRedirect, tlsTarget.URL},
+		{"307 to plain HTTP", http.StatusTemporaryRedirect, plainTarget.URL},
+		{"308 to plain HTTP", http.StatusPermanentRedirect, plainTarget.URL},
 		{"302 without Location", http.StatusFound, ""},
+		{"307 without Location", http.StatusTemporaryRedirect, ""},
 		{"307 with an unparsable Location", http.StatusTemporaryRedirect, "https://%zz"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, location = tc.status, tc.location
-			require.Error(t, request(t))
+			var serviceRequests atomic.Int64
+			service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				serviceRequests.Add(1)
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer service.Close()
+			newCountersignClient = func() *http.Client {
+				return &http.Client{Transport: service.Client().Transport, Timeout: 5 * time.Second}
+			}
+			raw := timeMarkerFixture(t, "new-unmarked")
+			path := filepath.Join(t.TempDir(), "bundle.json")
+			require.NoError(t, os.WriteFile(path, raw, 0o600))
+			targetRequests.Store(0)
+
+			_, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", service.URL, "--window", "30d", "--bundle", path)
+
+			require.ErrorIs(t, err, ErrInput)
+			assert.Equal(t, 2, ExitCode(err))
+			shown := SafeError(err)
+			assert.Contains(t, shown, fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed", tc.status))
+			if tc.location != "" {
+				assert.NotContains(t, shown, tc.location)
+			}
+			assert.EqualValues(t, 1, serviceRequests.Load())
+			assert.Zero(t, targetRequests.Load(), "nothing reaches the redirect target")
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, raw, after)
 		})
 	}
 }

@@ -255,6 +255,24 @@ func validateDirectory(raw string) (string, error) {
 
 const maxCountersignResponse = 1 << 20
 
+// refuseRedirects fails every 3xx before the client reads its Location, so a
+// missing or unparsable one is refused with the same words as any redirect.
+type refuseRedirects struct{ base http.RoundTripper }
+
+func (r refuseRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := r.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil || resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return resp, err
+	}
+	// Nothing in a refused redirect's body is used.
+	_ = resp.Body.Close()
+	return nil, InputError(fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed: the signed submission goes only to the --service URL. Confirm the service's address with its operator, then pass that HTTPS URL as --service", resp.StatusCode))
+}
+
 // postJSON POSTs a JSON body and decodes a JSON response, rejecting unknown
 // fields and any non-200 status the same way the rest of the CLI treats an
 // untrusted network response: named failures, no pass-through.
@@ -274,15 +292,12 @@ func postJSON(ctx context.Context, client *http.Client, target string, body, out
 	}
 	req.Header.Set("Content-Type", "application/json")
 	direct := *client
-	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	direct.Transport = refuseRedirects{client.Transport}
 	resp, err := direct.Do(req)
 	if err != nil {
 		return fmt.Errorf("request to %s failed: %w", target, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return InputError(fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed: the signed submission goes only to the --service URL. Confirm the service's address with its operator, then pass that HTTPS URL as --service", resp.StatusCode))
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCountersignResponse+1))
 	if err != nil {
 		return err
