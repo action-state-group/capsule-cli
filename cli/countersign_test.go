@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1560,4 +1561,75 @@ func TestCountersignDuplicateTimeMarkerKeysFoldBeforeTheGuard(t *testing.T) {
 	require.ErrorIs(t, err, ErrInput)
 	assert.ErrorContains(t, err, "capsule_id does not match its content")
 	require.NoError(t, refuseCallerTimedBundle(replaced(`"evidence_time_marker":{"rule":1,"rule":1}`)))
+}
+
+// `countersign request` sends the signed submission to the --service URL and
+// nowhere else (#738): no redirect is followed, whatever its status, scheme or
+// Location, the bundle file stays as it was, and the error never repeats the
+// address the service answered with.
+func TestCountersignRequestRefusesRedirects(t *testing.T) {
+	profile, _ := profileFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	require.NoError(t, SaveProfile(profile, false))
+
+	var targetRequests atomic.Int64
+	count := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { targetRequests.Add(1) })
+	tlsTarget := httptest.NewTLSServer(count)
+	defer tlsTarget.Close()
+	plainTarget := httptest.NewServer(count)
+	defer plainTarget.Close()
+	old := newCountersignClient
+	t.Cleanup(func() { newCountersignClient = old })
+
+	for _, tc := range []struct {
+		name     string
+		status   int
+		location string
+	}{
+		{"301", http.StatusMovedPermanently, tlsTarget.URL},
+		{"302", http.StatusFound, tlsTarget.URL},
+		{"303", http.StatusSeeOther, tlsTarget.URL},
+		{"307", http.StatusTemporaryRedirect, tlsTarget.URL},
+		{"308", http.StatusPermanentRedirect, tlsTarget.URL},
+		{"307 to plain HTTP", http.StatusTemporaryRedirect, plainTarget.URL},
+		{"308 to plain HTTP", http.StatusPermanentRedirect, plainTarget.URL},
+		{"302 without Location", http.StatusFound, ""},
+		{"307 without Location", http.StatusTemporaryRedirect, ""},
+		{"307 with an unparsable Location", http.StatusTemporaryRedirect, "https://%zz"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var serviceRequests atomic.Int64
+			service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				serviceRequests.Add(1)
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer service.Close()
+			newCountersignClient = func() *http.Client {
+				return &http.Client{Transport: service.Client().Transport, Timeout: 5 * time.Second}
+			}
+			raw := timeMarkerFixture(t, "new-unmarked")
+			path := filepath.Join(t.TempDir(), "bundle.json")
+			require.NoError(t, os.WriteFile(path, raw, 0o600))
+			targetRequests.Store(0)
+
+			_, err := invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", service.URL, "--window", "30d", "--bundle", path)
+
+			require.ErrorIs(t, err, ErrInput)
+			assert.Equal(t, 2, ExitCode(err))
+			shown := SafeError(err)
+			assert.Contains(t, shown, fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed", tc.status))
+			assert.Contains(t, shown, "the --service URL received the signed submission, and it was sent nowhere else")
+			if tc.location != "" {
+				assert.NotContains(t, shown, tc.location)
+			}
+			assert.EqualValues(t, 1, serviceRequests.Load())
+			assert.Zero(t, targetRequests.Load(), "nothing reaches the redirect target")
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, raw, after)
+		})
+	}
 }

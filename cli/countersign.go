@@ -255,9 +255,32 @@ func validateDirectory(raw string) (string, error) {
 
 const maxCountersignResponse = 1 << 20
 
+// refuseRedirects fails every 3xx before the client reads its Location, so a
+// missing or unparsable one is refused with the same words as any redirect.
+type refuseRedirects struct{ base http.RoundTripper }
+
+func (r refuseRedirects) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := r.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil || resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return resp, err
+	}
+	// Nothing in a refused redirect's body is used.
+	_ = resp.Body.Close()
+	return nil, InputError(fmt.Sprintf("--service answered with an HTTP %d redirect, which was not followed: the --service URL received the signed submission, and it was sent nowhere else. Confirm the service's address with its operator, then pass that HTTPS URL as --service", resp.StatusCode))
+}
+
 // postJSON POSTs a JSON body and decodes a JSON response, rejecting unknown
 // fields and any non-200 status the same way the rest of the CLI treats an
 // untrusted network response: named failures, no pass-through.
+//
+// It follows no redirect, whatever client it is given: the body is signed and
+// goes only to target, the address the person approved. A 307 or 308 would
+// otherwise re-send it elsewhere, plain HTTP included. The answered Location is
+// not shown, so the error never suggests an address the service chose.
 func postJSON(ctx context.Context, client *http.Client, target string, body, out any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -268,7 +291,9 @@ func postJSON(ctx context.Context, client *http.Client, target string, body, out
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	direct := *client
+	direct.Transport = refuseRedirects{client.Transport}
+	resp, err := direct.Do(req)
 	if err != nil {
 		return fmt.Errorf("request to %s failed: %w", target, err)
 	}
