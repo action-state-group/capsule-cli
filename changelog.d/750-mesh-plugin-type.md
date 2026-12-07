@@ -1,0 +1,1 @@
+- The capsulectl skill reference now describes the `mesh-plugin` profile type: no store, used to read another party's book with `book remote` (#750).
