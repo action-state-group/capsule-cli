@@ -59,6 +59,8 @@ jobs:
         run: bash scripts/check-moved-paths.sh --fail
       - name: The test sharding script splits every test once
         run: bash scripts/check-shard-tests.sh
+      - name: The light pre-push check selects the right tests
+        run: bash scripts/check-light-packages.sh
       - name: The contract case library's pins name the engine's files
         # cli/testdata/contract/cases/SOURCE.json against the public
         # capsule-engine commit it names (capsule-cli#658).
@@ -80,8 +82,9 @@ jobs:
     # name, six race shards still ran at 14 minutes (capsule-cli#407).
     # Pull requests run the two plain shards only; the eight race shards run
     # on push to main and on the nightly, four at a time
-    # (asg-agent-team-ethan#409). `make check` runs both passes, and every
-    # other pull request job but seal-pr-capsule, locally. scripts/test.sh
+    # (asg-agent-team-ethan#409). Before a push, `make check-light` runs both
+    # passes of the packages the change touches; `make check` runs both of
+    # every package. scripts/test.sh
     # finds the runner's google-chrome for the page tests and installs the
     # pinned Python verifiers for the Go/Python agreement tests
     # (capsule-cli#658).
