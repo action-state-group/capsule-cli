@@ -257,8 +257,15 @@ capsulectl verify --bundle BUNDLE.json
 `disclose` writes an Evidence Bundle rooted on CAPSULE_ID that holds the whole
 log up to the latest checkpoint, **with the originals of every record in it**,
 not only the root and what it cites, and appends a Capsule recording the
-disclosure. Tell the person every record `cll list` shows before the file
-leaves the machine. `--suppress agent_input` or `--suppress agent_output`
+disclosure. (Only `agent_input` and `agent_output` originals that are still
+held are carried, and never those of earlier disclosure records.) Writing the
+file sends nothing. Before it leaves the machine, have the person review the
+file itself, and get their yes to sending it; list what it opens with:
+
+```sh
+jq '.disclosures' BUNDLE.json
+```
+ `--suppress agent_input` or `--suppress agent_output`
 withholds that member from all of them; there is no way to withhold one record. It refuses when no checkpoint covers the record; the
 checkpoint is part of this step and needs the profile's checkpoint key.
 `bundle --profile NAME --root CAPSULE_ID --out FILE` writes the same bundle
@@ -336,7 +343,8 @@ private network, add `--relay-map wss://NAME=ws://HOST:PORT
    ```
 
    If its `took` lists a relay, poll with the `request_event_id` it prints on
-   stderr; if no relay took it, nothing was sent.
+   stderr. If `took` is empty, delivery is unknown (a relay may have received
+   it without confirming): tell the person and do not resend on your own.
 
 4. Collect the answer:
 
