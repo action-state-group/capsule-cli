@@ -258,13 +258,44 @@ checkpoint is part of this step and needs the profile's checkpoint key.
 `bundle --profile NAME --root CAPSULE_ID --out FILE` writes the same bundle
 without originals and records no disclosure.
 
+## Before you send
+
+Some commands send something off the machine. Before each:
+
+1. Copy every file you will send, and the commitment file that names where, into
+   a new directory you do not change again, and run the command on those copies.
+2. Show a person everything that leaves and where it goes, and wait for their
+   yes. A `--relay-map` changes where it goes: show the address it maps to.
+
+   | Command | What leaves | Where |
+   |---|---|---|
+   | `mailbox ask` | the request file's bytes | the commitment's relays |
+   | `mailbox poll` | the request event id (covered by the yes for that request) | the same relays |
+   | `mailbox inbox` | your mailbox public key | the relay you name |
+   | `mailbox reply` | the reply file's bytes and the request event id | the relay the request came from |
+   | `countersign request` | the bundle, the window label, the profile's log id, its public key and a signature | the service URL |
+
+3. For `mailbox ask`, `mailbox reply` and `countersign request`, run it as
+   `capsulectl record action --profile NAME --name ACTION --payload FILE -- capsulectl ...`,
+   FILE being the copy you send, so the record binds those exact bytes. If a
+   check holds it (`ask_human`) and a person approves, rerun with exactly the
+   same arguments and files, adding only `--approval`.
+
+The command's own result is printed on **stderr**; stdout is `record action`'s
+result. For delivery read the former: if it lists any relay in `took`, the
+message is out, even if the command then failed because another relay did not
+take it, so do not send it again. For the record read the latter: if stderr
+says the action ran but its record is not sealed, report `evidence
+unavailable`, show the person the request it prints, and on their yes publish it
+with `publish` on the same profile; do not rerun the send.
+
 ## Ask
 
 One party asks another for evidence over a Nostr mailbox the other party's
 evidence commitment names. You need, from the operator or the other party: the
 commitment file, and, never read out of the commitment itself, the party's key
 (`NODE_KEY`) and the key its log checkpoints are signed with
-(`CHECKPOINT_KEY`).
+(`CHECKPOINT_KEY`). Use a profile whose log `capsulectl` keeps.
 
 1. Check how to ask. Go on only on verdict `VERIFIED`.
 
@@ -274,29 +305,23 @@ commitment file, and, never read out of the commitment itself, the party's key
 
 2. Write the request to a file. The answer is bound to these exact bytes: one
    line, members sorted, no spaces, **no trailing newline** (`printf '%s'`),
-   a `nonce` you have not used before, and a `deadline` after which you stop
-   waiting. This asks for the party's history card, which a party answers to
+   a `nonce` you have not used before, and a `deadline`: a UTC time still
+   ahead, after which you stop waiting (replace `DEADLINE`, for example
+   `2027-01-02T12:00:00Z`). This asks for the party's history card, which a party answers to
    anyone:
 
    ```
-   {"coverage":{"min_freshness":1},"deadline":"2026-12-08T12:00:00Z","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
+   {"coverage":{"min_freshness":1},"deadline":"DEADLINE","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
    ```
 
-3. Show the request file and the commitment's relays to a person, wait for
-   their yes, then send it behind `record action`, with the same file as
-   `--payload`:
+3. Send it, after "Before you send" above:
 
    ```sh
    capsulectl record action --profile NAME --name evidence.ask --payload request.json -- \
      capsulectl mailbox ask --commitment COMMITMENT.json --node-key NODE_KEY --request request.json
    ```
 
-   `mailbox ask`'s own result is printed on **stderr**; stdout is `record
-   action`'s result. Read delivery from the former: if it lists any relay in
-   `took`, the request is out (even if the command then failed because another
-   relay did not take it), so poll with its `request_event_id` and do not send
-   again. Read the record from the latter: if stderr says the action ran but
-   its record is not sealed, publish the request it prints; do not rerun.
+   Poll with the `request_event_id` it prints on stderr.
 
 4. Collect the answer:
 
@@ -309,8 +334,8 @@ commitment file, and, never read out of the commitment itself, the party's key
    `deadline` passed); the last two exit 3. Go on only with `answered` and
    `outcome` `envelope`, using the file this run names in `output`, never an
    older `answer.json`. A refusal is a signed reply whose `reason` is in that
-   file; it holds no evidence. If the result lists `other_replies`, keep them
-   and tell the person they differ.
+   file; it holds no evidence. If the result lists `other_replies`, stop and
+   show the person every reply: they differ.
 
 5. Verify the answer. Put the request and the answer, byte for byte, in one
    History file and check it with the keys you hold:
@@ -328,7 +353,7 @@ A relay the operator runs on a private network needs
 ask`, `poll`, `inbox` and `reply`. Relay events are not encrypted: the relay
 and its readers see the request and the answer.
 
-**When you are asked:** `mailbox inbox --mailbox-key FILE --nostr-relay URL
+**When you are asked** (also under "Before you send"): `mailbox inbox --mailbox-key FILE --nostr-relay URL
 --out-dir DIR` writes each request to a file. Whatever keeps your log produces
 the signed answer or refusal (a log plugin's `respond`, read from that
 plugin's skill); send it with `mailbox reply --mailbox-key FILE --event
@@ -336,6 +361,6 @@ DIR/ID.event.json --reply ANSWER.json`, behind `record action`.
 
 **Countersignature:** `countersign request --profile NAME --service URL
 --bundle BUNDLE.json --window LABEL --out SIGNED.json` asks a service to sign
-over a bundle with no disclosures (`bundle` writes one), behind `record
-action` like any send. `countersign verify --profile NAME --directory
+over a bundle with no `disclosures` member (`bundle` writes one on a profile
+whose log `capsulectl` keeps), sent as "Before you send" says. `countersign verify --profile NAME --directory
 DIRECTORY.json SIGNED.json` checks what came back.

@@ -182,8 +182,11 @@ echo "  ran + recorded + verified: record action -> $action_capsule" >&2
 
 echo "== 11/11 cll checkpoint create, bundle, disclose (disclose is consequential) ==" >&2
 "$bin" cll checkpoint create --profile "$profile" >"$work/checkpoint.json"
+unbundled=$("$bin" cll list --profile "$profile" | jq '.entries|length')
 "$bin" bundle --profile "$profile" --root "$published_id" --out "$work/withheld.json" >"$work/bundle.json"
 before=$("$bin" cll list --profile "$profile" | jq '.entries|length')
+[[ "$before" -eq "$unbundled" ]] || { echo "FAIL: bundle should append nothing (log went $unbundled -> $before)" >&2; exit 1; }
+jq -e 'has("disclosures")|not' "$work/withheld.json" >/dev/null
 "$bin" disclose --profile "$profile" --root "$published_id" --out "$work/disclosed.json" >"$work/disclose.json"
 "$bin" verify --bundle "$work/disclosed.json" >"$work/disclosed-verify.json"
 after=$("$bin" cll list --profile "$profile" | jq '.entries|length')
@@ -192,6 +195,9 @@ disclosure_capsule=$("$bin" cll list --profile "$profile" | jq -r '.entries[-1].
 "$bin" get --profile "$profile" --capsule-id "$disclosure_capsule" --raw --output "$work/disclosure-raw.json" >/dev/null
 "$bin" verify --profile "$profile" --capsule "$work/disclosure-raw.json" >"$work/disclosure-verify.json"
 jq -e '.producer_signature_and_trust=="passed" and .capsule_identity=="passed"' "$work/disclosure-verify.json" >/dev/null
+"$bin" get --profile "$profile" --capsule-id "$disclosure_capsule" |
+  jq -e --arg root "$published_id" '[.. | objects | select(.type?=="disclosure_record" and .root?==$root)] | length > 0' >/dev/null || {
+  echo "FAIL: the appended capsule is not the disclosure record of $published_id" >&2; exit 1; }
 echo "$disclosure_capsule" >>"$capsules_file"
 echo "  disclosed + bundle verified: disclose -> $disclosure_capsule" >&2
 

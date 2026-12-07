@@ -160,10 +160,10 @@ func modeBullets(verbs []Verb) string {
 		fmt.Fprintf(&b, "- **self-sealing** — the verb has its own `--seal-output` flag (%s,\n  mandated by the binary itself). Nothing further is needed.\n", verbNames(v))
 	}
 	if v := verbsWithMode(verbs, "primary-action"); len(v) > 0 {
-		fmt.Fprintf(&b, "- **primary action** — the verb's entire job already is creating or persisting\n  a capsule (%s). Running it\n  satisfies the invariant by itself; nothing wraps it.\n", verbNames(v))
+		fmt.Fprintf(&b, "- **primary action** — the verb's entire job already is creating or persisting\n  its own record: a capsule, or for `cll checkpoint create` the checkpoint (%s).\n  Running it satisfies the invariant by itself; nothing wraps it.\n", verbNames(v))
 	}
 	if v := verbsWithMode(verbs, "record-action"); len(v) > 0 {
-		fmt.Fprintf(&b, "- **behind `record action`** — %s: each sends something off the machine and\n  seals nothing itself, so run it as `capsulectl record action --profile NAME\n  --name ACTION --payload FILE -- capsulectl <command> ...`, FILE being the\n  file sent.\n", verbNames(v))
+		fmt.Fprintf(&b, "- **behind `record action`** — %s: each sends something off the machine and\n  seals nothing itself, so run it as `capsulectl record action --profile NAME\n  --name ACTION --payload FILE -- capsulectl <command> ...`, after\n  \"Before you send\" in [references/capsule-cli.md](references/capsule-cli.md#before-you-send).\n", verbNames(v))
 	}
 	if v := verbsWithMode(verbs, "not-consequential"); len(v) > 0 {
 		fmt.Fprintf(&b, "- **not consequential** — %s: each runs, and that is the end of it —\n  **no wrapper seal, no synthetic evidence record.**\n", verbNames(v))
