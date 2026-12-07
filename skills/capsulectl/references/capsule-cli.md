@@ -22,8 +22,9 @@ failing verdict (an invalid document or bundle, a breaking contract diff, a
 command that `record action` ran and that failed); 2 input; 3 partial
 verification; 4 publication pending; 5 conflict; 6 alarm; 7 paused for the user;
 8 refused by the check. If `record action` ran the command but could not seal
-its record, it exits 4: finish with `publish --request` on the request printed
-on stderr and do not run the command again. A plugin's command that exits on its
+its record, it exits 4: save the request printed on stderr to a file, finish
+with `capsulectl publish --profile NAME --request FILE` on the same profile,
+and do not run the command again. A plugin's command that exits on its
 own keeps the plugin's exit status; one that is killed or cannot start exits 1.
 Never suppress errors with an empty-list fallback.
 
@@ -44,7 +45,9 @@ capsulectl profile show NAME
 names, for discovery only (it carries no store/namespace details). Resolve a
 specific one with `profile show NAME` (NAME is positional, not a `--profile`
 flag). Read `Type`, `Connection` (`Host`, `Port`, `Database`, `URL`), `Namespace` and
-`LogID` to freeze the target;
+`LogID` to freeze the target. For `sqlite` and `jsonl`, `Database` is a path,
+and a relative one resolves against the working directory: freeze the absolute
+path and run from the same directory.
 `ReadOnly` describes write configuration. Do not save the entire profile or
 its credentials in the run or skill output. The store backend (`Type`) may be
 `mysql`, `sqlite` or `jsonl`; all three expose the same CLL/get/verify/
