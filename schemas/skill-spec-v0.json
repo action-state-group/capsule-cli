@@ -51,7 +51,7 @@
       "type": "array",
       "minItems": 1,
       "items": { "$ref": "#/$defs/taughtVerb" },
-      "description": "The verbs the skill teaches, in the order its five-verb table lists them. A verb entry documents one command the underlying tool actually implements today and names which of the five verbs it carries out; a spec must never carry a verb the tool does not implement, and a tool verb the spec omits from both this list and `expert_verbs` is simply not available to the skill yet."
+      "description": "The verbs the skill teaches, in the order its five-verb table lists them. A verb entry documents one command the underlying tool actually implements today and names which verb it carries out; a spec must never carry a verb the tool does not implement, and a tool verb the spec omits from both this list and `expert_verbs` is simply not available to the skill yet."
     },
     "expert_verbs": {
       "type": "array",
@@ -105,8 +105,8 @@
           "description": "The capsule kind (or kinds) this verb's invocation results in, named well enough that a reader can find it in a CLL: e.g. a payload shape like `discover-scan/v1`, or a note that the verb's own result IS the capsule with no wrapper."
         },
         "emission_mode": {
-          "enum": ["self-sealing", "primary-action", "not-consequential"],
-          "description": "How `emits` actually happens, per `evidence_policy`'s consequential-actions-only scope: `self-sealing` — the verb has its own `--seal-output` and needs nothing further; `primary-action` — the verb's entire job is to create or persist a capsule (e.g. `publish`, `cll append`), so running it already satisfies the invariant; `not-consequential` — the verb only reads, checks, validates or opens something, so per `evidence_policy` it produces no capsule at all, not even a wrapper."
+          "enum": ["self-sealing", "primary-action", "record-action", "not-consequential"],
+          "description": "How `emits` actually happens, per `evidence_policy`'s consequential-actions-only scope: `self-sealing` — the verb has its own `--seal-output` and needs nothing further; `primary-action` — the verb's entire job is to create or persist a capsule (e.g. `publish`, `cll append`), so running it already satisfies the invariant; `record-action` — the verb has a durable effect outside the machine and seals nothing, so the skill runs it behind `record action`, which records it; `not-consequential` — the verb only reads, checks, validates or opens something, so per `evidence_policy` it produces no capsule at all, not even a wrapper."
         }
       }
     }

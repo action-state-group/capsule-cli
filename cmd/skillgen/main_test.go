@@ -178,11 +178,11 @@ func TestSchemaHoldsTheFiveVerbSplit(t *testing.T) {
 	assert.NotContains(t, renderAgentsMD(spec), "expert.md")
 }
 
-// TestCapsulectlSkillTeachesOnlyTheFiveVerbs holds issue #650's split: the
+// TestCapsulectlSkillTeachesOnlyTheFourVerbs holds issue #720's split: the
 // skill file's table teaches only
 // the eight core commands, and the expert verbs keep their instructions in
 // references/expert.md, named but not taught in the skill file.
-func TestCapsulectlSkillTeachesOnlyTheFiveVerbs(t *testing.T) {
+func TestCapsulectlSkillTeachesOnlyTheFourVerbs(t *testing.T) {
 	spec, err := loadSpec(skillDir+"/spec.yaml", fixtureSchemaPath)
 	require.NoError(t, err)
 
@@ -191,12 +191,21 @@ func TestCapsulectlSkillTeachesOnlyTheFiveVerbs(t *testing.T) {
 		taught[v.Name] = v.FiveVerb
 	}
 	assert.Equal(t, map[string]string{
-		"publish": "record", "cll append": "record", "result build": "record",
-		"verify": "verify", "cll list": "show", "get": "show",
-		"record action": "record", "record answer": "record",
+		"publish": "record", "cll append": "record", "record action": "record", "record answer": "record",
+		"commitment find": "ask", "mailbox ask": "ask", "mailbox poll": "ask",
+		"mailbox inbox": "ask", "mailbox reply": "ask", "countersign request": "ask",
+		"verify": "verify", "countersign verify": "verify",
+		"cll list": "show", "get": "show", "disclose": "show",
 	}, taught)
-	assert.Equal(t, "record, verify and show", taughtFiveVerbs(spec.Verbs))
-	assert.Equal(t, "verify", taughtFiveVerbs(spec.Verbs[3:4]))
+	assert.Equal(t, "record, ask, verify and show", taughtFiveVerbs(spec.Verbs))
+	assert.Equal(t, "record", taughtFiveVerbs(spec.Verbs[:1]))
+	for _, v := range spec.Verbs {
+		// A command that only sends is recorded by the skill, never left
+		// without a record.
+		if v.Name == "mailbox ask" || v.Name == "mailbox reply" || v.Name == "countersign request" {
+			assert.Equal(t, "record-action", v.EmissionMode, v.Name)
+		}
+	}
 
 	var expert []string
 	for _, v := range spec.ExpertVerbs {
@@ -204,13 +213,12 @@ func TestCapsulectlSkillTeachesOnlyTheFiveVerbs(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{
 		"contract validate", "contract diff", "discover", "plugin ls",
-		"judge pin", "judge drift pin", "judge drift reports", "calibration summarize",
 	}, expert)
 
 	expertMD := readFile(t, skillDir+"/references/expert.md")
 	for _, file := range []string{"SKILL.md", "AGENTS.md"} {
 		text := readFile(t, skillDir+"/"+file)
-		section := between(t, text, "## The five verbs\n", "\n## Capsule emission")
+		section := between(t, text, "## The four verbs\n", "\n## Capsule emission")
 		var rows []string
 		for _, line := range strings.Split(section, "\n") {
 			if strings.HasPrefix(line, "| ") && !strings.HasPrefix(line, "| Verb ") {

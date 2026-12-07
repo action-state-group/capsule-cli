@@ -49,6 +49,8 @@ func emissionModeLabel(mode string) string {
 		return "self-sealing (`--seal-output`)"
 	case "primary-action":
 		return "primary action (running it *is* the record)"
+	case "record-action":
+		return "run it behind `record action`"
 	case "not-consequential":
 		return "not consequential — no capsule"
 	default:
@@ -138,9 +140,8 @@ func taughtFiveVerbs(verbs []Verb) string {
 
 func fiveVerbsSection(spec Spec) string {
 	var b strings.Builder
-	b.WriteString("Agent work uses five verbs: **check** before you act, **record** what was\n" +
-		"done, **ask** for evidence or answer a request, **verify** what you get, and\n" +
-		"**show** a record or report.\n")
+	b.WriteString("Agent work uses four verbs: **record** what was done, **ask** for evidence or\n" +
+		"answer a request, **verify** what you get, and **show** a record.\n")
 	fmt.Fprintf(&b, "This skill has commands for %s; the rows below map\neach to its command.\n\n", taughtFiveVerbs(spec.Verbs))
 	b.WriteString(fiveVerbTable(spec.Verbs))
 	if spec.FiveVerbsElsewhere != "" {
@@ -150,7 +151,7 @@ func fiveVerbsSection(spec Spec) string {
 		fmt.Fprintf(&b, "\n**Expert verbs.** %s are verbs of this file too, but are\n"+
 			"not taught here: read [references/expert.md](references/expert.md), which\n"+
 			"keeps each one's instructions, before you call one. The guardrails above bind\n"+
-			"them as they bind the five.\n", verbNames(spec.ExpertVerbs))
+			"them as they bind the four.\n", verbNames(spec.ExpertVerbs))
 	}
 	return b.String()
 }
@@ -164,6 +165,9 @@ func modeBullets(verbs []Verb) string {
 	}
 	if v := verbsWithMode(verbs, "primary-action"); len(v) > 0 {
 		fmt.Fprintf(&b, "- **primary action** — the verb's entire job already is creating or persisting\n  a capsule (%s). Running it\n  satisfies the invariant by itself; nothing wraps it.\n", verbNames(v))
+	}
+	if v := verbsWithMode(verbs, "record-action"); len(v) > 0 {
+		fmt.Fprintf(&b, "- **behind `record action`** — %s: each sends something off the machine and\n  seals nothing itself, so run it as `capsulectl record action --profile NAME\n  --name ACTION -- capsulectl <command> ...`.\n", verbNames(v))
 	}
 	if v := verbsWithMode(verbs, "not-consequential"); len(v) > 0 {
 		fmt.Fprintf(&b, "- **not consequential** — %s: each runs, and that is the end of it —\n  **no wrapper seal, no synthetic evidence record.**\n", verbNames(v))
@@ -194,20 +198,13 @@ whose verb surface actually needs it — this one does not).`)
 	return b.String()
 }
 
-func exerciseSection(spec Spec) string {
-	all := allVerbs(spec)
-	where := "verb above"
-	if len(spec.ExpertVerbs) > 0 {
-		where = "verb above and in [references/expert.md](references/expert.md)"
-	}
-	return `[scripts/run-scripted-demo.sh](scripts/run-scripted-demo.sh) runs every
-` + where + ` against a
-throwaway sqlite profile in a temp directory: the
-consequential actions (` + verbNames(verbsWithMode(all, "self-sealing", "primary-action")) + `) each seal or persist a capsule and every one of those is
-verified; the not-consequential
-actions (` + verbNames(verbsWithMode(all, "not-consequential")) + `)
-run and produce no capsule at all — the script asserts both halves, not just
-that capsules exist. It never touches a real profile or a real CLL. It is a
+func exerciseSection() string {
+	return `[scripts/run-scripted-demo.sh](scripts/run-scripted-demo.sh) runs the record,
+verify and show commands and the expert verbs against a throwaway sqlite
+profile in a temp directory, checking that each consequential action leaves a
+capsule that verifies and that a read leaves none. It runs no ask command,
+` + "`countersign verify`" + ` or ` + "`record answer`" + `: those need another party, a relay,
+a service or a person. It never touches a real profile or a real CLL. It is a
 contributor check, run after any change to the verb surface or the emission
 mechanism: it builds ` + "`capsulectl`" + ` from a source checkout, so it needs Go
 and this repository. Using the skill needs neither: install a release binary
@@ -234,12 +231,12 @@ func body(spec Spec) string {
 	b.WriteString(boundaryPreamble)
 	b.WriteString("\n\n## Guardrails\n\n")
 	b.WriteString(guardrailsSection(spec))
-	b.WriteString("\n## The five verbs\n\n")
+	b.WriteString("\n## The four verbs\n\n")
 	b.WriteString(fiveVerbsSection(spec))
 	b.WriteString("\n## Capsule emission\n\n")
 	b.WriteString(emissionSection(spec))
 	b.WriteString("\n\n## Exercise this skill\n\n")
-	b.WriteString(exerciseSection(spec))
+	b.WriteString(exerciseSection())
 	b.WriteString("\n\n## Reference\n\n")
 	b.WriteString(referenceSection(spec))
 	b.WriteString("\n")
@@ -256,15 +253,15 @@ func renderExpertMD(spec Spec) string {
 	var b strings.Builder
 	b.WriteString("# Expert verbs\n\n")
 	fmt.Fprintf(&b, `The %s skill ([SKILL.md](../SKILL.md); [AGENTS.md](../AGENTS.md) for
-Codex) teaches five verbs: check, record, ask, verify and show. The verbs here
-sit outside the five; their instructions are kept as they were taught before.
+Codex) teaches four verbs: record, ask, verify and show. The verbs here
+sit outside the four; their instructions are kept as they were taught before.
 The skill's guardrails bind them, and its approval points still stop you
 before the actions they name. This file is generated from `+"`spec.yaml`"+`
 (`+"`expert_verbs`"+`); never edit it by hand.
 
 `, spec.Skill.Name)
 	b.WriteString(expertTable(spec.ExpertVerbs))
-	b.WriteString("\n## Capsule emission\n\nThe skill's evidence policy applies here as it does to the five verbs:\n\n")
+	b.WriteString("\n## Capsule emission\n\nThe skill's evidence policy applies here as it does to the four verbs:\n\n")
 	b.WriteString(modeBullets(spec.ExpertVerbs))
 	b.WriteString(`
 [capsule-cli.md](capsule-cli.md) gives the full contract of the commands it

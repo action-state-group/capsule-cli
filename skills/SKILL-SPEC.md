@@ -57,10 +57,11 @@ not happen because its evidence record could not be made).
 
 `verbs[]` — the verbs the skill teaches, one entry per command the
 underlying tool actually implements **today**, in the order the rendered
-five-verb table lists them. A skill teaches five verbs and nothing else:
-check, record, ask, verify and show (capsule-cli#650). Each entry:
+verb table lists them. A skill teaches the verbs below and nothing else.
+The base skill teaches four, record, ask, verify and show (capsule-cli#720);
+check is an extension a plugin's own skill teaches. Each entry:
 
-- `five_verb` — which of the five the command carries out: `check`,
+- `five_verb` — which verb the command carries out: `check`,
   `record`, `ask`, `verify` or `show`.
 - `name` — the command as typed, e.g. `cll list`.
 - `args[]` — one string per accepted invocation shape, in the tool's own flag
@@ -70,7 +71,7 @@ check, record, ask, verify and show (capsule-cli#650). Each entry:
   matters.
 - `emits` — which capsule kind (or kinds) the invocation results in, or a
   plain note that it produces none.
-- `emission_mode` — one of three values, because `evidence_policy`'s
+- `emission_mode` — one of four values, because `evidence_policy`'s
   consequential-actions-only rule is satisfied differently depending on what
   the verb already does:
   - `self-sealing` — the verb has its own `--seal-output` flag; nothing more
@@ -78,9 +79,12 @@ check, record, ask, verify and show (capsule-cli#650). Each entry:
   - `primary-action` — the verb's entire job already is creating or
     persisting a capsule (`publish`, `cll append`); running it satisfies the
     invariant by itself.
+  - `record-action` — the verb has a durable effect outside the machine and
+    seals nothing (`mailbox ask`), so the skill runs it behind
+    `record action`, which records it.
   - `not-consequential` — the verb only reads, checks, validates or opens
     something. Per `evidence_policy` this produces **no capsule at all** —
-    not even a wrapper. An earlier draft of this format had a fourth mode
+    not even a wrapper. An earlier draft of this format had a mode
     (`skill-wraps`) that sealed a wrapper capsule around every read-only
     verb's result; the 2026-09-22 ruling on the first real instance of
     this format (`skills/capsulectl/`) corrected that — capsule emission is
@@ -94,8 +98,8 @@ their instructions, into the skill's `references/expert.md`, and names them,
 without instructions, in the skill file, so a guardrail such as "call only
 the verbs listed in this file" still covers them.
 
-`five_verbs_elsewhere` — optional prose rendered under the five-verb table:
-where the verbs the skill has no command for are taught instead.
+`five_verbs_elsewhere` — optional prose rendered under the verb table: how to
+use the verbs together, and where plugins teach the rest.
 
 ## The regeneration contract
 

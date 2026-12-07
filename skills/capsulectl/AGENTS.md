@@ -1,6 +1,6 @@
 # capsulectl agent skill
 
-Call the capsulectl verb surface to inspect, validate and record Agent Action Capsules — never to reason about business meaning or invent a workflow beyond the verbs listed below.
+Call the capsulectl verb surface to record, ask for, verify and show Agent Action Capsules — never to reason about business meaning or invent a workflow beyond the verbs listed below.
 
 This skill may call verbs, validate a contract, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below.
 
@@ -34,31 +34,56 @@ This skill may call verbs, validate a contract, request evidence, verify a bundl
 
 Every consequential action taken by this skill must produce an evidence record. If evidence generation fails, report `evidence unavailable`, stop before the next consequential action, and do not infer that the underlying action failed to occur.
 
-## The five verbs
+## The four verbs
 
-Agent work uses five verbs: **check** before you act, **record** what was
-done, **ask** for evidence or answer a request, **verify** what you get, and
-**show** a record or report.
-This skill has commands for record, verify and show; the rows below map
+Agent work uses four verbs: **record** what was done, **ask** for evidence or
+answer a request, **verify** what you get, and **show** a record.
+This skill has commands for record, ask, verify and show; the rows below map
 each to its command.
 
 | Verb | Command | Args | When | Emits | How |
 |---|---|---|---|---|---|
 | record | `publish` | `--profile NAME --request FILE` | Seal a capsule-seal-request/v1, persist its artifacts, and append it to the CLL in one step — the primary way the skill records that it took an action with a real, durable effect. | (publish's own result IS the capsule; no wrapper) | primary action (running it *is* the record) |
 | record | `cll append` | `--profile NAME --capsule FILE` | Add an already-sealed, already-verified Capsule (one with no missing original bindings) to the log as a new entry. | (the appended Capsule itself is the record; no wrapper capsule) | primary action (running it *is* the record) |
-| record | `result build` | `--profile NAME --result FILE`<br>`--profile NAME --result FILE --contract REF --out FILE --capsule-out FILE` | Seal a caller-supplied Evidence Result v0 into the profile's log as the Capsule a Result page is rooted on, citing every record its claims name. Refuses a document that agent-action-capsule's Result gate refuses, or one that cites a record the profile's log and artifact store do not hold; a close or calibration claim is checked against every record in the log, with the payload original the artifact store holds for it, so a calibration claim is refused when its summary's original is no longer retained. A repeat of the same document seals nothing new. On a book profile it is the book plugin's `book result build`. | (the Result's Capsule itself; --capsule-out writes it for verify) | primary action (running it *is* the record) |
-| verify | `verify` | `--profile NAME`<br>`--capsule FILE` | Confirm a Capsule's identity, signature, trust and bound artifacts before treating it as authentic — including a record another verb in this same run just fetched with `get --raw`, or a bare capsule another implementation sealed (its shape is read from the file and named in the output). | (no capsule — checking a bundle is local validation, not a consequential action) | not consequential — no capsule |
-| show | `cll list` | `--profile NAME`<br>`--profile NAME --after N --through N --limit N` | Read the profile's checkpointed log in sequence order — to find an entry, to page through a range, or to confirm an append landed. | (no capsule — reading the log is local inspection, not a consequential action) | not consequential — no capsule |
-| show | `get` | `--profile NAME --capsule-id ID`<br>`--profile NAME --capsule-id ID --raw --output FILE` | Read an existing artifact SDK record by capsule_id — plain for inspection, --raw when the exact bytes must be handed to verify. | (no capsule — reading a record is local inspection, not a consequential action) | not consequential — no capsule |
 | record | `record action` | `--profile NAME --name ACTION [--payload FILE] -- COMMAND [ARG...]`<br>`--profile NAME --name ACTION --approval FILE -- COMMAND [ARG...]` | Run a consequential action behind the profile's check plugin: the installed check answers allow, refuse or ask_human, its answer is sealed, and COMMAND runs only on allow. refuse (exit 8) runs nothing; ask_human (exit 7) runs nothing until a person answers with `record answer`, and then only the same command with --approval. With no check plugin installed the command runs and the record says no check ran. | (the check's answer, and the action's record that cites it; both sealed by the verb, plus a claim when a person's approval is used) | primary action (running it *is* the record) |
 | record | `record answer` | `--profile NAME --check FILE (--allow \| --refuse) --reason TEXT --out FILE` | A person (never the agent) answers a held ask_human check: seals the answer and writes the record file the agent passes as --approval. | (the person's answer, sealed by the verb) | primary action (running it *is* the record) |
+| ask | `commitment find` | `--file FILE --node-key HEX --offline`<br>`--node-id HEX --node-key HEX --nostr-relay URL` | Before asking a party for evidence, check the evidence commitment that says how to ask it. --node-key is the key you already hold for that party, from the operator or the party itself, never from the commitment; go on only when the verdict is VERIFIED. | (no capsule — finding and checking a commitment is a read) | not consequential — no capsule |
+| ask | `mailbox ask` | `--commitment FILE --node-key HEX --request FILE` | Ask the party for evidence: publish the request file's exact bytes to the relays its commitment names. The events are not encrypted. Show the request file and the relays to a person and wait for their yes first. | (the command seals none; the `record action` around it records the send) | run it behind `record action` |
+| ask | `mailbox poll` | `--commitment FILE --node-key HEX --request FILE --request-event ID --output FILE` | Collect the answer to a request you published. It prints answered, pending or absent, and writes only an answer the party's key signed for this exact request. An answered request can be a signed refusal. | (no capsule — reading the answer is local inspection) | not consequential — no capsule |
+| ask | `mailbox inbox` | `--mailbox-key FILE --nostr-relay URL --out-dir DIR` | When you are the party being asked, read the requests addressed to your mailbox. Each answer is produced by whatever keeps your log; this skill has no command that composes one. | (no capsule — reading requests is local inspection) | not consequential — no capsule |
+| ask | `mailbox reply` | `--mailbox-key FILE --event FILE --reply FILE` | Send a signed answer or refusal your log's keeper wrote, back to the relay the request came from. The events are not encrypted. Show the reply file to a person and wait for their yes first. | (the command seals none; the `record action` around it records the send) | run it behind `record action` |
+| ask | `countersign request` | `--profile NAME --service URL --bundle FILE --window LABEL --out FILE` | Ask a countersigning service the operator named to sign over a bundle that carries no disclosures. Show the bundle file and the service URL to a person and wait for their yes first. | (the command seals none; the `record action` around it records the send) | run it behind `record action` |
+| verify | `verify` | `--profile NAME`<br>`--capsule FILE` | Confirm a Capsule's identity, signature, trust and bound artifacts before treating it as authentic — including a record another verb in this same run just fetched with `get --raw`, or a bare capsule another implementation sealed (its shape is read from the file and named in the output). | (no capsule — checking a bundle is local validation, not a consequential action) | not consequential — no capsule |
+| verify | `countersign verify` | `BUNDLE` | Check every countersignature on a bundle before saying anyone countersigned it. | (no capsule — checking a bundle is local validation) | not consequential — no capsule |
+| show | `cll list` | `--profile NAME`<br>`--profile NAME --after N --through N --limit N` | Read the profile's checkpointed log in sequence order — to find an entry, to page through a range, or to confirm an append landed. | (no capsule — reading the log is local inspection, not a consequential action) | not consequential — no capsule |
+| show | `get` | `--profile NAME --capsule-id ID`<br>`--profile NAME --capsule-id ID --raw --output FILE` | Read an existing artifact SDK record by capsule_id — plain for inspection, --raw when the exact bytes must be handed to verify. | (no capsule — reading a record is local inspection, not a consequential action) | not consequential — no capsule |
+| show | `disclose` | `--profile NAME --root CAPSULE_ID --out FILE` | Build an Evidence Bundle that carries the disclosed originals, to hand to someone else. Say what it discloses and wait for a person's yes before it leaves the machine. Needs a checkpoint that covers the record. | (a disclosure Capsule appended to the log, sealed by the verb) | primary action (running it *is* the record) |
 
-Run a consequential action through `record action`: it runs the installed check if there is one and records the answer and the action. Ask has no command in this skill. Book and deal work, where an agent checks before it acts and asks a party for evidence, is taught by the agent skill that ships with the plugin adding those commands.
+**Record from a program.** A program or agent that does not run
+`capsulectl` can use the local seal and verify HTTP endpoint, capsule-emit's
+[examples/seal-server](https://github.com/action-state-group/capsule-emit/tree/main/examples/seal-server):
+save its `seal_server.py`, `pip install capsule-emit fastapi uvicorn`, then
+`python seal_server.py` (127.0.0.1:8042, no authentication). `POST /seal` with JSON `action`,
+`operator`, `developer`, `input` and `output` returns a `capsule_id`; add
+`confirms` (the first id) and `effect_status` `confirmed` to record the
+outcome. `GET /verify?id=CAPSULE_ID` returns `ok` and its `findings`. These
+records go to the server's own ledger, not to a `capsulectl` profile's log.
 
-**Expert verbs.** `contract validate`, `contract diff`, `discover`, `plugin ls`, `judge pin`, `judge drift pin`, `judge drift reports`, `calibration summarize` are verbs of this file too, but are
+**Ask.** [references/capsule-cli.md](references/capsule-cli.md#ask) walks one
+round: the request file, the send, the answer and how to check it. Run each
+command that sends something through `record action`, so the send is
+recorded:
+`capsulectl record action --profile NAME --name evidence.ask -- capsulectl mailbox ask ...`.
+
+**Plugins.** `capsulectl plugin ls` lists the installed ones. A plugin adds
+its own commands and ships its own skill: read that skill before you call
+them. Check is such an extension. Run a consequential action through
+`record action`: it runs the installed check if there is one and records the answer and the action.
+
+**Expert verbs.** `contract validate`, `contract diff`, `discover`, `plugin ls` are verbs of this file too, but are
 not taught here: read [references/expert.md](references/expert.md), which
 keeps each one's instructions, before you call one. The guardrails above bind
-them as they bind the five.
+them as they bind the four.
 
 ## Capsule emission
 
@@ -69,9 +94,12 @@ something is not a consequential action, and this skill produces no capsule
 for it. The How column above says which mechanism applies to each verb:
 
 - **primary action** — the verb's entire job already is creating or persisting
-  a capsule (`publish`, `cll append`, `result build`, `record action`, `record answer`). Running it
+  a capsule (`publish`, `cll append`, `record action`, `record answer`, `disclose`). Running it
   satisfies the invariant by itself; nothing wraps it.
-- **not consequential** — `verify`, `cll list`, `get`: each runs, and that is the end of it —
+- **behind `record action`** — `mailbox ask`, `mailbox reply`, `countersign request`: each sends something off the machine and
+  seals nothing itself, so run it as `capsulectl record action --profile NAME
+  --name ACTION -- capsulectl <command> ...`.
+- **not consequential** — `commitment find`, `mailbox poll`, `mailbox inbox`, `verify`, `countersign verify`, `cll list`, `get`: each runs, and that is the end of it —
   **no wrapper seal, no synthetic evidence record.**
 
 The expert verbs follow the same policy; [references/expert.md](references/expert.md)
@@ -84,14 +112,12 @@ whose verb surface actually needs it — this one does not).
 
 ## Exercise this skill
 
-[scripts/run-scripted-demo.sh](scripts/run-scripted-demo.sh) runs every
-verb above and in [references/expert.md](references/expert.md) against a
-throwaway sqlite profile in a temp directory: the
-consequential actions (`publish`, `cll append`, `result build`, `record action`, `record answer`, `discover`) each seal or persist a capsule and every one of those is
-verified; the not-consequential
-actions (`verify`, `cll list`, `get`, `contract validate`, `contract diff`, `plugin ls`, `judge pin`, `judge drift pin`, `judge drift reports`, `calibration summarize`)
-run and produce no capsule at all — the script asserts both halves, not just
-that capsules exist. It never touches a real profile or a real CLL. It is a
+[scripts/run-scripted-demo.sh](scripts/run-scripted-demo.sh) runs the record,
+verify and show commands and the expert verbs against a throwaway sqlite
+profile in a temp directory, checking that each consequential action leaves a
+capsule that verifies and that a read leaves none. It runs no ask command,
+`countersign verify` or `record answer`: those need another party, a relay,
+a service or a person. It never touches a real profile or a real CLL. It is a
 contributor check, run after any change to the verb surface or the emission
 mechanism: it builds `capsulectl` from a source checkout, so it needs Go
 and this repository. Using the skill needs neither: install a release binary
