@@ -57,6 +57,23 @@ publish contract below. On `jsonl` the log is the profile's evidence book;
 adds `record_type`, `record_id` and `capsule_carried`. Its internal records
 are listed only with `--all`.
 
+`Type` may also be `mesh-plugin`, a remote profile with no artifact store or
+CLL backend, so what this reference reads from or writes to a store does not
+apply to it. It is for reading another party's book (needs the evidence book
+plugin):
+
+```sh
+capsulectl book remote head --profile NAME --party PEER_ID
+capsulectl book remote list --profile NAME --party PEER_ID --selector ID1..ID2
+capsulectl book remote get --profile NAME --party PEER_ID --capsule-id CAPSULE_ID
+capsulectl book remote request --profile NAME --party PEER_ID --request FILE
+```
+
+Freeze the target as `Connection.URL` (the mesh node) and the party, not
+`Namespace` or `LogID`. `head`, `list`, `get`, and a `request` file that names
+no `requester_id`, need the profile's `Connection.RequesterID` (the node's own
+full peer id, 64 lowercase hex) and are refused without it.
+
 ## Enumerate
 
 ```sh
