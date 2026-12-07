@@ -9,7 +9,8 @@
 #
 # A changed path inside a package directory belongs to the deepest one holding
 # it, testdata and embedded files included. A package is selected when it, or
-# any package its tests depend on, changed. cli's tests also build three
+# any package its tests depend on, changed; a test file or testdata is no other
+# package's dependency, so it selects its own package only. cli's tests also build three
 # commands, so a change reaching one of those selects cli. Some tests read files
 # outside their package; those are listed below. Pull requests run every case
 # of every package without the race detector, and pushes to main and the nightly
@@ -70,11 +71,15 @@ while IFS= read -r path; do
   settlement/testdata/*) reads cli ;;
   esac
   dir=$(dirname "$path")
-  while [[ "$dir" != . ]] && ! grep -qxF "$module/$dir" <<<"$listed"; do
+  # "/" too: a file name holding a newline splits into a piece that starts there.
+  while [[ "$dir" != . && "$dir" != / ]] && ! grep -qxF "$module/$dir" <<<"$listed"; do
     dir=$(dirname "$dir")
   done
-  if [[ "$dir" != . ]]; then
-    changed="$changed $module/$dir"
+  if [[ "$dir" != . && "$dir" != / ]]; then
+    case "$path" in
+    *_test.go | */testdata/*) reads "$dir" ;;
+    *) changed="$changed $module/$dir" ;;
+    esac
     continue
   fi
   case "$path" in

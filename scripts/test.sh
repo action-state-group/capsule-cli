@@ -145,7 +145,7 @@ timed() {
   return "$status"
 }
 
-printf 'Running the tests of %s, MySQL integration included, on loopback port %s\n' "${packages[*]}" "$CAPSULE_CLI_TEST_MYSQL_PORT"
+printf 'Running the tests of %s (MySQL on loopback port %s)\n' "${packages[*]}" "$CAPSULE_CLI_TEST_MYSQL_PORT"
 status=0
 for m in "${modules[@]}"; do
   if [[ "$pass" != plain ]]; then

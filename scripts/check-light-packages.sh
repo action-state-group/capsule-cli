@@ -36,8 +36,12 @@ expect presentationplugin/assets/builtin/x.json './cli ./cmd/capsulectl-presenta
 expect cmd/capsulectl/main.go './cli ./cmd/capsulectl'
 expect examples/check-allowlist/main.go './cli ./cmd/skillgen ./examples/check-allowlist'
 cli_users='./cli ./cmd/capsulectl ./cmd/capsulectl-presentation ./presentationplugin'
-expect cli/testdata/countersign-v1.json "$cli_users"
-expect settlement/testdata/vectors/cases.json "$cli_users ./settlement"
+expect cli/cli.go "$cli_users"
+# A test file or testdata is no other package's dependency.
+expect cli/testdata/countersign-v1.json ./cli
+expect cli/cli_test.go ./cli
+expect settlement/testdata/vectors/cases.json './cli ./settlement'
+expect cli/testdata/presentation-manifests/x.json './cli ./presentationplugin'
 # Files tests read from outside their package.
 expect schemas/skill-spec-v0.json './cli ./cmd/skillgen'
 expect skills/capsulectl/SKILL.md './cli ./cmd/skillgen'
@@ -46,6 +50,8 @@ expect .github/workflows/release.yml ./cli
 # Prose reaches no package.
 expect 'README.md CONTRIBUTING.md docs/design/x.md changelog.d/x.md' ''
 expect .github/changelog_fragments.py ''
+# What is left of a file name holding a newline ends the search, not loops.
+expect /review.md ''
 
 # The walk test the light check always runs still has that name: `go test -run`
 # passes when nothing matches.
