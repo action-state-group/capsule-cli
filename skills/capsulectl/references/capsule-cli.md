@@ -264,15 +264,19 @@ Some commands send something off the machine. Before each:
 
 1. Copy every file you will send, and the commitment file that names where, into
    a new directory you do not change again, and run the command on those copies.
+   For `mailbox reply`, the working directory is the one `mailbox inbox` wrote:
+   write the reply beside that request's `.event.json` and `.request` and change
+   none of them; the command reads its relay there and marks the request
+   answered there.
 2. Show a person everything that leaves and where it goes, and wait for their
    yes. A `--relay-map` changes where it goes: show the address it maps to.
 
    | Command | What leaves | Where |
    |---|---|---|
-   | `mailbox ask` | the request file's bytes | the commitment's relays |
+   | `mailbox ask` | the request file's bytes, the recipient's mailbox public key and a one-time sender key with its signature | the commitment's relays |
    | `mailbox poll` | the request event id (covered by the yes for that request) | the same relays |
    | `mailbox inbox` | your mailbox public key | the relay you name |
-   | `mailbox reply` | the reply file's bytes and the request event id | the relay the request came from |
+   | `mailbox reply` | the reply file's bytes, the request event id, your mailbox public key and signature, and the asker's sender key | the relay the request came from |
    | `countersign request` | the bundle, the window label, the profile's log id, its public key and a signature | the service URL |
 
 3. For `mailbox ask`, `mailbox reply` and `countersign request`, run it as
@@ -321,7 +325,8 @@ commitment file, and, never read out of the commitment itself, the party's key
      capsulectl mailbox ask --commitment COMMITMENT.json --node-key NODE_KEY --request request.json
    ```
 
-   Poll with the `request_event_id` it prints on stderr.
+   If its `took` lists a relay, poll with the `request_event_id` it prints on
+   stderr; if no relay took it, nothing was sent.
 
 4. Collect the answer:
 
