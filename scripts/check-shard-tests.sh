@@ -46,4 +46,29 @@ for i in 1 2 3; do
     exit 1
   fi
 done
+
+# scripts/test.sh gives the plain pass its own weights and every other pass
+# scripts/test-weights. It runs here in a copy, with a stand-in go.
+mkdir "$work/repo" "$work/repo/scripts" "$work/bin"
+cp scripts/test.sh scripts/shard-tests.sh "$work/repo/scripts/"
+printf '#!/bin/sh\nif [ "$2" = -list ]; then printf "TestA\\nTestB\\nTestC\\n"; else for a; do echo "ARG $a"; done; fi\n' >"$work/bin/go"
+chmod +x "$work/bin/go"
+printf '30 TestA\n1 TestB\n1 TestC\n' >"$work/repo/scripts/test-weights"
+printf '1 TestA\n1 TestB\n30 TestC\n' >"$work/repo/scripts/test-weights-plain"
+
+picks() { # pass want
+  local got
+  got=$(PATH="$work/bin:$PATH" CAPSULECTL_CHROME=x CAPSULECTL_TEST_PYTHON=x \
+    CAPSULE_CLI_TEST_MYSQL_PORT=1 CAPSULE_CLI_TEST_POSTGRES_PORT=1 \
+    CAPSULE_TEST_PASS="$1" CAPSULE_TEST_SHARD=1/2 bash "$work/repo/scripts/test.sh" |
+    grep -F 'ARG ^(' | head -n 1)
+  if [[ "$got" != "ARG ^($2)\$" ]]; then
+    printf '%s pass shard 1/2 runs "%s", want %s\n' "$1" "$got" "$2" >&2
+    exit 1
+  fi
+}
+picks plain TestC
+picks race TestA
+rm "$work/repo/scripts/test-weights-plain"
+picks plain TestA
 printf 'shard-tests: ok\n'

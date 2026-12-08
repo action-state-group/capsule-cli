@@ -169,7 +169,8 @@ fi
 #   CAPSULE_TEST_SHARD=i/n         only the top-level tests in shard i of n
 # The shards are cut by time: each test, heaviest first, goes to the shard with
 # the least time so far (scripts/shard-tests.sh), using the seconds in
-# scripts/test-weights, which scripts/test-weights.sh refreshes from a CI run.
+# scripts/test-weights-plain for the plain pass and scripts/test-weights
+# otherwise; scripts/test-weights.sh refreshes both from CI runs.
 # New tests spread over the shards until the next refresh. Every shard computes
 # the same split from the sorted `go test -list` output, so the n shards
 # together run every test; a name two packages share runs in each.
@@ -181,7 +182,9 @@ modules=(.)
 run=()
 if ((shard_count > 1)); then
   listed=$(for m in "${modules[@]}"; do (cd "$m" && go test -list '.*' ./...); done)
+  # Plain times differ too much from race times to share a split.
   weights=scripts/test-weights
+  [[ "$pass" != plain || ! -f "$weights-plain" ]] || weights="$weights-plain"
   [[ -f "$weights" ]] || weights=/dev/null
   names=$(printf '%s\n' "$listed" | grep -E '^(Test|Example|Fuzz)' | sort -u |
     bash scripts/shard-tests.sh "$shard_index" "$shard_count" "$weights")
@@ -190,7 +193,7 @@ if ((shard_count > 1)); then
     exit 1
   fi
   printf 'Shard %s: %d top-level tests\n' "$shard" "$(printf '%s\n' "$names" | wc -l)"
-  run=(-run "^($(printf '%s\n' "$names" | paste -sd '|'))\$")
+  run=(-run "^($(printf '%s\n' "$names" | paste -sd '|' -))\$")
 fi
 
 log=$(mktemp)

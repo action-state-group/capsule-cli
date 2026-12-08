@@ -1,0 +1,1 @@
+- CI: a newer push to a pull request cancels the older changelog-fragments run, and the two plain test shards are split by plain-run times (#777).
