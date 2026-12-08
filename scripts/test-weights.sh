@@ -20,7 +20,7 @@ run=${1:?usage: scripts/test-weights.sh <run-id> [owner/repo]}
 repo=${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" scripts/test-weights*.new' EXIT
 
 gh run view "$run" --repo "$repo" --json jobs --jq '.jobs[] | [.name, .conclusion] | @tsv' >"$work/jobs"
 gh run view "$run" --repo "$repo" --log >"$work/log"
@@ -65,7 +65,7 @@ for pass in "${passes[@]}"; do
   {
     printf '# Seconds per top-level test %s, from CI run %s; see scripts/test-weights.sh.\n' "$how" "$run"
     LC_ALL=C sort -k2,2 "$work/$pass"
-  } >"$work/new"
-  mv "$work/new" "$out"
+  } >"$out.new"
+  mv "$out.new" "$out"
   printf '%d tests, %.0fs in total, written to %s\n' "$(wc -l <"$work/$pass")" "$(awk '{ s += $1 } END { print s }' "$work/$pass")" "$out"
 done
