@@ -58,7 +58,10 @@ printf 'Chrome: %s\nPython verifiers: %s\n' "$CAPSULECTL_CHROME" "$CAPSULECTL_TE
 # own container rather than silently skipping the SDK integration tests.
 container=""
 create=""
+log=""
 cleanup() {
+  local status=$?
+  [[ -z "$log" ]] || rm -f "$log"
   # A second Ctrl-C must not cut the removal short.
   trap '' INT TERM HUP
   if [[ -n "$container" ]]; then
@@ -69,9 +72,11 @@ cleanup() {
       wait "$create" || true
     fi
     # --volumes: the image's data directory is an anonymous volume.
-    # A failed removal is reported, and leaves the run's exit status as it was.
-    docker rm --force --volumes "$container" >/dev/null ||
+    # A failed removal fails a passing run, and keeps any other exit status.
+    docker rm --force --volumes "$container" >/dev/null || {
       printf 'Could not remove %s.\n' "$container" >&2
+      ((status != 0)) || exit 1
+    }
   fi
 }
 trap cleanup EXIT
@@ -95,7 +100,7 @@ if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
   trap 'cancelled=143' TERM
   trap 'cancelled=129' HUP
   # Unique, because cleanup removes whatever container holds this name.
-  container="capsule-cli-test-$(date +%s)-$$-$RANDOM"
+  container="capsule-cli-test-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
   # set -m gives docker its own process group: a signal to this script's group
   # does not kill the client while the daemon is still creating the container.
   set -m
@@ -163,7 +168,6 @@ if ((shard_count > 1)); then
 fi
 
 log=$(mktemp)
-trap 'cleanup; rm -f "$log"' EXIT
 
 # go test with -v, teed to $log; then the pass's per-package times and its
 # slowest top-level tests, from that log.

@@ -106,6 +106,9 @@ cat >"$work/docker/docker" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
 image) ;;
+inspect)
+  [[ "$3" == *Health* ]] && echo healthy || echo 1
+  ;;
 run)
   name=unnamed
   while (($#)); do
@@ -186,7 +189,8 @@ done
 # docker creates the container, then fails to start it.
 start_test_sh failed-start 42
 finish_test_sh failed-start 42
-# A removal that fails is reported and does not replace the run's status.
+# A removal that fails is reported: it keeps a failing run's status, and fails
+# a run that otherwise passed.
 export RM_STATUS=1
 start_test_sh failed-removal 42
 : >"$STATE/release"
@@ -194,6 +198,15 @@ status=0
 wait "$run" || status=$?
 [[ "$status" == 42 ]] || fail "failed-removal: test.sh exited $status, want 42" "$(cat "$STATE/log")"
 grep -q '^Could not remove capsule-cli-test-' "$STATE/log" || fail "failed-removal: not reported" "$(cat "$STATE/log")"
+# A run that passes: a healthy container and a go that succeeds.
+export STATE="$work/state-passing"
+mkdir "$STATE"
+: >"$STATE/release"
+status=0
+env -u CAPSULE_CLI_TEST_MYSQL_PORT PATH="$work/docker:$work/fake:$PATH" CAPSULECTL_CHROME=none \
+  CAPSULECTL_TEST_PYTHON=none bash scripts/test.sh >"$STATE/log" 2>&1 || status=$?
+[[ "$status" == 1 ]] || fail "passing run, failed removal: test.sh exited $status, want 1" "$(cat "$STATE/log")"
+grep -q '^Could not remove capsule-cli-test-' "$STATE/log" || fail "passing run: not reported" "$(cat "$STATE/log")"
 unset RM_STATUS
 
 echo "light check test selection: ok"
