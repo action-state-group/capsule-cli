@@ -5,4 +5,5 @@
   PostgreSQL ledgers with select-only credentials. `verify` grades each record
   by its class, and does not report an entry as
   tampering merely because it is unsigned; `get` and `cll list` read it, and
-  every write is refused (#735).
+  every write is refused. Only a signed capsule counts as verified evidence
+  (#735).

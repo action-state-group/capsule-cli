@@ -459,7 +459,10 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 	}
 
 	found := storeFindingsInput{failed: []storeCheck{}, unchecked: []storeCheck{}}
-	passed, unsigned, stamped := 0, 0, latest == nil
+	// Only a capsule record counts as passed: the other classes are not
+	// verified evidence (capsule-emit#633, door 2), so they are counted apart.
+	passed, stamped := 0, latest == nil
+	apart := map[artifact.Class]*classCount{artifact.ClassUnsignedCapsule: {}, artifact.ClassEntry: {}}
 	var position uint64
 	var page []cll.Entry
 	for position < bound {
@@ -477,7 +480,11 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 		var v lineVerdict
 		var missing []string
 		check := "record"
+		var class *classCount
 		r, err := ledgerRecord(ctx, t, at.CapsuleID)
+		if err == nil {
+			class = apart[r.Class]
+		}
 		switch {
 		case errors.Is(err, artifact.ErrUntrustedSigner):
 			v.unchecked = ledgerWords("finding.ledger.untrusted", nil)
@@ -496,12 +503,11 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 				v.failed = err.Error()
 				break
 			}
-			if r.Class == artifact.ClassUnsignedCapsule {
-				unsigned++
-			}
 			// A padding record is no capsule.
 			if capsule["record_type"] != artifact.PaddingRecordType {
 				v.capsule, missing = capsule, MissingBindings(r)
+			} else if class == nil {
+				class = apart[artifact.ClassEntry]
 			}
 		}
 		ok := true
@@ -517,7 +523,13 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 			at.Check, at.Reason, ok = "originals", "original not retained: "+name, false
 			found.unchecked = append(found.unchecked, at)
 		}
-		if ok {
+		switch {
+		case class != nil:
+			class.Records++
+			if ok {
+				class.ChecksOK++
+			}
+		case ok:
 			passed++
 		}
 		// A position with no capsule to check still counts as present, so a
@@ -535,9 +547,16 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 		found.unchecked = append(found.unchecked, storeCheck{Sequence: covered, Check: "checkpoint_stamp", Reason: ledgerWords("finding.ledger.no_stamp", nil)})
 	}
 	return reportStore(c, map[string]any{
-		"log_id": p.LogID, "entries": position, "records_passed": passed, "unsigned_entries": unsigned,
-		"checkpoint": "not_performed: stamps are checked, the log is not replayed against them", "business_truth": "not_performed",
+		"log_id": p.LogID, "entries": position, "records_passed": passed,
+		"not_verified_evidence": map[string]*classCount{"unsigned_capsule": apart[artifact.ClassUnsignedCapsule], "entry": apart[artifact.ClassEntry]},
+		"checkpoint":            "not_performed: stamps are checked, the log is not replayed against them", "business_truth": "not_performed",
 	}, found)
+}
+
+// classCount counts the records of a class that is not verified evidence.
+type classCount struct {
+	Records  int `json:"records"`
+	ChecksOK int `json:"checks_ok"`
 }
 
 // lineVerdict is one position's grade. failed is a broken binding; unchecked

@@ -130,14 +130,15 @@ func TestLedgerVerifyUnsignedAndOpaqueEntries(t *testing.T) {
 	newLedger(t, unsignedRecord(t, lines[0]), unsignedRecord(t, lines[1]))
 	code, v, all := verifyLed(t)
 	assert.Equal(t, 0, code, all)
-	assert.EqualValues(t, 2, v["unsigned_entries"], all)
-	assert.EqualValues(t, 2, v["records_passed"], all)
+	assert.EqualValues(t, 0, v["records_passed"], all)
+	assert.JSONEq(t, `{"unsigned_capsule":{"records":2,"checks_ok":2},"entry":{"records":0,"checks_ok":0}}`, findings(v, "not_verified_evidence"), all)
 
 	newLedger(t, entryRecord("not JSON at all"), entryRecord(`{"kind":"something_else"}`))
 	code, v, all = verifyLed(t)
 	assert.Equal(t, 3, code, all)
 	assert.Empty(t, v["failed"], all)
 	assert.NotContains(t, all, changedWords)
+	assert.JSONEq(t, `{"unsigned_capsule":{"records":0,"checks_ok":0},"entry":{"records":2,"checks_ok":0}}`, findings(v, "not_verified_evidence"), all)
 }
 
 // A ledger written by capsule-emit's Python SqlLedger: its stamp holds and
@@ -328,6 +329,8 @@ func TestLedgerSignedRecords(t *testing.T) {
 	code, v, all := verifyLed(t)
 	assert.Empty(t, v["failed"], all)
 	assert.NotEqual(t, 2, code, all)
+	// A signed capsule is not among the records counted apart.
+	assert.JSONEq(t, `{"unsigned_capsule":{"records":0,"checks_ok":0},"entry":{"records":0,"checks_ok":0}}`, findings(v, "not_verified_evidence"), all)
 
 	other, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
@@ -588,7 +591,7 @@ func serverLedger(t *testing.T, scheme, location string, admin []string, reader 
 	require.NoError(t, err, out)
 	code, v, all := verifyLed(t)
 	assert.Equal(t, 0, code, all)
-	assert.EqualValues(t, 2, v["unsigned_entries"], all)
+	assert.Contains(t, findings(v, "not_verified_evidence"), `"unsigned_capsule":{"checks_ok":2,"records":2}`, all)
 	out, err = invoke(t, "", "cll", "list", "--profile", "led")
 	require.NoError(t, err, out)
 	out, err = invoke(t, "", "get", "--profile", "led", "--capsule-id", lineField(t, lines[0], "capsule_id"))
