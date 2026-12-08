@@ -291,11 +291,12 @@ func (e *logOpenError) Unwrap() error { return e.error }
 
 // notInitialized names the `store init` that provisions what p was opened
 // for. `store init --profile` is offered only when it would: a read-only
-// profile refuses it, and it initializes the saved log_id, not one a flag
-// named for this run.
+// profile refuses it, and it initializes what the saved profile names, which
+// a flag or a caller may have changed for this run.
 func notInitialized(p Profile, missing string) error {
 	saved, err := LoadProfile(p.Name)
-	if p.ReadOnly || err != nil || saved.LogID != p.LogID {
+	if err != nil || p.ReadOnly || saved.ReadOnly || saved.Type != p.Type || saved.Connection != p.Connection ||
+		saved.Namespace != p.Namespace || saved.LogID != p.LogID {
 		on := "`capsulectl store init` with a writable profile for this store"
 		if p.LogID != "" {
 			on += " whose log_id is " + strconv.Quote(p.LogID)
@@ -345,9 +346,14 @@ func logNeverProvisioned(ctx context.Context, p Profile) bool {
 
 // explainArtifacts replaces an artifact store failure that is a missing table
 // with the store init refusal. It is applied to a failed call, never at open,
-// so a caller may still open first and Init the store itself.
-func (t *Target) explainArtifacts(err error) error {
+// so a caller may still open first and Init the store itself. A table missing
+// beside stored capsules is damage that store init cannot repair.
+func (t *Target) explainArtifacts(ctx context.Context, err error) error {
 	if t.db == nil || t.Profile.HasOwnedStore() || !missingTable(err) {
+		return err
+	}
+	var one int
+	if probeErr := t.db.QueryRowContext(ctx, "SELECT 1 FROM capsule_store_capsules LIMIT 1").Scan(&one); !errors.Is(probeErr, sql.ErrNoRows) && !missingTable(probeErr) {
 		return err
 	}
 	return notInitialized(t.Profile, "it has no artifact tables")
@@ -651,7 +657,7 @@ func (t *Target) preparePublication(ctx context.Context, r Request, private ed25
 		return Publication{}, ErrPartial
 	}
 	if err = t.Artifacts.Put(ctx, record); err != nil {
-		return Publication{}, t.explainArtifacts(err)
+		return Publication{}, t.explainArtifacts(ctx, err)
 	}
 	return Publication{Namespace: t.Profile.Namespace, LogID: t.Profile.LogID, CapsuleID: record.CapsuleID, State: "pending"}, nil
 }

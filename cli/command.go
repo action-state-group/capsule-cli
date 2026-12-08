@@ -501,7 +501,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 			return Hint(ErrInput, ownedStoreMissHint(p, id))
 		}
 		if e != nil {
-			return t.explainArtifacts(e)
+			return t.explainArtifacts(c.Context(), e)
 		}
 		raw, _ := c.Flags().GetBool("raw")
 		value := getRecordOutput(r, raw)

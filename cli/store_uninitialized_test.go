@@ -98,8 +98,9 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	refused([]string{"cll", "list", "--profile", "reader"}, "it has no log "+strconv.Quote(p.LogID), "its operator runs `capsulectl store init` with a writable profile")
 
 	// The log without the artifact tables.
-	_, coordinate, err := connection(p)
+	handle, coordinate, err := connection(p)
 	require.NoError(t, err)
+	require.NoError(t, handle.Close())
 	require.NoError(t, initLog(t.Context(), p, coordinate, p.LogID))
 	refused(publish, "it has no artifact tables")
 
@@ -129,6 +130,12 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	require.Equal(t, 0, code, stderr)
 	code, _, stderr = runCapsulectl(t, publish...)
 	require.Equal(t, 0, code, stderr)
+
+	// A table lost beside stored capsules is damage.
+	exec("DROP TABLE capsule_store_artifacts")
+	var kept string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT capsule_id FROM capsule_store_capsules WHERE namespace=?", p.Namespace).Scan(&kept))
+	suppressed([]string{"get", "--profile", p.Name, "--capsule-id", kept})
 
 	// Entries without their metadata are damage, not a new store.
 	exec("DELETE FROM cll_meta WHERE log_id=?", p.LogID)
