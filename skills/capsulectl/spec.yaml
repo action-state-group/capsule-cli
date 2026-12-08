@@ -104,7 +104,8 @@ verbs:
     when: >-
       Seal a capsule-seal-request/v1, persist its artifacts, and append it to
       the CLL in one step — the primary way the skill records that it took an
-      action with a real, durable effect.
+      action with a real, durable effect. It is a publish operation under
+      Approval points: ask a human before each run.
     emits: (publish's own result IS the capsule; no wrapper)
     emission_mode: primary-action
 
@@ -163,8 +164,12 @@ verbs:
       operator or the party gave you, which says how to ask it. --node-key is
       the key you already hold for that party, never one read from the
       commitment; go on only when the verdict is VERIFIED. Keep --offline:
-      without it the command sends a request to the party.
-    emits: (no capsule — finding and checking a commitment is a read)
+      without it the command sends a request to the party. Even with
+      --offline it can write on this machine: the first time it verifies an
+      unwitnessed party it saves a checkpoint for each of that party's
+      streams. Read the result's `pin` lines: VERIFIED alone does not say the
+      log still extends a saved checkpoint.
+    emits: (no capsule — a local check; the saved checkpoint is the command's own)
     emission_mode: not-consequential
 
   - name: mailbox ask
@@ -229,12 +234,18 @@ verbs:
       - "--profile NAME --capsule FILE"
       - "--bundle FILE"
       - "--history FILE --counterparty-key HEX --checkpoint-key HEX"
+      - "--history FILE --holder-key HEX"
     when: >-
       Confirm a Capsule's identity, signature, trust and bound artifacts
       before treating it as authentic — including a record another verb in
       this same run just fetched with `get --raw`, or a bare capsule another
       implementation sealed (its shape is read from the file and named in
-      the output).
+      the output). With --history the file's `history` or `profile` member
+      picks the keys: a stapled card (history_card/1, history_card/2 or
+      evidence-commitment/1; the ask round makes one) takes --counterparty-key
+      and --checkpoint-key; a History its holder gave you, such as
+      personal_history_basic/1, takes --holder-key. Take every key from the
+      party by another channel, never from the file being checked.
     emits: (no capsule — checking is local validation, not a consequential action)
     emission_mode: not-consequential
 
@@ -315,7 +326,16 @@ five_verbs_elsewhere: |-
   `GET /verify?id=CAPSULE_ID` (or its first 8 or more characters; the first
   match answers) returns `ok` and its `findings`. `ok: true` means the record
   is well formed and matches its id; it does not check the signature or the
-  record's place in the ledger. `GET /health` says the server is up, and
+  record's place in the ledger. `verdict` in that answer is the one sealed
+  in the record; a dispatch and a confirmed outcome both read `executed`, so
+  it does not say the outcome was confirmed. The `/seal` answer's `anchored`
+  and `anchor_status` describe an older, opt-in per-record channel; by
+  default nothing is sent over it, and they read `false` and `skipped`. Where that channel is
+  on, `submitted` means sent with the result not yet known, not a failure,
+  and `anchored: true` means it confirmed. Neither says whether a checkpoint
+  was witnessed. The server's
+  [README](https://github.com/action-state-group/capsule-evidence/blob/main/examples/seal-server/README.md#record-and-verify)
+  has the field details. `GET /health` says the server is up, and
   Ctrl-C stops it. These records go to the
   server's own ledger, not to a `capsulectl` profile's log.
 
