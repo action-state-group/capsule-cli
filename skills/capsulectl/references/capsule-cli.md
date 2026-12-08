@@ -91,11 +91,11 @@ not gets the same error as a missing profile. Before creating one, check
 `~/.config/capsule/profiles/`): it must be a regular file, not a link, that you
 can read and that grants group and others nothing.
 
-A configured store may not be initialized yet; a command can then fail with
-only `operation failed`, which other faults give too. Setting a store up is the
-operator's step: stop, show them the target `profile show` names, and ask them
-to confirm it is the intended store and, if it is new, to run
-`capsulectl store init --profile NAME`. Do not run it yourself.
+A configured store may not be initialized yet; a command then fails with
+`store is not initialized`. Setting a store up is the operator's step: stop,
+show them the target `profile show` names, and ask them to confirm it is the
+intended store and log (a mistyped log id gives the same error) and, if it is
+new, to run `capsulectl store init --profile NAME`. Do not run it yourself.
 
 ## Enumerate
 
