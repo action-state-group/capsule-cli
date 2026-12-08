@@ -1735,6 +1735,7 @@ It is read-only and needs no producer or checkpoint key.
 capsulectl profile create --name led --type ledger --ledger ./capsule-ledger
 
 # A MySQL or PostgreSQL ledger: its name, and a URL with no user or password.
+# The --mysql-* flags name the credential for either server.
 CAPSULE_LEDGER_PASSWORD=... capsulectl profile create --name led-db --type ledger \
   --ledger postgres://db.example/ledgers --log-id orders \
   --mysql-user reader --mysql-password-env CAPSULE_LEDGER_PASSWORD
@@ -1746,11 +1747,12 @@ capsulectl get --profile led --capsule-id ID
 
 `--mysql-user` and `--mysql-password-env` or `-file` name the database credential
 for either server, and a server ledger needs both. Select-only credentials are enough. TLS is verified unless the
-URL says `tls=false` (MySQL) or sets `sslmode` (PostgreSQL).
+URL says `tls=false` (MySQL) or an `sslmode` other than `verify-full`
+(PostgreSQL).
 
-`verify` grades each entry by its record's class. An unsigned entry, or one
-nothing here can read, is never reported as changed: it exits 3 (could not check)
-at worst. A log entry with no record, a record that does not match its id, or a
+`verify` grades each entry by its record's class. An entry is not reported as
+changed merely because it is unsigned or nothing here can read it: that exits 3
+(could not check) at worst. A log entry with no record, a record that does not match its id, or a
 checkpoint stamp whose signed statement does not hold exits 1. With
 `--trusted-key` on the profile, a record signed by another key could not be
 checked. Every command that writes, `cll checkpoint` and plugin commands are
