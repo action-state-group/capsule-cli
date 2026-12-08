@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Which pass and shard to run (see below), checked before any MySQL starts.
+# Which pass and shard to run (see below), checked before any server starts.
 pass="${CAPSULE_TEST_PASS:-all}"
 shard="${CAPSULE_TEST_SHARD:-1/1}"
 budget="${CAPSULE_TEST_BUDGET:-420}"
@@ -54,16 +54,17 @@ if [[ -z "${CAPSULECTL_TEST_PYTHON:-}" ]]; then
 fi
 printf 'Chrome: %s\nPython verifiers: %s\n' "$CAPSULECTL_CHROME" "$CAPSULECTL_TEST_PYTHON"
 
-# CI supplies an isolated MySQL service. Local runs create and clean up their
-# own container rather than silently skipping the SDK integration tests.
-container=""
+# CI supplies isolated MySQL and PostgreSQL services. Local runs create and
+# clean up their own containers rather than silently skipping the integration
+# tests.
+containers=()
 create=""
 log=""
 cleanup() {
   local status=$?
   # A second Ctrl-C must not cut the removal short.
   trap '' INT TERM HUP
-  if [[ -n "$container" ]]; then
+  for container in ${containers[@]+"${containers[@]}"}; do
     # The daemon can register the container after a cancel, so a removal that
     # runs before `docker run` returns can find nothing and leave it behind.
     if [[ -n "$create" ]] && kill -0 "$create" 2>/dev/null; then
@@ -76,8 +77,8 @@ cleanup() {
       printf 'Could not remove %s.\n' "$container" >&2
       ((status != 0)) || status=1
     }
-  fi
-  # After the container: nothing that can fail comes before its removal.
+  done
+  # After the containers: nothing that can fail comes before its removal.
   [[ -z "$log" ]] || rm -f "$log" || true
   exit "$status"
 }
@@ -89,32 +90,42 @@ cancel_on_signals() {
 }
 cancel_on_signals
 
-if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
+# start_service PORT IMAGE HEALTHCMD ENV...: a disposable server, whose
+# loopback port is left in $published.
+published=""
+start_service() {
+  local port=$1 image=$2 health=$3 suffix container cancelled ready attempt
+  shift 3
+  local env=()
+  while (($#)); do
+    env+=(--env "$1")
+    shift
+  done
   command -v docker >/dev/null || {
     printf '%s\n' 'Docker is required for the complete test suite.' >&2
     exit 1
   }
   # Pulled here, in the foreground, so that a download can still be cancelled.
-  docker image inspect mysql:8.4 >/dev/null 2>&1 || docker pull mysql:8.4 >&2
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >&2
   # Until $! is recorded, a signal is only noted: cleanup needs that pid.
   cancelled=""
   trap 'cancelled=130' INT
   trap 'cancelled=143' TERM
   trap 'cancelled=129' HUP
   # Unique, because cleanup removes whatever container holds this name.
-  # container is set only once the whole name is known.
+  # It is listed only once the whole name is known.
   suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   container="capsule-cli-test-$suffix"
+  containers+=("$container")
   # set -m gives docker its own process group: a signal to this script's group
   # does not kill the client while the daemon is still creating the container.
   set -m
   docker run --detach --rm --name "$container" \
-    --publish 127.0.0.1::3306 \
-    --env MYSQL_ALLOW_EMPTY_PASSWORD=yes \
-    --env MYSQL_DATABASE=capsule_cli_test \
-    --health-cmd='mysqladmin ping --silent' \
+    --publish "127.0.0.1::$port" \
+    "${env[@]}" \
+    --health-cmd="$health" \
     --health-interval=2s --health-timeout=2s --health-retries=45 \
-    mysql:8.4 </dev/null >/dev/null &
+    "$image" </dev/null >/dev/null &
   create=$!
   set +m
   cancel_on_signals
@@ -131,12 +142,23 @@ if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
     sleep 2
   done
   if [[ "$ready" != true ]]; then
-    printf '%s\n' 'Isolated MySQL did not become healthy.' >&2
+    printf '%s did not become healthy.\n' "$image" >&2
     docker logs "$container" >&2
     exit 1
   fi
-  CAPSULE_CLI_TEST_MYSQL_PORT=$(docker inspect --format '{{(index (index .NetworkSettings.Ports "3306/tcp") 0).HostPort}}' "$container")
-  export CAPSULE_CLI_TEST_MYSQL_PORT
+  published=$(docker inspect --format "{{(index (index .NetworkSettings.Ports \"$port/tcp\") 0).HostPort}}" "$container")
+}
+
+if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
+  start_service 3306 mysql:8.4 'mysqladmin ping --silent' \
+    MYSQL_ALLOW_EMPTY_PASSWORD=yes MYSQL_DATABASE=capsule_cli_test
+  export CAPSULE_CLI_TEST_MYSQL_PORT="$published"
+fi
+if [[ -z "${CAPSULE_CLI_TEST_POSTGRES_PORT:-}" ]]; then
+  # Over TCP: the server the image runs while it initializes does not listen.
+  start_service 5432 postgres:17 'pg_isready --host=127.0.0.1' \
+    POSTGRES_HOST_AUTH_METHOD=trust POSTGRES_DB=capsule_cli_test
+  export CAPSULE_CLI_TEST_POSTGRES_PORT="$published"
 fi
 
 # Other arguments are passed to go test. Two passes: every case under the race
@@ -190,7 +212,7 @@ timed() {
   return "$status"
 }
 
-printf 'Running the tests of %s (MySQL on loopback port %s)\n' "${packages[*]}" "$CAPSULE_CLI_TEST_MYSQL_PORT"
+printf 'Running the tests of %s (MySQL on loopback port %s, PostgreSQL on %s)\n' "${packages[*]}" "$CAPSULE_CLI_TEST_MYSQL_PORT" "$CAPSULE_CLI_TEST_POSTGRES_PORT"
 status=0
 for m in "${modules[@]}"; do
   if [[ "$pass" != plain ]]; then

@@ -612,7 +612,7 @@ These identifiers select different layers:
 | Setting | Meaning |
 | --- | --- |
 | `--name` | Local profile name. Commands that operate on a configured target select it with `--profile`; `profile show` takes it positionally. |
-| `--type` | Storage backend: `jsonl`, `sqlite` or `mysql`. The three are peers: each holds both the artifact store and the log (for `jsonl`, the log is the profile's evidence book). |
+| `--type` | Storage backend: `jsonl`, `sqlite` or `mysql` (or `ledger`, [read-only](#read-a-ledger)). The three are peers: each holds both the artifact store and the log (for `jsonl`, the log is the profile's evidence book). |
 | `--jsonl-path` / `--sqlite-path` / `--mysql-database` | Where the storage lives for the selected type: a JSONL directory, a SQLite database file, or a MySQL database. |
 | `--namespace` | Artifact SDK logical grouping within `capsule_store_capsules` and `capsule_store_artifacts`. Records are addressed by namespace and Capsule ID. Not a database/schema or an authorization boundary. |
 | `--log-id` | CLL log within shared `cll_*` tables, not a table name. |
@@ -1534,7 +1534,7 @@ Automated tests use isolated local services, never production.
 ```bash
 go test ./...
 go vet ./...
-CAPSULE_CLI_TEST_MYSQL_PORT=<disposable-local-port> go test -race -timeout=15m ./...
+CAPSULE_CLI_TEST_MYSQL_PORT=<disposable-local-port> CAPSULE_CLI_TEST_POSTGRES_PORT=<disposable-local-port> go test -race -timeout=15m ./...
 ```
 
 The repository is one module; the first-party plugins test in their own
@@ -1542,16 +1542,17 @@ repositories (capsule-cli#326).
 
 Integration tests use only `127.0.0.1` and database `capsule_cli_test`, isolated
 namespaces/logs per run. Tests use testify assert/require, real emitter/artifact/CLL
-libraries and a dedicated MySQL container. Never point them at production.
+libraries and dedicated MySQL and PostgreSQL containers. Never point them at production.
 
 ## Continuous integration
 
-Run `make test` for the complete suite, including MySQL integration tests,
+Run `make test` for the complete suite, including MySQL and PostgreSQL integration tests,
 under the race detector and then every case without it. Locally this requires Docker: the runner creates a temporary
-MySQL 8.4 container on a random loopback port and removes it when finished.
-CI supplies its own disposable service via `CAPSULE_CLI_TEST_MYSQL_PORT`.
-Only set that variable yourself for a disposable test database, never a
-production tunnel. Missing Docker or unavailable MySQL fails the run rather
+MySQL 8.4 and a PostgreSQL 17 container on random loopback ports and removes them
+when finished. CI supplies its own disposable services via
+`CAPSULE_CLI_TEST_MYSQL_PORT` and `CAPSULE_CLI_TEST_POSTGRES_PORT`. Only set
+those variables yourself for a disposable test database, never a production
+tunnel. Missing Docker or an unavailable server fails the run rather
 than skipping integration tests. The run also needs Chrome or Chromium, for the
 page tests (`CAPSULECTL_CHROME` names one; otherwise the first of
 `google-chrome`, `chromium` or macOS's Google Chrome found), and python3 with
@@ -1721,6 +1722,44 @@ action receives from the caller's `github` context flows through a step
 `env:` mapping, never inline `${{ }}` interpolation inside a `run:` script —
 the pattern GitHub's own docs warn is a script-injection vector when a
 PR title or body is spliced into shell text directly.
+
+## Read a ledger
+
+A `ledger` profile reads a ledger: one CLL log and one artifact store of the same
+name in one database, as capsule-emit writes it
+([ledger format](https://github.com/action-state-group/capsule-emit/blob/main/docs/ledger.md)).
+It is read-only and needs no producer or checkpoint key.
+
+```sh
+# A directory holding ledger.db (its name is always `seal`).
+capsulectl profile create --name led --type ledger --ledger ./capsule-ledger
+
+# A MySQL or PostgreSQL ledger: its name, and a URL with no user or password.
+# The --mysql-* flags name the credential for either server.
+CAPSULE_LEDGER_PASSWORD=... capsulectl profile create --name led-db --type ledger \
+  --ledger postgres://db.example/ledgers --log-id orders \
+  --mysql-user reader --mysql-password-env CAPSULE_LEDGER_PASSWORD
+
+capsulectl verify --profile led
+capsulectl cll list --profile led
+capsulectl get --profile led --capsule-id ID
+```
+
+`--mysql-user` and `--mysql-password-env` or `-file` name the database credential
+for either server, and a server ledger needs both. Select-only credentials are enough. TLS is verified unless the
+URL says `tls=false` (MySQL) or an `sslmode` other than `verify-full`
+(PostgreSQL).
+
+`verify` grades each entry by its record's class. An entry is not reported as
+changed merely because it is unsigned or nothing here can read it: that exits 3
+(could not check) at worst. Only a signed capsule counts as verified evidence:
+`records_passed` counts those, and `not_verified_evidence` counts the
+`unsigned_capsule` and `entry` records apart, with how many passed their checks
+(`checks_ok`). Padding records are counted under `entry`. A log entry with no record, a record that does not match its id, or a
+checkpoint stamp whose signed statement does not hold exits 1. With
+`--trusted-key` on the profile, a record signed by another key could not be
+checked. Every command that writes, `cll checkpoint` and plugin commands are
+refused on a `ledger` profile.
 
 ## Artifact-only and CLL-only profiles
 

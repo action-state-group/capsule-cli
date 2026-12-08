@@ -257,6 +257,9 @@ type PluginStoreWriter interface {
 // OpenTarget opens p for use. A store a plugin owns is never opened for
 // writing here (ErrPluginStoreWrite): its owner opens it with OpenOwnedTarget.
 func OpenTarget(ctx context.Context, p Profile, use TargetUse) (*Target, error) {
+	if p.Type == LedgerProfileType {
+		return openLedgerTarget(ctx, p, use)
+	}
 	if use.writes() {
 		if p.HasOwnedStore() {
 			return nil, ErrPluginStoreWrite
@@ -353,7 +356,7 @@ func logNeverProvisioned(ctx context.Context, p Profile) bool {
 // with the store init refusal. It is applied to a failed call, never at open,
 // so a caller may still open first and Init the store itself.
 func (t *Target) explainArtifacts(ctx context.Context, err error) error {
-	if t.db == nil || t.Profile.HasOwnedStore() || !missingTable(err) || !holdsNothing(ctx, t.db, artifactRows) {
+	if t.db == nil || t.Profile.Type == LedgerProfileType || t.Profile.HasOwnedStore() || !missingTable(err) || !holdsNothing(ctx, t.db, artifactRows) {
 		return err
 	}
 	return notInitialized("it has no artifact tables")
@@ -415,6 +418,9 @@ func storeOwnerMarker(ctx context.Context, p Profile) (m ownerMarker, err error)
 // logs (a side log is opened without the artifact store, with its namespace
 // cleared).
 func OpenOwnedTarget(ctx context.Context, p Profile, use TargetUse, w PluginStoreWriter) (*Target, error) {
+	if p.Type == LedgerProfileType {
+		return openLedgerTarget(ctx, p, use)
+	}
 	if use.writes() {
 		if w == nil || !w.HoldsPluginStore() {
 			return nil, ErrPluginStoreWrite

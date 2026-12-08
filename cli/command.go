@@ -488,12 +488,21 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		if b, e := hex.DecodeString(id); e != nil || len(b) != 32 {
 			return InputError("--capsule-id is required: a Capsule ID, 64 hex characters")
 		}
-		t, e := OpenTarget(c.Context(), p, UseArtifacts)
+		use := UseArtifacts
+		if p.Type == LedgerProfileType {
+			use = UseRead
+		}
+		t, e := OpenTarget(c.Context(), p, use)
 		if e != nil {
 			return e
 		}
 		defer func() { err = errors.Join(err, t.Close()) }()
-		r, e := t.Artifacts.Get(c.Context(), id)
+		var r artifact.Record
+		if p.Type == LedgerProfileType {
+			r, e = ledgerGet(c.Context(), t, id)
+		} else {
+			r, e = t.Artifacts.Get(c.Context(), id)
+		}
 		if errors.Is(e, artifact.ErrNotFound) && p.HasPluginLog() {
 			return Hint(ErrInput, "the artifact store holds no capsule "+id+"; a capsule published on a profile whose log a plugin keeps has its record's id, not the one `seal` gives (publish reports both, as capsule_id and sealed_id, and `cll list` lists the record ids)")
 		}
@@ -687,6 +696,9 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		// --log-id reads another log of the same store: a deal profile keeps
 		// one log per deal (deal/<deal id>) beside its cadence log.
 		if logID, _ := c.Flags().GetString("log-id"); logID != "" {
+			if p.Type == LedgerProfileType {
+				return ledgerRefusal("error.ledger.name")
+			}
 			if !LogName.MatchString(logID) {
 				return InputError("--log-id must be lowercase letters, digits and ._:/-, such as deal/deal-0123456789abcdef")
 			}
@@ -698,7 +710,11 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		if done, e := delegateLog(c, p, nil); done {
 			return e
 		}
-		t, e := OpenTarget(c.Context(), p, UseCLLRead)
+		use := UseCLLRead
+		if p.Type == LedgerProfileType {
+			use = UseRead
+		}
+		t, e := OpenTarget(c.Context(), p, use)
 		if e != nil {
 			return e
 		}
@@ -720,6 +736,12 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		for _, entry := range entries {
 			if through != 0 && entry.Seq > through {
 				break
+			}
+			// A ledger entry whose record is missing is an error, not a row.
+			if p.Type == LedgerProfileType {
+				if _, e := ledgerRecord(c.Context(), t, hex.EncodeToString(entry.Value)); e != nil && !errors.Is(e, artifact.ErrUntrustedSigner) {
+					return e
+				}
 			}
 			items = append(items, map[string]any{"sequence": entry.Seq, "capsule_id": hex.EncodeToString(entry.Value), "appended_at": entry.AppendedAt})
 			next = entry.Seq
@@ -829,6 +851,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		}
 		return target.Help()
 	}})
+	guardLedger(root)
 	applyHelpGroups(root)
 	return root
 }

@@ -36,6 +36,9 @@ type storeCheck struct {
 // A check that failed (exit 1) and one that could not be made (exit 3) are
 // kept in separate lists, so a missing original never reads as a forgery.
 func verifyStore(c *cobra.Command, p Profile) (err error) {
+	if p.Type == LedgerProfileType {
+		return verifyLedger(c, p)
+	}
 	if p.HasPluginLog() {
 		return InputError("verify --profile reads a log capsulectl keeps; profile " + p.Name + "'s log is kept by the capsulectl-" + p.LogOwner() + " plugin")
 	}
@@ -125,17 +128,40 @@ func verifyStore(c *cobra.Command, p Profile) (err error) {
 			}
 		}
 	}
+	return reportStore(c, map[string]any{
+		"log_id": p.LogID, "entries": entries, "records_passed": passed,
+		"checkpoint": "not_performed: see `capsulectl cll verify`", "business_truth": "not_performed",
+	}, storeFindingsInput{failed: failed, unchecked: unchecked, capsules: capsules, owners: owners, read: read, incomplete: unread > 0})
+}
+
+// storeFindingsInput is what a verifier collected: capsules is the store
+// AAC's VerifyStore checks, in log order, owners names the entry of each, and
+// read says which are capsules rather than bare ids.
+type storeFindingsInput struct {
+	failed, unchecked []storeCheck
+	capsules          []any
+	owners            []storeCheck
+	read              []bool
+	incomplete        bool
+	// settle, when set, sees every finding before the report is written.
+	settle func(failed, unchecked []storeCheck)
+}
+
+// reportStore runs the whole-store checks, writes out and returns the exit
+// class of the findings.
+func reportStore(c *cobra.Command, out map[string]any, in storeFindingsInput) error {
+	failed, unchecked := in.failed, in.unchecked
 	storeChecks := "passed"
-	if unread > 0 {
+	if in.incomplete {
 		storeChecks = "incomplete"
 	}
 	storeFailed := false
-	for i, result := range aacverify.VerifyStore(capsules, nil) {
-		if !read[i] || result.OK {
+	for i, result := range aacverify.VerifyStore(in.capsules, nil) {
+		if !in.read[i] || result.OK {
 			continue
 		}
 		reason, internal := storeFindings(result)
-		at := owners[i]
+		at := in.owners[i]
 		at.Check, at.Reason = "store_checks", reason
 		// The verifier itself could not run: nothing was checked, so
 		// nothing failed.
@@ -150,12 +176,11 @@ func verifyStore(c *cobra.Command, p Profile) (err error) {
 	if storeFailed {
 		storeChecks = "failed"
 	}
-	out := map[string]any{
-		"log_id": p.LogID, "entries": entries, "records_passed": passed,
-		"store_checks": storeChecks, "failed": failed, "could_not_check": unchecked,
-		"checkpoint": "not_performed: see `capsulectl cll verify`", "business_truth": "not_performed",
+	if in.settle != nil {
+		in.settle(failed, unchecked)
 	}
-	if err = Output(c, out); err != nil {
+	out["store_checks"], out["failed"], out["could_not_check"] = storeChecks, failed, unchecked
+	if err := Output(c, out); err != nil {
 		return err
 	}
 	switch {
