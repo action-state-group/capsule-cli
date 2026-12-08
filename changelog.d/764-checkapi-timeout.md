@@ -1,0 +1,1 @@
+- Tests: in the check API failure-class test only the timeout case uses a 1s plugin timeout; the other cases have 60s to finish on a loaded host (#764).

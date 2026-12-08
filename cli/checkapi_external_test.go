@@ -172,9 +172,11 @@ func newRig(t *testing.T, script string, mutate ...func(*cli.ProfileRulesChecker
 	approverPub, approver, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	pin := cli.ProfileRulesChecker{
-		Command:      []string{path, stdin},
-		SHA256:       hex.EncodeToString(sum[:]),
-		Timeout:      "1s",
+		Command: []string{path, stdin},
+		SHA256:  hex.EncodeToString(sum[:]),
+		// The maximum allowed, as headroom on a loaded host: a slow plugin is
+		// reported as a timeout. The timeout case overrides it with a short one.
+		Timeout:      "60s",
 		Protocol:     cli.CheckProtocol,
 		ApproverKeys: []string{hex.EncodeToString(approverPub)},
 	}
@@ -313,7 +315,7 @@ func TestCheckAPIEveryFailureClassRefuses(t *testing.T) {
 		mutate func(*cli.ProfileRulesChecker)
 	}{
 		"crashed":       {"cat >/dev/null; echo boom >&2; exit 3\n", cli.CheckFailureCrashed, nil},
-		"timeout":       {"sleep 20\n", cli.CheckFailureTimeout, nil},
+		"timeout":       {"sleep 20\n", cli.CheckFailureTimeout, func(p *cli.ProfileRulesChecker) { p.Timeout = "1s" }},
 		"malformed":     {"cat >/dev/null; echo not json\n", cli.CheckFailureMalformed, nil},
 		"nonconforming": {"cat >/dev/null; echo '{\"schema\":\"check-plugin-result/v0\",\"decision\":\"maybe\"}'\n", cli.CheckFailureNonconforming, nil},
 		"oversize":      {"cat >/dev/null; yes '{}' | head -c 2000000\n", cli.CheckFailureNonconforming, nil},
