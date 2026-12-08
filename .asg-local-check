@@ -1,1 +1,6 @@
+# The check before every push. The rest runs on CI (.github/workflows/):
+# pull requests run `quality`, `fragments`, `test` (every case without the race
+# detector: the `test (plain 1/2)` and `test (plain 2/2)` shards) and `report page
+# renders and checks itself`; the eight race shards run on pushes to main, the
+# nightly and manual runs. `make check` is the full run locally.
 make check-light
