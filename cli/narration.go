@@ -571,6 +571,8 @@ func errorCause(err error) string {
 		return "paused"
 	case errors.Is(err, ErrNoAnswer):
 		return "no_answer"
+	case errors.Is(err, errStoreNotInitialized):
+		return "not_set_up"
 	default:
 		return "other"
 	}

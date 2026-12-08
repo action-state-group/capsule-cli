@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,15 +61,27 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	publish := []string{"publish", "--profile", p.Name, "--request", request}
 	list := []string{"cll", "list", "--profile", p.Name}
 	get := []string{"get", "--profile", p.Name, "--capsule-id", id}
+	// spoken is the error result on stdout, whole.
+	spoken := func(stdout, say, refusal string) {
+		t.Helper()
+		want, err := json.Marshal(map[string]any{"spec_version": "capsule-cli-result/v1", "voice": "error", "hold": true, "say": say, "error": refusal})
+		require.NoError(t, err)
+		assert.JSONEq(t, string(want), stdout)
+	}
 	refused := func(args []string, missing string) {
 		t.Helper()
-		code, _, stderr := runCapsulectl(t, args...)
+		code, stdout, stderr := runCapsulectl(t, args...)
 		assert.Equal(t, 1, code, args)
-		assert.Contains(t, stderr, "store is not initialized: "+missing+"; check that the profile names the intended store and log, then run `capsulectl store init` with a writable profile", args)
+		refusal := "store is not initialized: " + missing + "; check that the profile names the intended store and log, then run `capsulectl store init` with a writable profile for this store"
+		assert.Contains(t, stderr, refusal, args)
+		spoken(stdout, "That didn't work, so I've stopped.\nRecord keeping is not set up on this device yet.", refusal)
 	}
 	suppressed := func(args []string) {
 		t.Helper()
-		code, _, stderr := runCapsulectl(t, args...)
+		code, stdout, stderr := runCapsulectl(t, args...)
+		var result map[string]any
+		require.NoError(t, json.Unmarshal([]byte(stdout), &result), args)
+		assert.Equal(t, "That didn't work, so I've stopped.\nSomething went wrong on this device.", result["say"], args)
 		assert.Equal(t, 1, code, args)
 		assert.Contains(t, stderr, "sensitive details suppressed", args)
 		assert.NotContains(t, stderr, "store init", args)
