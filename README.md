@@ -1745,7 +1745,7 @@ capsulectl get --profile led --capsule-id ID
 ```
 
 `--mysql-user` and `--mysql-password-env` or `-file` name the database credential
-for either server. Select-only credentials are enough. TLS is verified unless the
+for either server, and a server ledger needs both. Select-only credentials are enough. TLS is verified unless the
 URL says `tls=false` (MySQL) or sets `sslmode` (PostgreSQL).
 
 `verify` grades each entry by its record's class. An unsigned entry, or one

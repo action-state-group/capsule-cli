@@ -127,6 +127,11 @@ func validateLedgerProfile(p Profile) error {
 	if p.LogID != p.Namespace || !ledgerNamePattern.MatchString(p.LogID) || (location.scheme == "" && p.LogID != ledgerName) {
 		return ledgerRefusal("error.ledger.name")
 	}
+	// A driver would otherwise take a user or password from its environment,
+	// and so another role than the profile's.
+	if location.scheme != "" && (p.Credentials.Username == "" || p.Credentials.Password == (Secret{})) {
+		return ledgerRefusal("error.ledger.credentials")
+	}
 	if p.Log != "" && p.Log != LogCLL {
 		return ledgerRefusal("error.ledger.write")
 	}
@@ -184,6 +189,9 @@ func openLedgerTarget(ctx context.Context, p Profile, use TargetUse) (_ *Target,
 		if password, err = p.Credentials.Password.resolve(); err != nil {
 			return nil, err
 		}
+		if password == "" {
+			return nil, ledgerRefusal("error.ledger.credentials")
+		}
 	}
 	t := &Target{Profile: p}
 	defer func() {
@@ -202,6 +210,7 @@ func openLedgerTarget(ctx context.Context, p Profile, use TargetUse) (_ *Target,
 	if err != nil {
 		return nil, err
 	}
+	t.Log = readOnlyLog{t.Log}
 	return t, nil
 }
 
@@ -263,9 +272,7 @@ func openMySQLLedger(ctx context.Context, t *Target, u *url.URL, password string
 
 func openPostgresLedger(ctx context.Context, t *Target, u *url.URL, password string, keys []ed25519.PublicKey, options []artifact.Option) error {
 	target := *u
-	if user := t.Profile.Credentials.Username; user != "" {
-		target.User = url.UserPassword(user, password)
-	}
+	target.User = url.UserPassword(t.Profile.Credentials.Username, password)
 	query := target.Query()
 	if query.Get("sslmode") == "" {
 		query.Set("sslmode", "verify-full")
@@ -313,6 +320,26 @@ func (readOnlyStore) Put(context.Context, artifact.Record) error {
 }
 func (readOnlyStore) Purge(context.Context, string) error {
 	return ledgerRefusal("error.ledger.write")
+}
+
+// readOnlyLog is a ledger's log with every write refused.
+type readOnlyLog struct{ cll.Backend }
+
+func (readOnlyLog) Append(context.Context, cll.AppendInput) (cll.AppendResult, error) {
+	return cll.AppendResult{}, ledgerRefusal("error.ledger.write")
+}
+func (readOnlyLog) CommitCLL(context.Context, uint64, []byte, cll.State) error {
+	return ledgerRefusal("error.ledger.write")
+}
+func (readOnlyLog) CommitWitness(context.Context, uint32, cll.WitnessState) error {
+	return ledgerRefusal("error.ledger.write")
+}
+func (l readOnlyLog) EntryCount(ctx context.Context) (uint64, error) {
+	counter, ok := l.Backend.(cll.EntryCounter)
+	if !ok {
+		return 0, errors.New("this log cannot say how many entries it has")
+	}
+	return counter.EntryCount(ctx)
 }
 
 // ledgerRecord is the record of an id the log holds. An entry with no record
@@ -367,15 +394,20 @@ func guardLedger(root *cobra.Command) {
 			return
 		}
 		c.RunE = func(c *cobra.Command, args []string) error {
-			name := ""
-			// A plugin's line, and cadence's, reach us unparsed.
-			if plugin || c.DisableFlagParsing {
+			var name string
+			// Read the profile as the command will: a plugin's line as it is
+			// forwarded, a raw core line with the command's own flags (so a
+			// flag's value is not taken for --profile).
+			switch {
+			case plugin:
 				name = profileInArgs(args)
+			case c.DisableFlagParsing:
+				name, _, _ = rawFlags(c, args)
+			default:
+				name, _ = c.Flags().GetString("profile")
 			}
 			if name == "" {
-				if f := c.Flags().Lookup("profile"); f != nil {
-					name = f.Value.String()
-				}
+				name = inheritedProfile()
 			}
 			if name != "" {
 				// A profile that does not load is the command's own to report.
@@ -524,20 +556,26 @@ func gradeEntry(line []byte, id string) lineVerdict {
 	if err == nil {
 		_, err = emit.DecodePayload(line) // refuses a repeated member name
 	}
-	if err != nil || record["capsule_id"] != id {
+	var grade func() lineVerdict
+	if err == nil {
+		switch record["kind"] {
+		case "disclosure_record":
+			grade = func() lineVerdict { return gradeDisclosure(record, id) }
+		case "checkpoint_stamp":
+			grade = func() lineVerdict { return gradeStamp(line, id) }
+		case "checkpoint_witness_backfill":
+			grade = func() lineVerdict { return gradeBackfill(line, id) }
+		}
+	}
+	// Opaque bytes, or a capsule whose signature is not one this verifier
+	// reads: neither is shown to have been changed.
+	if grade == nil {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.opaque", nil)}
 	}
-	switch record["kind"] {
-	case "disclosure_record":
-		return gradeDisclosure(record, id)
-	case "checkpoint_stamp":
-		return gradeStamp(line, id)
-	case "checkpoint_witness_backfill":
-		return gradeBackfill(line, id)
+	if record["capsule_id"] != id {
+		return lineVerdict{failed: ledgerWords("finding.ledger.binding", nil)}
 	}
-	// A capsule whose signature is not one this verifier reads, or one that
-	// fails the capsule checks: neither is shown to have been changed.
-	return lineVerdict{unchecked: ledgerWords("finding.ledger.opaque", nil)}
+	return grade()
 }
 
 // A disclosure record's id is the digest of its body without the signature.
@@ -560,23 +598,53 @@ func gradeDisclosure(record map[string]any, id string) lineVerdict {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.unsigned", nil)}
 	}
 	signed, err := hex.DecodeString(envelope)
-	if err == nil {
-		_, err = emit.VerifyEnvelope(id, signed)
-	}
 	if err != nil {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.signature", nil)}
+	}
+	result, err := emit.VerifyEnvelope(id, signed)
+	if err != nil {
+		return lineVerdict{unchecked: ledgerWords("finding.ledger.signature", nil)}
+	}
+	// The digest does not cover key_id, so it is held to the envelope's key.
+	if record["key_id"] != hex.EncodeToString(result.PublicKey) {
+		return lineVerdict{failed: ledgerWords("finding.ledger.key", nil)}
 	}
 	return lineVerdict{}
 }
 
-type stampCheckpoint struct {
-	LogID     string `json:"log_id"`
-	KeyID     string `json:"key_id"`
-	MMRSize   uint64 `json:"mmr_size"`
-	Root      string `json:"root"`
-	PrevSize  uint64 `json:"prev_size"`
-	PrevRoot  string `json:"prev_root"`
-	Timestamp string `json:"timestamp"`
+// members reads a JSON object by exact member names; encoding/json's struct
+// matching ignores case.
+func members(raw []byte) map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// member reads one member of the wanted JSON type; null and absent are not it.
+func exactMember[T any](m map[string]json.RawMessage, name string) (value T, ok bool) {
+	raw, ok := m[name]
+	if !ok || string(raw) == "null" {
+		return value, false
+	}
+	return value, json.Unmarshal(raw, &value) == nil
+}
+
+// saysWhatWasSigned reports whether the JSON checkpoint states every signed
+// claim as the statement does.
+func saysWhatWasSigned(raw []byte, signed checkpoint.Record) bool {
+	m := members(raw)
+	logID, a := exactMember[string](m, "log_id")
+	keyID, b := exactMember[string](m, "key_id")
+	size, c := exactMember[uint64](m, "mmr_size")
+	root, d := exactMember[string](m, "root")
+	prevSize, e := exactMember[uint64](m, "prev_size")
+	prevRoot, f := exactMember[string](m, "prev_root")
+	stamp, g := exactMember[string](m, "timestamp")
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	return a && b && c && d && e && f && g && err == nil && logID == signed.LogID && keyID == signed.KeyID &&
+		size == signed.MMRSize && root == signed.Root && prevSize == signed.PrevSize && prevRoot == signed.PrevRoot && at.Equal(signed.Timestamp)
 }
 
 // gradeStamp checks a checkpoint stamp: its id is its checkpoint's digest, the
@@ -584,22 +652,21 @@ type stampCheckpoint struct {
 // verifier reads the JSON signature, so a stamp without a statement could not
 // be checked.
 func gradeStamp(line []byte, id string) lineVerdict {
-	var stamp struct {
-		Checkpoint json.RawMessage `json:"checkpoint"`
-		COSE       string          `json:"checkpoint_cose"`
-	}
-	if err := json.Unmarshal(line, &stamp); err != nil || len(stamp.Checkpoint) == 0 {
+	m := members(line)
+	body := m["checkpoint"]
+	cose, ok := exactMember[string](m, "checkpoint_cose")
+	if len(body) == 0 || (!ok && m["checkpoint_cose"] != nil) {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.opaque", nil)}
 	}
-	if digest, err := pythonDigest(stamp.Checkpoint); err != nil {
+	if digest, err := pythonDigest(body); err != nil {
 		return lineVerdict{unchecked: err.Error()}
 	} else if digest != id {
 		return lineVerdict{failed: ledgerWords("finding.ledger.binding", nil)}
 	}
-	if stamp.COSE == "" {
+	if cose == "" {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.no_statement", nil)}
 	}
-	statement, err := hex.DecodeString(stamp.COSE)
+	statement, err := hex.DecodeString(cose)
 	if err != nil {
 		return lineVerdict{failed: ledgerWords("finding.ledger.statement", nil)}
 	}
@@ -614,29 +681,35 @@ func gradeStamp(line []byte, id string) lineVerdict {
 	if err := signed.VerifySignature(); err != nil {
 		return lineVerdict{failed: ledgerWords("finding.ledger.statement", nil)}
 	}
-	var said stampCheckpoint
-	if err := json.Unmarshal(stamp.Checkpoint, &said); err != nil {
-		return lineVerdict{failed: ledgerWords("finding.ledger.statement", nil)}
-	}
-	at, err := time.Parse(time.RFC3339Nano, said.Timestamp)
-	if err != nil || said.LogID != signed.LogID || said.KeyID != signed.KeyID || said.MMRSize != signed.MMRSize ||
-		said.Root != signed.Root || said.PrevSize != signed.PrevSize || said.PrevRoot != signed.PrevRoot || !at.Equal(signed.Timestamp) {
+	if !saysWhatWasSigned(body, signed) {
 		return lineVerdict{failed: ledgerWords("finding.ledger.statement_claims", nil)}
 	}
 	return lineVerdict{checkpoint: statement}
 }
 
-// A witness backfill's id is the hash of its body.
+// A witness backfill's id is the hash of its body, which has the shape
+// capsule-emit writes (docs/artifact-store.md).
 func gradeBackfill(line []byte, id string) lineVerdict {
-	var backfill struct {
-		Stamp   json.RawMessage `json:"checkpoint_entry_digest"`
-		Witness json.RawMessage `json:"witness"`
+	m := members(line)
+	stamp, ok := exactMember[string](m, "checkpoint_entry_digest")
+	witness := members(m["witness"])
+	for _, name := range []string{"ts_url", "entry_hash", "receipt_b64"} {
+		_, has := exactMember[string](witness, name)
+		ok = ok && has
 	}
-	if err := json.Unmarshal(line, &backfill); err != nil || len(backfill.Stamp) == 0 || len(backfill.Witness) == 0 {
+	for _, name := range []string{"leaf_index", "tree_size"} {
+		_, has := exactMember[int64](witness, name)
+		ok = ok && has
+	}
+	if _, present := witness["is_stub"]; present {
+		_, has := exactMember[bool](witness, "is_stub")
+		ok = ok && has
+	}
+	if _, err := hex.DecodeString(stamp); !ok || err != nil || len(stamp) != 64 || stamp != strings.ToLower(stamp) {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.opaque", nil)}
 	}
-	body := append(append(append([]byte(`{"checkpoint_entry_digest":`), backfill.Stamp...), `,"witness":`...), backfill.Witness...)
-	if digest, err := pythonDigest(append(body, '}')); err != nil {
+	body := `{"checkpoint_entry_digest":"` + stamp + `","witness":` + string(m["witness"]) + `}`
+	if digest, err := pythonDigest([]byte(body)); err != nil {
 		return lineVerdict{unchecked: err.Error()}
 	} else if digest != id {
 		return lineVerdict{failed: ledgerWords("finding.ledger.binding", nil)}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 	cllmysql "github.com/action-state-group/checkpointed-local-log/go/store/mysql"
 	cllpostgres "github.com/action-state-group/checkpointed-local-log/go/store/postgres"
 	cllsqlite "github.com/action-state-group/checkpointed-local-log/go/store/sqlite"
+	driver "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -221,6 +224,20 @@ func TestGradeStamp(t *testing.T) {
 		m["capsule_id"] = digest
 	})
 	assert.Equal(t, ledgerWords("finding.ledger.statement_claims", nil), v.failed)
+	// A member whose name differs only in case does not stand in for one.
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body, &raw))
+	var claims map[string]any
+	require.NoError(t, json.Unmarshal(raw["checkpoint"], &claims))
+	root := claims["root"].(string)
+	claims["root"] = strings.Repeat("d", 64)
+	edited, err := json.Marshal(claims)
+	require.NoError(t, err)
+	edited = append(edited[:len(edited)-1], []byte(`,"zROOT":0,"ROOT":"`+root+`"}`)...)
+	digest, err := pythonDigest(edited)
+	require.NoError(t, err)
+	forged := `{"kind":"checkpoint_stamp","capsule_id":"` + digest + `","checkpoint":` + string(edited) + `,"checkpoint_cose":` + string(raw["checkpoint_cose"]) + `}`
+	assert.Equal(t, ledgerWords("finding.ledger.statement_claims", nil), gradeEntry([]byte(forged), digest).failed)
 }
 
 func TestGradeDisclosureAndBackfill(t *testing.T) {
@@ -233,6 +250,26 @@ func TestGradeDisclosureAndBackfill(t *testing.T) {
 	assert.Equal(t, lineVerdict{}, gradeEntry(line(id), id))
 	other := strings.Repeat("b", 64)
 	assert.NotEmpty(t, gradeEntry(line(other), other).failed)
+
+	// A body left whole under another leaf is a broken binding, not opaque.
+	assert.NotEmpty(t, gradeEntry(line(id), other).failed)
+	// A backfill without the shape capsule-emit writes does not pass.
+	empty := `{"checkpoint_entry_digest":null,"witness":null}`
+	emptyID, err := pythonDigest([]byte(empty))
+	require.NoError(t, err)
+	v := gradeEntry([]byte(`{"kind":"checkpoint_witness_backfill","capsule_id":"`+emptyID+`",`+empty[1:]), emptyID)
+	assert.NotEmpty(t, v.unchecked)
+
+	// A signed disclosure record must name the key that signed it.
+	signed := ledgerLines(t, "mixed")[3]
+	signedID := lineField(t, signed, "capsule_id")
+	assert.Equal(t, lineVerdict{}, gradeEntry([]byte(signed), signedID))
+	var disclosed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(signed), &disclosed))
+	disclosed["key_id"] = other
+	forged, err := json.Marshal(disclosed)
+	require.NoError(t, err)
+	assert.Equal(t, ledgerWords("finding.ledger.key", nil), gradeEntry(forged, signedID).failed)
 
 	disclosure := []byte(`{"kind":"disclosure_record","capsule_id":"` + other + `","what":"x"}`)
 	assert.NotEmpty(t, gradeEntry(disclosure, other).failed)
@@ -308,6 +345,35 @@ func TestLedgerVerifyOneBound(t *testing.T) {
 	assert.EqualValues(t, 2, v["entries"], all)
 }
 
+// A checkpoint published once verify has begun is not reported as lacking the
+// stamp that lies past its bound.
+func TestLedgerCheckpointPublishedWhileVerifying(t *testing.T) {
+	lines := ledgerLines(t, "logonly")
+	dir := newLedger(t, unsignedRecord(t, lines[0]))
+	_, private, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	seed := hex.EncodeToString(private.Seed())
+	t.Setenv("LEDGER_SEED", seed)
+	public := hex.EncodeToString(private.Public().(ed25519.PublicKey))
+	out, err := invoke(t, "", "profile", "create", "--name", "writer", "--type", "sqlite", "--sqlite-path", filepath.Join(dir, ledgerFile), "--log-id", ledgerName,
+		"--checkpoint-signing-key-env", "LEDGER_SEED", "--checkpoint-trusted-key", public)
+	require.NoError(t, err, out)
+	old := ledgerBoundTaken
+	t.Cleanup(func() { ledgerBoundTaken = old })
+	ledgerBoundTaken = func() {
+		ledgerBoundTaken = func() {}
+		out, err := invoke(t, "", "cll", "checkpoint", "create", "--profile", "writer")
+		require.NoError(t, err, out)
+	}
+	code, v, all := verifyLed(t)
+	assert.Equal(t, 0, code, all)
+	assert.NotContains(t, findings(v, "could_not_check"), "checkpoint_stamp")
+	// That writer made no stamp, so the next run reports it.
+	code, v, all = verifyLed(t)
+	assert.Equal(t, 3, code, all)
+	assert.Contains(t, findings(v, "could_not_check"), "checkpoint_stamp")
+}
+
 func TestLedgerGetAndList(t *testing.T) {
 	lines := ledgerLines(t, "logonly")
 	dir := newLedger(t, unsignedRecord(t, lines[0]))
@@ -356,6 +422,21 @@ func TestLedgerRefusesEveryWrite(t *testing.T) {
 		_, err = OpenOwnedTarget(t.Context(), p, use, nil)
 		assert.ErrorContains(t, err, "read-only ledger")
 	}
+	// The log a read target hands out cannot write either.
+	target, err := OpenTarget(t.Context(), p, UseRead)
+	require.NoError(t, err)
+	_, err = target.Log.Append(t.Context(), cll.AppendInput{Value: make([]byte, 32), AppendedAt: time.Now().UTC()})
+	assert.ErrorContains(t, err, "read-only ledger")
+	assert.ErrorContains(t, target.Log.CommitCLL(t.Context(), 0, nil, cll.State{}), "read-only ledger")
+	assert.ErrorContains(t, target.Log.CommitWitness(t.Context(), 0, cll.WitnessState{}), "read-only ledger")
+	require.NoError(t, target.Close())
+	// A flag's value that looks like --profile does not hide the ledger one.
+	out, err := invoke(t, "", "bundle", "--profile", "led", "--html", "--profile=other")
+	assert.ErrorContains(t, err, "read-only ledger", out)
+	t.Setenv("CAPSULECTL_PLUGIN_API", "cli-plugin/v1")
+	t.Setenv("CAPSULECTL_PROFILE", "led")
+	out, err = invoke(t, "", "cll", "checkpoint", "status")
+	assert.ErrorContains(t, err, "read-only ledger", out)
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
@@ -392,6 +473,17 @@ func TestLedgerProfileRefusals(t *testing.T) {
 	}
 	_, err := invoke(t, "", "profile", "create", "--name", "x", "--type", "ledger", "--ledger", t.TempDir(), "--log-id", "orders")
 	assert.ErrorContains(t, err, "one name")
+
+	// A server ledger never borrows a user or password from the environment.
+	_, err = invoke(t, "", "profile", "create", "--name", "x", "--type", "ledger", "--ledger", "postgres://db.example/ledgers", "--log-id", "orders")
+	assert.ErrorContains(t, err, "database user and password")
+
+	// Guided setup asks for what a ledger needs.
+	out, err := invoke(t, "guided\npostgres://db.example/ledgers\norders\nreader\n", "profile", "create", "--interactive", "--type", "ledger", "--mysql-password-env", "LEDGER_PASSWORD")
+	require.NoError(t, err, out)
+	p, err := LoadProfile("guided")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"orders", "orders", "reader"}, []string{p.LogID, p.Namespace, p.Credentials.Username})
 
 	// A server that cannot be reached says nothing of the password.
 	t.Setenv("LEDGER_PASSWORD", sentinel)
@@ -472,6 +564,9 @@ func serverLedger(t *testing.T, scheme, location string, admin []string, reader 
 	defer func() { require.NoError(t, readerLog.Close()) }()
 	_, err = readerLog.Append(ctx, cll.AppendInput{Value: make([]byte, 32), AppendedAt: time.Now().UTC()})
 	require.Error(t, err, scheme)
+	var my *driver.MySQLError
+	var pg *pgconn.PgError
+	assert.True(t, (errors.As(err, &my) && my.Number == 1142) || (errors.As(err, &pg) && pg.Code == "42501"), "the database must deny it: %v", err)
 	entries, err := writer.ScanEntries(ctx, 0, 10)
 	require.NoError(t, err)
 	assert.Len(t, entries, 2)

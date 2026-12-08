@@ -725,14 +725,7 @@ func profileCommands() *cobra.Command {
 				if location, _ := c.Flags().GetString("ledger"); location != "" {
 					p.Connection.Database = location
 				}
-				// A ledger has one name: its log ID and namespace.
 				if !update {
-					if p.LogID == "" {
-						p.LogID = ledgerName
-					}
-					if !c.Flags().Changed("namespace") {
-						p.Namespace = p.LogID
-					}
 					p.ReadOnly = true
 				}
 			}
@@ -748,6 +741,8 @@ func profileCommands() *cobra.Command {
 				}
 				prompts := []prompt{{"Name", &p.Name}}
 				switch p.Type {
+				case LedgerProfileType:
+					prompts = append(prompts, prompt{"Ledger directory or URL", &p.Connection.Database})
 				case "sqlite":
 					prompts = append(prompts, prompt{"SQLite database file path", &p.Connection.Database})
 				case "jsonl":
@@ -757,7 +752,9 @@ func profileCommands() *cobra.Command {
 				default:
 					prompts = append(prompts, prompt{"MySQL host", &p.Connection.Host}, prompt{"Database", &p.Connection.Database})
 				}
-				prompts = append(prompts, prompt{"Log ID (optional for artifact-only)", &p.LogID})
+				if p.Type != LedgerProfileType {
+					prompts = append(prompts, prompt{"Log ID (optional for artifact-only)", &p.LogID})
+				}
 				if p.Type == "mysql" {
 					prompts = append(prompts, prompt{"MySQL user", &p.Credentials.Username})
 				}
@@ -780,12 +777,30 @@ func profileCommands() *cobra.Command {
 						return e
 					}
 				}
+				// A server ledger also has a name and a database user.
+				if p.Type == LedgerProfileType && strings.Contains(p.Connection.Database, "://") {
+					for _, item := range []prompt{{"Ledger name", &p.LogID}, {"Database user", &p.Credentials.Username}} {
+						if e := ask(item); e != nil {
+							return e
+						}
+					}
+				}
 				// Only a plugin's log carries the operator, and whether this
 				// profile has one depends on the log ID just asked for.
 				if p.HasPluginLog() {
 					if e := ask(prompt{"Operator (who signs the log's records)", &p.Operator}); e != nil {
 						return e
 					}
+				}
+			}
+			// A ledger has one name, its log ID and namespace; a directory's
+			// is fixed.
+			if p.Type == LedgerProfileType && !update {
+				if p.LogID == "" && !strings.Contains(p.Connection.Database, "://") {
+					p.LogID = ledgerName
+				}
+				if !c.Flags().Changed("namespace") {
+					p.Namespace = p.LogID
 				}
 			}
 			// A witness endpoint and its public key travel together: never write a
