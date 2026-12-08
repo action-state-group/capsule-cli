@@ -452,7 +452,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	root.AddCommand(calibrationCommands())
 	root.AddCommand(resultCommand())
 	root.AddCommand(settlementCommands())
-	store := &cobra.Command{Use: "store", Short: "Initialize and verify the profile's artifact and CLL store"}
+	store := &cobra.Command{Use: "store", Short: "Initialize the profile's artifact and CLL store"}
 	init := &cobra.Command{Use: "init", Short: "Initialize the store and pin its store_id into the profile", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) (err error) {
 		p, e := Selected(c)
 		if e != nil {

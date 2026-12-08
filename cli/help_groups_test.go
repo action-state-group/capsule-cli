@@ -120,6 +120,27 @@ func TestEveryCoreRootCommandHasAHelpGroup(t *testing.T) {
 	}
 }
 
+// store has only init, so its summary must not promise verification.
+func TestStoreHelpSaysItOnlyInitializes(t *testing.T) {
+	pluginRoot(t)
+	const summary = "Initialize the profile's artifact and CLL store"
+
+	out, err := invoke(t, "", "--help")
+	require.NoError(t, err)
+	var listed []string
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == "store" {
+			listed = append(listed, strings.Join(f[1:], " "))
+		}
+	}
+	assert.Equal(t, []string{summary}, listed, out)
+
+	out, err = invoke(t, "", "store", "--help")
+	require.NoError(t, err)
+	first, _, _ := strings.Cut(out, "\n")
+	assert.Equal(t, summary, first, out)
+}
+
 func TestMixedVerbParentsGroupTheirOwnHelp(t *testing.T) {
 	pluginRoot(t)
 	cases := map[string][]helpSection{
