@@ -18,9 +18,12 @@
 
 - The refusal of a store that is not initialized, a mistyped log id included, now says
   "Record keeping is not set up on this device yet." in `say` instead of "Something went
-  wrong on this device."; `error` is unchanged. The built-in wording pack gains the key
-  `say.error.cause.not_set_up`: a pinned wording pack without it is not used (the built-in
-  pack speaks) until it holds the key and is pinned again.
+  wrong on this device."; `error` is unchanged.
+
+- **Changed:** v0.1.7 adds 23 keys to the built-in wording pack (`say.error.cause.not_set_up`,
+  `say.verify.ledger`, and the `error.ledger.*` and `finding.ledger.*` keys). A pinned wording
+  pack that lacks any of them is not used (the built-in pack speaks) until it holds all of
+  them and is pinned again.
 
 - Tests: in the check API failure-class test only the timeout case uses a 1s plugin timeout; the other cases have 60s to finish on a loaded host (#764).
 
