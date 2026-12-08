@@ -209,6 +209,18 @@ env -u CAPSULE_CLI_TEST_MYSQL_PORT PATH="$work/docker:$work/fake:$PATH" CAPSULEC
 [[ "$status" == 1 ]] || fail "passing run, failed removal: test.sh exited $status, want 1" "$(cat "$STATE/log")"
 grep -q '^Could not remove capsule-cli-test-' "$STATE/log" || fail "passing run: not reported" "$(cat "$STATE/log")"
 unset RM_STATUS
+# A temporary log that cannot be removed does not keep the container.
+export STATE="$work/state-stuck-log"
+mkdir "$STATE" "$work/stuck-log"
+: >"$STATE/release"
+printf '#!/bin/sh\necho "$STATE/go-test.log"\n' >"$work/stuck-log/mktemp"
+printf '#!/bin/sh\n[ "$*" != "-f $STATE/go-test.log" ] || exit 1\nexec /bin/rm "$@"\n' >"$work/stuck-log/rm"
+chmod +x "$work/stuck-log/mktemp" "$work/stuck-log/rm"
+env -u CAPSULE_CLI_TEST_MYSQL_PORT PATH="$work/stuck-log:$work/docker:$work/fake:$PATH" CAPSULECTL_CHROME=none \
+  CAPSULECTL_TEST_PYTHON=none bash scripts/test.sh >"$STATE/out" 2>&1 ||
+  fail "a stuck log failed test.sh" "$(cat "$STATE/out")"
+[[ -e "$STATE/registered" && ! -e "$STATE/container" && ! -e "$STATE/volume" ]] ||
+  fail "a stuck log: test.sh left its container" "$(cat "$STATE/out")"
 # No random name, no removal: cleanup never acts on part of a name.
 export STATE="$work/state-no-name"
 mkdir "$STATE" "$work/no-od"
