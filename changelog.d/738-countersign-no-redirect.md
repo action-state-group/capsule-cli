@@ -1,1 +1,0 @@
-- `countersign request` no longer follows a redirect from the countersign service: the signed submission goes only to the `--service` URL, and a redirect is refused with exit 2 (#738).

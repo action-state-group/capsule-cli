@@ -1,1 +1,0 @@
-- Docs: the capsulectl skill reference lists the `cll list` result fields the command prints: no `store_id`, and `spec_version` and `voice` added (#748).
