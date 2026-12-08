@@ -277,6 +277,21 @@ func TestGradeDisclosureAndBackfill(t *testing.T) {
 		assert.NotEmpty(t, v.unchecked, extra)
 	}
 
+	// The two integers have no upper bound, and are numbers, not strings.
+	const big = "99999999999999999999"
+	for _, quoted := range []bool{false, true} {
+		value := big
+		if quoted {
+			value = `"` + big + `"`
+		}
+		body := strings.Replace(backfill, `"leaf_index":1,"tree_size":2`, `"leaf_index":`+value+`,"tree_size":`+value, 1)
+		bodyID, err := pythonDigest([]byte(body))
+		require.NoError(t, err)
+		v := gradeEntry([]byte(`{"kind":"checkpoint_witness_backfill","capsule_id":"`+bodyID+`",`+body[1:]), bodyID)
+		assert.Equal(t, quoted, v.unchecked != "", value)
+		assert.Empty(t, v.failed)
+	}
+
 	// A signed disclosure record must name the key that signed it.
 	signed := ledgerLines(t, "mixed")[3]
 	signedID := lineField(t, signed, "capsule_id")
