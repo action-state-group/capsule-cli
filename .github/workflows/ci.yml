@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
   schedule:
     # Nightly: the race shards on main again, catching drift in the runner
-    # image or the mysql:8.4 tag with no commit.
+    # image or the mysql:8.4 or postgres:17 tag with no commit.
     - cron: '0 6 * * *'
 
 permissions:
@@ -109,9 +109,22 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: capsule_cli_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready --host=127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     env:
-      # Explicitly enable integration tests against the disposable service.
+      # Explicitly enable integration tests against the disposable services.
       CAPSULE_CLI_TEST_MYSQL_PORT: "3306"
+      CAPSULE_CLI_TEST_POSTGRES_PORT: "5432"
       CAPSULE_TEST_PASS: ${{ matrix.part.pass }}
       CAPSULE_TEST_SHARD: ${{ matrix.part.shard }}
     steps:
@@ -122,7 +135,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Unit and MySQL integration tests (${{ matrix.part.pass }}, shard ${{ matrix.part.shard }})
+      - name: Unit, MySQL and PostgreSQL integration tests (${{ matrix.part.pass }}, shard ${{ matrix.part.shard }})
         run: bash scripts/test.sh
 
   test:

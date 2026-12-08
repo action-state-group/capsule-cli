@@ -370,10 +370,10 @@ func (p Profile) validate() error {
 	if _, err := p.ClockToleranceDuration(); err != nil {
 		return err
 	}
-	if !profileName.MatchString(p.Name) || (p.Type != "mysql" && p.Type != "sqlite" && p.Type != "jsonl" && p.Type != RemoteProfileType) {
-		return InputError("profile needs a valid name and a mysql, sqlite, jsonl, or " + RemoteProfileType + " type")
+	if !profileName.MatchString(p.Name) || (p.Type != "mysql" && p.Type != "sqlite" && p.Type != "jsonl" && p.Type != RemoteProfileType && p.Type != LedgerProfileType) {
+		return InputError("profile needs a valid name and a mysql, sqlite, jsonl, ledger, or " + RemoteProfileType + " type")
 	}
-	if (p.LogID != "" && !LogName.MatchString(p.LogID)) || (p.Namespace != "" && !profileName.MatchString(p.Namespace)) {
+	if p.Type != LedgerProfileType && ((p.LogID != "" && !LogName.MatchString(p.LogID)) || (p.Namespace != "" && !profileName.MatchString(p.Namespace))) {
 		return InputError("log_id must be lowercase letters, digits and ._:/- (starting with a letter or digit, at most 191 characters); namespace must be letters, digits, _ and - (at most 64)")
 	}
 	if p.LogID == "" && p.Namespace == "" {
@@ -385,7 +385,11 @@ func (p Profile) validate() error {
 	case p.Log != "" && p.Log != LogCLL && !((p.Type == "jsonl" && p.LogID != "") || (p.Type == "sqlite" && p.Namespace != "")):
 		return InputError("only a jsonl profile with a log_id or a sqlite profile with a namespace can name a plugin as its log owner (log: " + p.Log + ")")
 	}
-	if p.Type == RemoteProfileType {
+	if p.Type == LedgerProfileType {
+		if e := validateLedgerProfile(p); e != nil {
+			return e
+		}
+	} else if p.Type == RemoteProfileType {
 		if e := validateRemoteConnection(p); e != nil {
 			return e
 		}
@@ -652,6 +656,7 @@ func profileCommands() *cobra.Command {
 		f.Int("mysql-port", 3306, "MySQL port")
 		f.String("sqlite-path", "", "SQLite database file path (sets connection.database for --type sqlite)")
 		f.String("jsonl-path", "", "JSONL storage directory (sets connection.database for --type jsonl)")
+		f.String("ledger", "", "A ledger directory, or a mysql:// or postgres:// URL without a user or password (sets connection.database for --type ledger; credentials go in --mysql-user and --mysql-password-file or -env)")
 		f.Bool("read-only", false, "Reject operations requiring writes")
 		f.StringSlice("trusted-key", nil, "Trusted producer public key hex (repeatable)")
 		f.StringSlice("checkpoint-trusted-key", nil, "Trusted checkpoint signer public key hex (repeatable)")
@@ -715,6 +720,21 @@ func profileCommands() *cobra.Command {
 			}
 			if jp, _ := c.Flags().GetString("jsonl-path"); jp != "" {
 				p.Connection.Database = jp
+			}
+			if p.Type == LedgerProfileType {
+				if location, _ := c.Flags().GetString("ledger"); location != "" {
+					p.Connection.Database = location
+				}
+				// A ledger has one name: its log ID and namespace.
+				if !update {
+					if p.LogID == "" {
+						p.LogID = ledgerName
+					}
+					if !c.Flags().Changed("namespace") {
+						p.Namespace = p.LogID
+					}
+					p.ReadOnly = true
+				}
 			}
 			interactive, _ := c.Flags().GetBool("interactive")
 			if interactive {

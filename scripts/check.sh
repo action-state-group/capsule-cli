@@ -25,8 +25,9 @@
 # seal-pr-capsule is the one pull request job not run here: it seals CI's result
 # with the repository's signing keys and tests nothing. Needs Go, python3 and
 # network access to github.com (scripts/check-contract-source.sh); to run tests
-# also Docker (scripts/test.sh starts a disposable MySQL 8.4 unless
-# CAPSULE_CLI_TEST_MYSQL_PORT names one), Chrome or Chromium (the page tests
+# also Docker (scripts/test.sh starts a disposable MySQL 8.4 and
+# PostgreSQL 17 unless CAPSULE_CLI_TEST_MYSQL_PORT and
+# CAPSULE_CLI_TEST_POSTGRES_PORT name them), Chrome or Chromium (the page tests
 # and scripts/check-html-render.sh), python3 with venv and, on the first run,
 # PyPI (scripts/python-verifiers.sh). Changes no tracked file; exits non-zero
 # on the first failing step.
