@@ -64,7 +64,7 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 		t.Helper()
 		code, _, stderr := runCapsulectl(t, args...)
 		assert.Equal(t, 1, code, args)
-		assert.Contains(t, stderr, "store is not initialized: "+missing+"; provision it with `capsulectl store init`", args)
+		assert.Contains(t, stderr, "store is not initialized: "+missing+"; check that the profile names the intended store and log, then run `capsulectl store init` with a writable profile", args)
 	}
 	suppressed := func(args []string) {
 		t.Helper()
@@ -207,6 +207,6 @@ func testArtifactLeftovers(t *testing.T, p Profile, db *sql.DB, init, suppressed
 func TestStoreInitHelpClaimsNoProfileWrite(t *testing.T) {
 	out, err := invoke(t, "", "store", "init", "--help")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Initialize the profile's artifact and CLL store")
+	assert.Contains(t, out, "Create the store's artifact tables and CLL log; writes nothing to the profile")
 	assert.NotContains(t, out, "store_id")
 }

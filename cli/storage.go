@@ -290,7 +290,7 @@ type logOpenError struct{ error }
 func (e *logOpenError) Unwrap() error { return e.error }
 
 func notInitialized(missing string) error {
-	return Hint(errStoreNotInitialized, missing+"; provision it with `capsulectl store init` (a writable profile for this store)")
+	return Hint(errStoreNotInitialized, missing+"; check that the profile names the intended store and log, then run `capsulectl store init` with a writable profile for this store")
 }
 
 // missingTable reports that a sqlite or mysql query named a table the store
