@@ -197,9 +197,15 @@ func TestRecordActionEveryPluginFailureRefusesAndIsRecorded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rig := newCheckRig(t, nil)
 			bin := rig.plugin(t, "checker", tc.script)
-			pin := pinFor(bin)(rig)
+			// A passed deadline is classified before the output is read, so only the
+			// timeout case may use a short one; the rest get the maximum.
+			timeout := "60s"
+			if tc.class == checkTimeout {
+				timeout = "1s"
+			}
+			pin := strings.Replace(pinFor(bin)(rig), `"2s"`, `"`+timeout+`"`, 1)
 			path := filepath.Join(t.TempDir(), "pin.json")
-			require.NoError(t, os.WriteFile(path, []byte(strings.Replace(pin, `"2s"`, `"1s"`, 1)), 0o600))
+			require.NoError(t, os.WriteFile(path, []byte(pin), 0o600))
 			_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", path)
 			require.NoError(t, err)
 
