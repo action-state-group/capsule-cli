@@ -200,6 +200,11 @@ func TestGradeStamp(t *testing.T) {
 	assert.NotEmpty(t, v.unchecked)
 	assert.Nil(t, v.checkpoint)
 	v = changed(func(m map[string]any) {
+		m["checkpoint_cose"] = nil
+		m["checkpoint"].(map[string]any)["root"] = strings.Repeat("e", 64)
+	})
+	assert.NotEmpty(t, v.failed, "a changed body is not hidden by a null statement")
+	v = changed(func(m map[string]any) {
 		cose := m["checkpoint_cose"].(string)
 		last := "0"
 		if strings.HasSuffix(cose, "0") {
@@ -260,12 +265,28 @@ func TestGradeDisclosureAndBackfill(t *testing.T) {
 	v := gradeEntry([]byte(`{"kind":"checkpoint_witness_backfill","capsule_id":"`+emptyID+`",`+empty[1:]), emptyID)
 	assert.NotEmpty(t, v.unchecked)
 
+	// Nor does one holding a value the format forbids.
+	for _, extra := range []string{`null`, `[]`, `1.5`} {
+		bad := strings.Replace(backfill, `"tree_size":2`, `"tree_size":2,"more":`+extra, 1)
+		var v lineVerdict
+		if badID, err := pythonDigest([]byte(bad)); err == nil {
+			v = gradeEntry([]byte(`{"kind":"checkpoint_witness_backfill","capsule_id":"`+badID+`",`+bad[1:]), badID)
+		} else {
+			v = gradeEntry([]byte(`{"kind":"checkpoint_witness_backfill","capsule_id":"`+other+`",`+bad[1:]), other)
+		}
+		assert.NotEmpty(t, v.unchecked, extra)
+	}
+
 	// A signed disclosure record must name the key that signed it.
 	signed := ledgerLines(t, "mixed")[3]
 	signedID := lineField(t, signed, "capsule_id")
 	assert.Equal(t, lineVerdict{}, gradeEntry([]byte(signed), signedID))
 	var disclosed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(signed), &disclosed))
+	disclosed["key_id"] = strings.ToUpper(lineField(t, signed, "key_id"))
+	upper, err := json.Marshal(disclosed)
+	require.NoError(t, err)
+	assert.Equal(t, lineVerdict{}, gradeEntry(upper, signedID), "the same key, spelled in capitals")
 	disclosed["key_id"] = other
 	forged, err := json.Marshal(disclosed)
 	require.NoError(t, err)

@@ -606,7 +606,8 @@ func gradeDisclosure(record map[string]any, id string) lineVerdict {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.signature", nil)}
 	}
 	// The digest does not cover key_id, so it is held to the envelope's key.
-	if record["key_id"] != hex.EncodeToString(result.PublicKey) {
+	carried, _ := record["key_id"].(string)
+	if key, err := hex.DecodeString(carried); err != nil || !bytes.Equal(key, result.PublicKey) {
 		return lineVerdict{failed: ledgerWords("finding.ledger.key", nil)}
 	}
 	return lineVerdict{}
@@ -654,14 +655,19 @@ func saysWhatWasSigned(raw []byte, signed checkpoint.Record) bool {
 func gradeStamp(line []byte, id string) lineVerdict {
 	m := members(line)
 	body := m["checkpoint"]
-	cose, ok := exactMember[string](m, "checkpoint_cose")
-	if len(body) == 0 || (!ok && m["checkpoint_cose"] != nil) {
+	if len(body) == 0 {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.opaque", nil)}
 	}
+	// The binding first: nothing in the statement's field hides a body that
+	// is not the leaf's.
 	if digest, err := pythonDigest(body); err != nil {
 		return lineVerdict{unchecked: err.Error()}
 	} else if digest != id {
 		return lineVerdict{failed: ledgerWords("finding.ledger.binding", nil)}
+	}
+	cose, ok := exactMember[string](m, "checkpoint_cose")
+	if !ok && m["checkpoint_cose"] != nil {
+		return lineVerdict{unchecked: ledgerWords("finding.ledger.opaque", nil)}
 	}
 	if cose == "" {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.no_statement", nil)}
@@ -687,19 +693,49 @@ func gradeStamp(line []byte, id string) lineVerdict {
 	return lineVerdict{checkpoint: statement}
 }
 
+// plainJSON holds only objects, strings, booleans and integers.
+func plainJSON(raw []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return false
+	}
+	var plain func(any) bool
+	plain = func(value any) bool {
+		switch v := value.(type) {
+		case string, bool:
+			return true
+		case json.Number:
+			return !strings.ContainsAny(v.String(), ".eE")
+		case map[string]any:
+			for _, item := range v {
+				if !plain(item) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	return plain(value)
+}
+
 // A witness backfill's id is the hash of its body, which has the shape
 // capsule-emit writes (docs/artifact-store.md).
 func gradeBackfill(line []byte, id string) lineVerdict {
 	m := members(line)
 	stamp, ok := exactMember[string](m, "checkpoint_entry_digest")
 	witness := members(m["witness"])
+	ok = ok && plainJSON(m["witness"])
 	for _, name := range []string{"ts_url", "entry_hash", "receipt_b64"} {
 		_, has := exactMember[string](witness, name)
 		ok = ok && has
 	}
+	// plainJSON admits no fraction, so a number is an integer of any size.
 	for _, name := range []string{"leaf_index", "tree_size"} {
-		_, has := exactMember[int64](witness, name)
-		ok = ok && has
+		_, has := exactMember[json.Number](witness, name)
+		ok = ok && has && !bytes.HasPrefix(witness[name], []byte(`"`))
 	}
 	if _, present := witness["is_stub"]; present {
 		_, has := exactMember[bool](witness, "is_stub")
