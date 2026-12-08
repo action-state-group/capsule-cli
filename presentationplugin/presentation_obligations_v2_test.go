@@ -77,6 +77,6 @@ func TestPresentationBuildInterpretsAnObligationsV2FindingBlock(t *testing.T) {
 	opened.eval(t, `[...new Set([...document.querySelectorAll("body *")].filter((e) => [...e.children].every((c) => c.tagName === "DATA") && !/^(SCRIPT|STYLE)$/.test(e.tagName)).map((e) => e.textContent.trim()).filter((s) => /^(Finding F-07|1 of 4 sessions read not met\.|Example Org · 31 Oct 2026)$/.test(s)))]`, &drawn)
 	assert.Equal(t, []string{"Finding F-07", "1 of 4 sessions read not met.", "Example Org · 31 Oct 2026"}, drawn)
 	var interpreted bool
-	opened.eval(t, `[...document.querySelectorAll("tr[data-semantics]")].some((r) => r.textContent.includes("`+obligationsV2Key+`") && r.dataset.semantics === "interpreted")`, &interpreted)
-	assert.True(t, interpreted, "the verification page reads the v2 extension row as interpreted")
+	opened.eval(t, `[...document.querySelectorAll("[data-extension-id][data-semantics]")].some((r) => r.dataset.extensionId === "`+obligationsV2Key+`" && r.dataset.semantics === "interpreted")`, &interpreted)
+	assert.True(t, interpreted, "the verification page reads the v2 extension entry as interpreted")
 }
