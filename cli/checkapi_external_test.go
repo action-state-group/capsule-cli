@@ -174,8 +174,8 @@ func newRig(t *testing.T, script string, mutate ...func(*cli.ProfileRulesChecker
 	pin := cli.ProfileRulesChecker{
 		Command: []string{path, stdin},
 		SHA256:  hex.EncodeToString(sum[:]),
-		// The maximum allowed: only the timeout case should ever reach it, so a
-		// loaded host does not turn another outcome into a timeout.
+		// The maximum allowed, as headroom on a loaded host: a slow plugin is
+		// reported as a timeout. The timeout case overrides it with a short one.
 		Timeout:      "60s",
 		Protocol:     cli.CheckProtocol,
 		ApproverKeys: []string{hex.EncodeToString(approverPub)},
