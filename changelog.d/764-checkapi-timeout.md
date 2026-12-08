@@ -1,0 +1,1 @@
+- Tests: only the timeout case of the check API failure-class test uses a short plugin timeout, so a loaded host no longer turns another case into `timeout` (#764).
