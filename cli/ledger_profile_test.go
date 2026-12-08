@@ -357,6 +357,12 @@ func TestLedgerSignedRecords(t *testing.T) {
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
 	record := artifact.Record{CapsuleID: lineField(t, signed, "capsule_id"), Capsule: raw, ProducerEnvelope: envelope}
+	vectors, err := artifacttest.Load()
+	require.NoError(t, err)
+	newLedger(t, vectors.Records["basic"], vectors.Records["padding"])
+	_, both, report := verifyLed(t)
+	assert.EqualValues(t, 1, both["records_passed"], report)
+	assert.Contains(t, findings(both, "not_verified_evidence"), `"entry":{"checks_ok":1,"records":1}`, report)
 	dir := newLedger(t, record)
 	code, v, all := verifyLed(t)
 	assert.Empty(t, v["failed"], all)
