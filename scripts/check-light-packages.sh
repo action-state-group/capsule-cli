@@ -2,7 +2,8 @@
 # Checks the light pre-push check's choice of tests: scripts/light-packages.sh
 # on changed paths, its refusal to guess when git or go fails, and that
 # scripts/test.sh runs exactly the packages it is given in both passes, and
-# every package when given none. CI runs it in the quality job.
+# every package when given none, and removes its MySQL container when a run is
+# cancelled while docker is still creating it. CI runs it in the quality job.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -96,5 +97,91 @@ test -v -count=1 -timeout=10m ./..." ]] || fail "test.sh ran:" "$(cat "$work/go.
 if run_test_sh 1/2 --packages ./settlement; then
   fail "test.sh must refuse --packages with a shard"
 fi
+
+# scripts/test.sh with a docker whose daemon, in a process group of its own,
+# registers the container and its anonymous volume only once released, whether
+# or not the client that asked is still alive.
+mkdir "$work/docker"
+cat >"$work/docker/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+image) ;;
+run)
+  name=unnamed
+  while (($#)); do
+    [[ "$1" != --name ]] || name=$2
+    shift
+  done
+  set -m
+  (
+    until [[ -e "$STATE/release" ]]; do
+      [[ -d "$STATE" ]] || exit # the check gave up and removed its files
+      sleep 0.05
+    done
+    echo "$name" >"$STATE/container"
+    echo "$name" >"$STATE/volume"
+    : >"$STATE/registered"
+  ) </dev/null >/dev/null 2>&1 &
+  set +m
+  : >"$STATE/creating"
+  # The client: a plain shell, which a signal to its process group ends.
+  exec bash -c 'until [[ -e "$STATE/registered" || ! -d "$STATE" ]]; do sleep 0.05; done
+    exit "${RUN_STATUS:-0}"'
+  ;;
+rm)
+  [[ " $* " != *" $(cat "$STATE/container" 2>/dev/null) "* ]] || {
+    rm -f "$STATE/container"
+    [[ " $* " != *" --volumes "* ]] || rm -f "$STATE/volume"
+  }
+  ;;
+*) exit 1 ;;
+esac
+STUB
+chmod +x "$work/docker/docker"
+
+await() { # what command...
+  local what=$1 i
+  shift
+  for ((i = 0; i < 200; i++)); do
+    ! "$@" 2>/dev/null || return 0
+    sleep 0.05
+  done
+  fail "timed out waiting for $what" "$(cat "$STATE/log")"
+}
+waiting_or_gone() { grep -q '^Waiting for docker' "$STATE/log" || ! kill -0 "$run"; }
+
+start_test_sh() { # case-name run-status
+  export STATE="$work/state-$1"
+  mkdir "$STATE"
+  set -m # its own process group, with SIGINT not ignored
+  env -u CAPSULE_CLI_TEST_MYSQL_PORT PATH="$work/docker:$work/fake:$PATH" RUN_STATUS="$2" \
+    CAPSULECTL_CHROME=none CAPSULECTL_TEST_PYTHON=none \
+    bash "$repo/scripts/test.sh" >"$STATE/log" 2>&1 &
+  run=$!
+  set +m
+  await "docker run" test -e "$STATE/creating"
+}
+finish_test_sh() { # case-name want-status
+  local status=0
+  : >"$STATE/release"
+  wait "$run" || status=$?
+  await "the registration" test -e "$STATE/registered"
+  [[ "$status" == "$2" ]] || fail "$1: test.sh exited $status, want $2" "$(cat "$STATE/log")"
+  [[ ! -e "$STATE/container" ]] || fail "$1: test.sh left its container"
+  [[ ! -e "$STATE/volume" ]] || fail "$1: test.sh left its anonymous volume"
+}
+
+for case in INT:130 TERM:143; do
+  signal=${case%:*}
+  start_test_sh "$signal" 0
+  kill -s "$signal" -- "-$run"
+  # Release only after cleanup is waiting, or after a test.sh that does not
+  # wait has exited: a one-shot removal then runs before the registration.
+  await "the cancel" waiting_or_gone
+  finish_test_sh "$signal" "${case#*:}"
+done
+# docker creates the container, then fails to start it.
+start_test_sh failed-start 42
+finish_test_sh failed-start 42
 
 echo "light check test selection: ok"
