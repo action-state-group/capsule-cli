@@ -57,25 +57,71 @@ printf 'Chrome: %s\nPython verifiers: %s\n' "$CAPSULECTL_CHROME" "$CAPSULECTL_TE
 # CI supplies an isolated MySQL service. Local runs create and clean up their
 # own container rather than silently skipping the SDK integration tests.
 container=""
+create=""
+log=""
 cleanup() {
+  local status=$?
+  # A second Ctrl-C must not cut the removal short.
+  trap '' INT TERM HUP
   if [[ -n "$container" ]]; then
-    docker rm --force "$container" >/dev/null
+    # The daemon can register the container after a cancel, so a removal that
+    # runs before `docker run` returns can find nothing and leave it behind.
+    if [[ -n "$create" ]] && kill -0 "$create" 2>/dev/null; then
+      printf 'Waiting for docker to start %s before removing it.\n' "$container" >&2
+      wait "$create" || true
+    fi
+    # --volumes: the image's data directory is an anonymous volume.
+    # A failed removal fails a passing run, and keeps any other exit status.
+    docker rm --force --volumes "$container" >/dev/null || {
+      printf 'Could not remove %s.\n' "$container" >&2
+      ((status != 0)) || status=1
+    }
   fi
+  # After the container: nothing that can fail comes before its removal.
+  [[ -z "$log" ]] || rm -f "$log" || true
+  exit "$status"
 }
 trap cleanup EXIT
+cancel_on_signals() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+}
+cancel_on_signals
 
 if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
   command -v docker >/dev/null || {
     printf '%s\n' 'Docker is required for the complete test suite.' >&2
     exit 1
   }
-  container=$(docker run --detach --rm \
+  # Pulled here, in the foreground, so that a download can still be cancelled.
+  docker image inspect mysql:8.4 >/dev/null 2>&1 || docker pull mysql:8.4 >&2
+  # Until $! is recorded, a signal is only noted: cleanup needs that pid.
+  cancelled=""
+  trap 'cancelled=130' INT
+  trap 'cancelled=143' TERM
+  trap 'cancelled=129' HUP
+  # Unique, because cleanup removes whatever container holds this name.
+  # container is set only once the whole name is known.
+  suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  container="capsule-cli-test-$suffix"
+  # set -m gives docker its own process group: a signal to this script's group
+  # does not kill the client while the daemon is still creating the container.
+  set -m
+  docker run --detach --rm --name "$container" \
     --publish 127.0.0.1::3306 \
     --env MYSQL_ALLOW_EMPTY_PASSWORD=yes \
     --env MYSQL_DATABASE=capsule_cli_test \
     --health-cmd='mysqladmin ping --silent' \
     --health-interval=2s --health-timeout=2s --health-retries=45 \
-    mysql:8.4)
+    mysql:8.4 </dev/null >/dev/null &
+  create=$!
+  set +m
+  cancel_on_signals
+  if [[ -n "$cancelled" ]]; then
+    exit "$cancelled"
+  fi
+  wait "$create"
   ready=false
   for ((attempt = 0; attempt < 90; attempt++)); do
     if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]; then
@@ -126,7 +172,6 @@ if ((shard_count > 1)); then
 fi
 
 log=$(mktemp)
-trap 'cleanup; rm -f "$log"' EXIT
 
 # go test with -v, teed to $log; then the pass's per-package times and its
 # slowest top-level tests, from that log.
