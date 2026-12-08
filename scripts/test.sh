@@ -61,7 +61,6 @@ create=""
 log=""
 cleanup() {
   local status=$?
-  [[ -z "$log" ]] || rm -f "$log"
   # A second Ctrl-C must not cut the removal short.
   trap '' INT TERM HUP
   if [[ -n "$container" ]]; then
@@ -75,9 +74,12 @@ cleanup() {
     # A failed removal fails a passing run, and keeps any other exit status.
     docker rm --force --volumes "$container" >/dev/null || {
       printf 'Could not remove %s.\n' "$container" >&2
-      ((status != 0)) || exit 1
+      ((status != 0)) || status=1
     }
   fi
+  # After the container: nothing that can fail comes before its removal.
+  [[ -z "$log" ]] || rm -f "$log" || true
+  exit "$status"
 }
 trap cleanup EXIT
 cancel_on_signals() {
@@ -100,7 +102,9 @@ if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
   trap 'cancelled=143' TERM
   trap 'cancelled=129' HUP
   # Unique, because cleanup removes whatever container holds this name.
-  container="capsule-cli-test-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  # container is set only once the whole name is known.
+  suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  container="capsule-cli-test-$suffix"
   # set -m gives docker its own process group: a signal to this script's group
   # does not kill the client while the daemon is still creating the container.
   set -m

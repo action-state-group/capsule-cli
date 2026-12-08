@@ -132,6 +132,7 @@ run)
     exit "${RUN_STATUS:-0}"'
   ;;
 rm)
+  : >"$STATE/removal"
   [[ -z "${RM_STATUS:-}" ]] || exit "$RM_STATUS"
   [[ " $* " != *" $(cat "$STATE/container" 2>/dev/null) "* ]] || {
     rm -f "$STATE/container"
@@ -208,5 +209,15 @@ env -u CAPSULE_CLI_TEST_MYSQL_PORT PATH="$work/docker:$work/fake:$PATH" CAPSULEC
 [[ "$status" == 1 ]] || fail "passing run, failed removal: test.sh exited $status, want 1" "$(cat "$STATE/log")"
 grep -q '^Could not remove capsule-cli-test-' "$STATE/log" || fail "passing run: not reported" "$(cat "$STATE/log")"
 unset RM_STATUS
+# No random name, no removal: cleanup never acts on part of a name.
+export STATE="$work/state-no-name"
+mkdir "$STATE" "$work/no-od"
+printf '#!/bin/sh\nexit 1\n' >"$work/no-od/od"
+chmod +x "$work/no-od/od"
+if env -u CAPSULE_CLI_TEST_MYSQL_PORT PATH="$work/no-od:$work/docker:$work/fake:$PATH" CAPSULECTL_CHROME=none \
+  CAPSULECTL_TEST_PYTHON=none bash scripts/test.sh >"$STATE/log" 2>&1; then
+  fail "a failing od must fail test.sh"
+fi
+[[ ! -e "$STATE/removal" && ! -e "$STATE/creating" ]] || fail "test.sh used docker without a name"
 
 echo "light check test selection: ok"
