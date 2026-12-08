@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/action-state-group/capsule-emit/go/artifact"
@@ -268,7 +269,94 @@ func OpenTarget(ctx context.Context, p Profile, use TargetUse) (*Target, error) 
 			return nil, ErrPluginStoreWrite
 		}
 	}
-	return openTarget(ctx, p, use)
+	t, err := openTarget(ctx, p, use)
+	var logErr *logOpenError
+	// Only a failure that a missing log can cause is looked into: the CLL
+	// reports missing metadata as ErrCorrupt.
+	if use != UseInitialization && !p.HasOwnedStore() && errors.As(err, &logErr) &&
+		(errors.Is(logErr, cll.ErrCorrupt) || missingTable(logErr)) && logNeverProvisioned(ctx, p) {
+		return nil, notInitialized("it has no log " + strconv.Quote(p.LogID))
+	}
+	return t, err
+}
+
+// errStoreNotInitialized leads the refusal of a sqlite or mysql store that
+// lacks what a command needs. It is of no exit class of its own: exit 1.
+var errStoreNotInitialized = errors.New("store is not initialized")
+
+// logOpenError marks openTarget's failure to open the CLL, keeping its cause.
+type logOpenError struct{ error }
+
+func (e *logOpenError) Unwrap() error { return e.error }
+
+func notInitialized(missing string) error {
+	return Hint(errStoreNotInitialized, missing+"; check that the profile names the intended store and log, then run `capsulectl store init` with a writable profile for this store")
+}
+
+// missingTable reports that a sqlite or mysql query named a table the store
+// does not have.
+func missingTable(err error) bool {
+	var mysqlErr *driver.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1146 // ER_NO_SUCH_TABLE
+	}
+	// SQLite has no result code of its own for it.
+	return err != nil && strings.Contains(err.Error(), "no such table")
+}
+
+// The rows the CLL and the artifact SDK keep: all of each facility's tables,
+// since a row left in any of them means the store was used.
+var (
+	logRows = []string{
+		"SELECT 1 FROM cll_meta WHERE log_id=? LIMIT 1",
+		"SELECT 1 FROM cll_entries WHERE log_id=? LIMIT 1",
+		"SELECT 1 FROM cll_nodes WHERE log_id=? LIMIT 1",
+		"SELECT 1 FROM cll_witnesses WHERE log_id=? LIMIT 1",
+	}
+	artifactRows = []string{
+		"SELECT 1 FROM capsule_store_capsules LIMIT 1",
+		"SELECT 1 FROM capsule_store_artifacts LIMIT 1",
+		"SELECT 1 FROM capsule_store_index_paths LIMIT 1",
+		"SELECT 1 FROM capsule_store_index_records LIMIT 1",
+		"SELECT 1 FROM capsule_store_index LIMIT 1",
+	}
+)
+
+// holdsNothing reports that every query finds no row or no table. Anything
+// left is damage that store init cannot repair, and a query that fails
+// otherwise says nothing, so both report false.
+func holdsNothing(ctx context.Context, db *sql.DB, queries []string, args ...any) bool {
+	for _, query := range queries {
+		var one int
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&one); !errors.Is(err, sql.ErrNoRows) && !missingTable(err) {
+			return false
+		}
+	}
+	return true
+}
+
+// logNeverProvisioned reports whether p's store holds nothing for its log.
+func logNeverProvisioned(ctx context.Context, p Profile) bool {
+	if p.Type != "sqlite" && p.Type != "mysql" {
+		return false
+	}
+	db, _, err := connection(p)
+	if err != nil {
+		return false
+	}
+	// A failed close of this read-only probe changes nothing it found.
+	defer func() { _ = db.Close() }()
+	return holdsNothing(ctx, db, logRows, p.LogID)
+}
+
+// explainArtifacts replaces an artifact store failure that is a missing table
+// with the store init refusal. It is applied to a failed call, never at open,
+// so a caller may still open first and Init the store itself.
+func (t *Target) explainArtifacts(ctx context.Context, err error) error {
+	if t.db == nil || t.Profile.HasOwnedStore() || !missingTable(err) || !holdsNothing(ctx, t.db, artifactRows) {
+		return err
+	}
+	return notInitialized("it has no artifact tables")
 }
 
 // ownerMarker is what a sqlite store records about its owner.
@@ -516,7 +604,7 @@ func openTarget(ctx context.Context, p Profile, use TargetUse) (_ *Target, err e
 		// close would call.
 		log, err := OpenLog(ctx, p, dsn, p.LogID)
 		if err != nil {
-			return nil, err
+			return nil, &logOpenError{err}
 		}
 		t.Log = log
 	}
@@ -569,7 +657,7 @@ func (t *Target) preparePublication(ctx context.Context, r Request, private ed25
 		return Publication{}, ErrPartial
 	}
 	if err = t.Artifacts.Put(ctx, record); err != nil {
-		return Publication{}, err
+		return Publication{}, t.explainArtifacts(ctx, err)
 	}
 	return Publication{Namespace: t.Profile.Namespace, LogID: t.Profile.LogID, CapsuleID: record.CapsuleID, State: "pending"}, nil
 }

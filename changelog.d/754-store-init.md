@@ -1,0 +1,2 @@
+- On a sqlite or mysql store that was never initialized, commands that open the log or artifact store now say so and name `store init`, instead of only "operation failed" (#754).
+- `store init`'s help no longer says it pins a `store_id` into the profile; it writes nothing there (#755).
