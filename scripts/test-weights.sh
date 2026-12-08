@@ -61,9 +61,11 @@ fi
 for pass in "${passes[@]}"; do
   out=scripts/test-weights how='under -race'
   [[ "$pass" == race ]] || out=scripts/test-weights-plain how='without -race'
+  # Moved into place whole: an interrupted run leaves the old weights.
   {
     printf '# Seconds per top-level test %s, from CI run %s; see scripts/test-weights.sh.\n' "$how" "$run"
     LC_ALL=C sort -k2,2 "$work/$pass"
-  } >"$out"
+  } >"$work/new"
+  mv "$work/new" "$out"
   printf '%d tests, %.0fs in total, written to %s\n' "$(wc -l <"$work/$pass")" "$(awk '{ s += $1 } END { print s }' "$work/$pass")" "$out"
 done
