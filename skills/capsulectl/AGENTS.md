@@ -82,8 +82,8 @@ is well formed and matches its id; it does not check the signature or the
 record's place in the ledger. `verdict` in that answer is the one sealed
 in the record; a dispatch and a confirmed outcome both read `executed`, so
 it does not say the outcome was confirmed. The `/seal` answer's `anchored`
-and `anchor_status` describe an older, opt-in per-record channel and read
-`false` and `skipped` by default (not sent over it). Where that channel is
+and `anchor_status` describe an older, opt-in per-record channel; by
+default nothing is sent over it, and they read `false` and `skipped`. Where that channel is
 on, `submitted` means sent with the result not yet known, not a failure,
 and `anchored: true` means it confirmed. Neither says whether a checkpoint
 was witnessed. The server's

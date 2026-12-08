@@ -396,7 +396,7 @@ capsulectl deal canary watch --log-id ID --expect-every DURATION [--witness URL]
 `capsulectl <command> --help` gives every flag; this list is the shape of each
 command, not its full flag set.
 
-`capsulectl --help` lists the commands under the five verbs the skills teach,
+`capsulectl --help` lists the commands under the five verbs the capsulectl skill and the plugin skill teach,
 in the order Check, Record, Ask, Verify, Show, then every other command under
 Expert; nothing is hidden, and a verb with no command is left out. A command
 whose subcommands serve several verbs, such as `cll` (append records, list
