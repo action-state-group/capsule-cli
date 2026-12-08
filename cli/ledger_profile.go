@@ -461,7 +461,9 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 	found := storeFindingsInput{failed: []storeCheck{}, unchecked: []storeCheck{}}
 	// Only a capsule record counts as passed: the other classes are not
 	// verified evidence (capsule-emit#633, door 2), so they are counted apart.
-	passed, stamped := 0, latest == nil
+	stamped := latest == nil
+	// classes has each position's class when it is counted apart, else nil.
+	var classes []*classCount
 	apart := map[artifact.Class]*classCount{artifact.ClassUnsignedCapsule: {}, artifact.ClassEntry: {}}
 	var position uint64
 	var page []cll.Entry
@@ -510,33 +512,24 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 				class = apart[artifact.ClassEntry]
 			}
 		}
-		ok := true
 		if v.failed != "" {
-			at.Check, at.Reason, ok = check, v.failed, false
+			at.Check, at.Reason = check, v.failed
 			found.failed = append(found.failed, at)
 		}
 		if v.unchecked != "" {
-			at.Check, at.Reason, ok = check, v.unchecked, false
+			at.Check, at.Reason = check, v.unchecked
 			found.unchecked = append(found.unchecked, at)
 		}
 		for _, name := range missing {
-			at.Check, at.Reason, ok = "originals", "original not retained: "+name, false
+			at.Check, at.Reason = "originals", "original not retained: "+name
 			found.unchecked = append(found.unchecked, at)
 		}
-		switch {
-		case class != nil:
-			class.Records++
-			if ok {
-				class.ChecksOK++
-			}
-		case ok:
-			passed++
-		}
+		classes = append(classes, class)
 		// A position with no capsule to check still counts as present, so a
 		// child of it is no orphan.
 		if v.capsule == nil {
 			found.capsules = append(found.capsules, at.CapsuleID)
-			found.incomplete = found.incomplete || !ok
+			found.incomplete = found.incomplete || v.failed != "" || v.unchecked != "" || len(missing) > 0
 		} else {
 			found.capsules = append(found.capsules, v.capsule)
 		}
@@ -546,11 +539,44 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 	if !stamped {
 		found.unchecked = append(found.unchecked, storeCheck{Sequence: covered, Check: "checkpoint_stamp", Reason: ledgerWords("finding.ledger.no_stamp", nil)})
 	}
-	return reportStore(c, map[string]any{
-		"log_id": p.LogID, "entries": position, "records_passed": passed,
+	out := map[string]any{
+		"log_id": p.LogID, "entries": position,
 		"not_verified_evidence": map[string]*classCount{"unsigned_capsule": apart[artifact.ClassUnsignedCapsule], "entry": apart[artifact.ClassEntry]},
-		"checkpoint":            "not_performed: stamps are checked, the log is not replayed against them", "business_truth": "not_performed",
-	}, found)
+		"checkpoint":            "not_performed: stamps are checked, the log is not replayed against them",
+		"business_truth":        "not_performed",
+	}
+	// A position passed only when neither its record nor the whole-store
+	// checks found anything.
+	found.settle = func(failed, unchecked []storeCheck) {
+		found := map[uint64]bool{}
+		for _, f := range slices.Concat(failed, unchecked) {
+			if f.Check != "checkpoint_stamp" {
+				found[f.Sequence] = true
+			}
+		}
+		passed := 0
+		for i, class := range classes {
+			ok := !found[uint64(i)+1]
+			switch {
+			case class != nil:
+				class.Records++
+				if ok {
+					class.ChecksOK++
+				}
+			case ok:
+				passed++
+			}
+		}
+		out["records_passed"] = passed
+		// The usual line says a file is unchanged since it was locked, which
+		// nothing says of an unsigned record.
+		if len(failed)+len(unchecked) == 0 {
+			Narrate(out, NarrateWith(c, func(w Wording) Narration {
+				return Narration{Voice: VoiceReport, Say: w.Line("say.verify.ledger", nil)}
+			}))
+		}
+	}
+	return reportStore(c, out, found)
 }
 
 // classCount counts the records of a class that is not verified evidence.

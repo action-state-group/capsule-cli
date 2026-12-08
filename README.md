@@ -1755,7 +1755,7 @@ changed merely because it is unsigned or nothing here can read it: that exits 3
 (could not check) at worst. Only a signed capsule counts as verified evidence:
 `records_passed` counts those, and `not_verified_evidence` counts the
 `unsigned_capsule` and `entry` records apart, with how many passed their checks
-(`checks_ok`). A log entry with no record, a record that does not match its id, or a
+(`checks_ok`). Padding records are counted under `entry`. A log entry with no record, a record that does not match its id, or a
 checkpoint stamp whose signed statement does not hold exits 1. With
 `--trusted-key` on the profile, a record signed by another key could not be
 checked. Every command that writes, `cll checkpoint` and plugin commands are

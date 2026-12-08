@@ -143,6 +143,8 @@ type storeFindingsInput struct {
 	owners            []storeCheck
 	read              []bool
 	incomplete        bool
+	// settle, when set, sees every finding before the report is written.
+	settle func(failed, unchecked []storeCheck)
 }
 
 // reportStore runs the whole-store checks, writes out and returns the exit
@@ -173,6 +175,9 @@ func reportStore(c *cobra.Command, out map[string]any, in storeFindingsInput) er
 	}
 	if storeFailed {
 		storeChecks = "failed"
+	}
+	if in.settle != nil {
+		in.settle(failed, unchecked)
 	}
 	out["store_checks"], out["failed"], out["could_not_check"] = storeChecks, failed, unchecked
 	if err := Output(c, out); err != nil {

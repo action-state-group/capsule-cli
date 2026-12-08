@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/capsule-emit/go/artifact"
+	"github.com/action-state-group/capsule-emit/go/artifact/artifacttest"
 	artifactmysql "github.com/action-state-group/capsule-emit/go/artifact/mysql"
 	artifactpostgres "github.com/action-state-group/capsule-emit/go/artifact/postgres"
 	artifactsqlite "github.com/action-state-group/capsule-emit/go/artifact/sqlite"
@@ -310,6 +312,36 @@ func TestGradeDisclosureAndBackfill(t *testing.T) {
 
 	disclosure := []byte(`{"kind":"disclosure_record","capsule_id":"` + other + `","what":"x"}`)
 	assert.NotEmpty(t, gradeEntry(disclosure, other).failed)
+}
+
+// Padding is signed but is no capsule, so it is counted apart; a capsule the
+// whole-store checks fail is counted as passed nowhere.
+func TestLedgerCountsPaddingAndStoreFailures(t *testing.T) {
+	vectors, err := artifacttest.Load()
+	require.NoError(t, err)
+	newLedger(t, vectors.Records["padding"])
+	code, v, all := verifyLed(t)
+	assert.Equal(t, 0, code, all)
+	assert.EqualValues(t, 0, v["records_passed"], all)
+	assert.JSONEq(t, `{"unsigned_capsule":{"records":0,"checks_ok":0},"entry":{"records":1,"checks_ok":1}}`, findings(v, "not_verified_evidence"), all)
+	assert.Contains(t, all, "Only signed capsules count as verified evidence")
+	assert.NotContains(t, all, "since it was locked")
+
+	// The second line of "logonly" names a parent that is not in this ledger.
+	var orphan map[string]any
+	require.NoError(t, json.Unmarshal([]byte(ledgerLines(t, "logonly")[0]), &orphan))
+	orphan["chain"] = map[string]any{"parent_capsule_id": strings.Repeat("9", 64), "relation": "follows"}
+	delete(orphan, "capsule_id")
+	id, err := canonical.ComputeCapsuleID(orphan)
+	require.NoError(t, err)
+	orphan["capsule_id"] = id
+	raw, err := json.Marshal(orphan)
+	require.NoError(t, err)
+	newLedger(t, unsignedRecord(t, string(raw)))
+	code, v, all = verifyLed(t)
+	assert.Equal(t, 1, code, all)
+	assert.Contains(t, findings(v, "failed"), "store_checks", all)
+	assert.JSONEq(t, `{"unsigned_capsule":{"records":1,"checks_ok":0},"entry":{"records":0,"checks_ok":0}}`, findings(v, "not_verified_evidence"), all)
 }
 
 // A record that names a signer verifies under any signer unless keys are
