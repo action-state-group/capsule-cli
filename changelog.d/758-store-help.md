@@ -1,0 +1,1 @@
+- Help: `capsulectl store` says it initializes the profile's artifact and CLL store, and no longer says it verifies it; verify a store with `capsulectl verify --profile NAME` (#758).
