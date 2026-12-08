@@ -129,6 +129,7 @@ run)
     exit "${RUN_STATUS:-0}"'
   ;;
 rm)
+  [[ -z "${RM_STATUS:-}" ]] || exit "$RM_STATUS"
   [[ " $* " != *" $(cat "$STATE/container" 2>/dev/null) "* ]] || {
     rm -f "$STATE/container"
     [[ " $* " != *" --volumes "* ]] || rm -f "$STATE/volume"
@@ -171,17 +172,28 @@ finish_test_sh() { # case-name want-status
   [[ ! -e "$STATE/volume" ]] || fail "$1: test.sh left its anonymous volume"
 }
 
-for case in INT:130 TERM:143; do
-  signal=${case%:*}
-  start_test_sh "$signal" 0
-  kill -s "$signal" -- "-$run"
+for case in INT:130 TERM:143 HUP:129 INT,INT:130; do
+  signals=${case%:*}
+  start_test_sh "$signals" 0
+  kill -s "${signals%,*}" -- "-$run"
   # Release only after cleanup is waiting, or after a test.sh that does not
   # wait has exited: a one-shot removal then runs before the registration.
   await "the cancel" waiting_or_gone
-  finish_test_sh "$signal" "${case#*:}"
+  # A second signal does not cut the cleanup short.
+  [[ "$signals" != *,* ]] || kill -s "${signals#*,}" -- "-$run"
+  finish_test_sh "$signals" "${case#*:}"
 done
 # docker creates the container, then fails to start it.
 start_test_sh failed-start 42
 finish_test_sh failed-start 42
+# A removal that fails is reported and does not replace the run's status.
+export RM_STATUS=1
+start_test_sh failed-removal 42
+: >"$STATE/release"
+status=0
+wait "$run" || status=$?
+[[ "$status" == 42 ]] || fail "failed-removal: test.sh exited $status, want 42" "$(cat "$STATE/log")"
+grep -q '^Could not remove capsule-cli-test-' "$STATE/log" || fail "failed-removal: not reported" "$(cat "$STATE/log")"
+unset RM_STATUS
 
 echo "light check test selection: ok"

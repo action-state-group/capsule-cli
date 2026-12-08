@@ -69,7 +69,9 @@ cleanup() {
       wait "$create" || true
     fi
     # --volumes: the image's data directory is an anonymous volume.
-    docker rm --force --volumes "$container" >/dev/null
+    # A failed removal is reported, and leaves the run's exit status as it was.
+    docker rm --force --volumes "$container" >/dev/null ||
+      printf 'Could not remove %s.\n' "$container" >&2
   fi
 }
 trap cleanup EXIT
@@ -92,11 +94,12 @@ if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
   trap 'cancelled=130' INT
   trap 'cancelled=143' TERM
   trap 'cancelled=129' HUP
-  container="capsule-cli-test-$$-$RANDOM"
+  # Unique, because cleanup removes whatever container holds this name.
+  container="capsule-cli-test-$(date +%s)-$$-$RANDOM"
   # set -m gives docker its own process group: a signal to this script's group
   # does not kill the client while the daemon is still creating the container.
   set -m
-  docker run --detach --rm --pull=never --name "$container" \
+  docker run --detach --rm --name "$container" \
     --publish 127.0.0.1::3306 \
     --env MYSQL_ALLOW_EMPTY_PASSWORD=yes \
     --env MYSQL_DATABASE=capsule_cli_test \
