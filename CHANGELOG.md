@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## v0.1.7
+
+### Added
+
+- A read-only `ledger` profile (`--type ledger --ledger DIR|URL`) over the Go
+  artifact store and CLL backends: SQLite directory ledgers, and MySQL and
+  PostgreSQL ledgers with select-only credentials. `verify` grades each record
+  by its class, and does not report an entry as
+  tampering merely because it is unsigned; `get` and `cll list` read it, and
+  every write is refused. Only a signed capsule counts as verified evidence
+  (#735).
+
+- Docs: the capsulectl skill says that `publish` needs a human's yes, who runs `store init`, the profile file mode, where `Operator` and `Developer` come from, what `commitment find --offline` writes, which keys `verify --history` takes, and what the seal server's response fields mean; the README's skill paragraph names the four verbs (#751).
+
+- The refusal of a store that is not initialized, a mistyped log id included, now says
+  "Record keeping is not set up on this device yet." in `say` instead of "Something went
+  wrong on this device."; `error` is unchanged. The built-in wording pack gains the key
+  `say.error.cause.not_set_up`: a pinned wording pack without it is not used (the built-in
+  pack speaks) until it holds the key and is pinned again.
+
+- Tests: in the check API failure-class test only the timeout case uses a 1s plugin timeout; the other cases have 60s to finish on a loaded host (#764).
+
+- `scripts/test.sh` no longer leaves its MySQL container or the container's
+  anonymous volume behind when a run is cancelled while Docker is still
+  creating it (#768).
+
+- Tests: the check plugin failure test uses a 1s plugin timeout only for its `timeout` case
+  and 60s for the others, so a loaded host is less likely to report another failure as a timeout.
+
+- **Changed:** report pages are drawn by capsule-viewer 0.33.0 (v0.1.6 used 0.32.0). Among its fixes, a window height change no longer refuses a case-set report (capsule-viewer#1158).
+
 ## v0.1.6
 
 - `capsulectl record action --name NAME -- COMMAND` runs a command behind a check plugin that speaks the new `check-plugin/v0` contract (`docs/CHECK-PLUGIN.md`, schemas and vectors under `schemas/`): the plugin answers `allow`, `refuse` or `ask_human`, the answer is sealed as a capsule, and the action record cites it. `refuse` and every failure of a configured plugin (timeout, crash, malformed or non-conforming answer, changed executable) run nothing and are recorded (exit 8); `ask_human` runs nothing until a person's signed answer (`record answer`, pinned `approver_keys`, single use within the profile's log) releases the same action (exit 7). With no check plugin pinned the command runs and the record says no check ran. A check plugin is pinned with `profile update --rules-checker` and `"protocol": "check-plugin/v0"`; a pin without it is unchanged. `examples/check-allowlist` is a minimal plugin with its own skill, and the base `capsulectl` skill gains the line to run the installed check before a consequential action. (capsule-emit#536) If the command ran but its record could not be sealed, the result is pending: stderr carries the frozen request, and `capsulectl publish --request FILE` finishes the record without running the command again.
