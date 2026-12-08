@@ -60,16 +60,11 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	publish := []string{"publish", "--profile", p.Name, "--request", request}
 	list := []string{"cll", "list", "--profile", p.Name}
 	get := []string{"get", "--profile", p.Name, "--capsule-id", id}
-	run := "run `capsulectl store init --profile " + p.Name + "`"
-	refused := func(args []string, missing string, next ...string) {
+	refused := func(args []string, missing string) {
 		t.Helper()
-		if len(next) == 0 {
-			next = []string{run}
-		}
 		code, _, stderr := runCapsulectl(t, args...)
 		assert.Equal(t, 1, code, args)
-		assert.Contains(t, stderr, "store is not initialized: "+missing, args)
-		assert.Contains(t, stderr, next[0], args)
+		assert.Contains(t, stderr, "store is not initialized: "+missing+"; provision it with `capsulectl store init`", args)
 	}
 	suppressed := func(args []string) {
 		t.Helper()
@@ -91,12 +86,6 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	refused(list, "it has no log "+strconv.Quote(p.LogID))
 	refused(get, "it has no artifact tables")
 
-	// A read-only profile is not told to run what it would refuse.
-	readOnly := p
-	readOnly.Name, readOnly.ReadOnly = "reader", true
-	require.NoError(t, SaveProfile(readOnly, false))
-	refused([]string{"cll", "list", "--profile", "reader"}, "it has no log "+strconv.Quote(p.LogID), "its operator runs `capsulectl store init` with a writable profile")
-
 	// The log without the artifact tables.
 	handle, coordinate, err := connection(p)
 	require.NoError(t, err)
@@ -114,8 +103,7 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 
 	// The schema is there, but not this log.
 	other := append(append([]string{}, list...), "--log-id", "other-log")
-	// The profile's own `store init` would not create a log a flag named.
-	refused(other, `it has no log "other-log"`, `its operator runs `+"`capsulectl store init`"+` with a writable profile for this store whose log_id is "other-log"`)
+	refused(other, `it has no log "other-log"`)
 
 	// The artifact tables without the log: a stored record is still readable.
 	var stored string
@@ -130,12 +118,6 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	require.Equal(t, 0, code, stderr)
 	code, _, stderr = runCapsulectl(t, publish...)
 	require.Equal(t, 0, code, stderr)
-
-	// A table lost beside stored capsules is damage.
-	exec("DROP TABLE capsule_store_artifacts")
-	var kept string
-	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT capsule_id FROM capsule_store_capsules WHERE namespace=?", p.Namespace).Scan(&kept))
-	suppressed([]string{"get", "--profile", p.Name, "--capsule-id", kept})
 
 	// Entries without their metadata are damage, not a new store.
 	exec("DELETE FROM cll_meta WHERE log_id=?", p.LogID)
@@ -154,6 +136,72 @@ func testUninitializedStore(t *testing.T, p Profile, open func() *sql.DB) {
 	require.Equal(t, 0, code, stderr)
 	exec("UPDATE cll_meta SET state=? WHERE log_id=?", []byte("not json"), p.LogID)
 	suppressed(list)
+
+	keys, err := ParseKeys(p.TrustedKeys)
+	require.NoError(t, err)
+	artifacts, err := NewArtifactStore(p, db, keys)
+	require.NoError(t, err)
+	// Only the artifact tables: the log above stays unreadable.
+	testArtifactLeftovers(t, p, db, func() { require.NoError(t, artifacts.Init(t.Context())) }, func() { suppressed(get) })
+}
+
+// A row left in any artifact table, beside a lost one, is damage.
+func testArtifactLeftovers(t *testing.T, p Profile, db *sql.DB, init, suppressed func()) {
+	t.Helper()
+	off := "PRAGMA foreign_keys=OFF"
+	if p.Type == "mysql" {
+		off = "SET FOREIGN_KEY_CHECKS=0"
+	}
+	// One connection a statement, so the foreign key setting holds for it.
+	// It is given back at once: the sqlite handle has no second one.
+	exec := func(query string, args ...any) {
+		t.Helper()
+		conn, err := db.Conn(t.Context())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, conn.Close()) }()
+		_, err = conn.ExecContext(t.Context(), off)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err, query)
+	}
+	id := strings.Repeat("cd", 32)
+	rows := map[string]func(){
+		"capsule_store_capsules": func() {
+			exec("INSERT INTO capsule_store_capsules(namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256) VALUES(?,?,?,?,?)", p.Namespace, id, []byte("c"), []byte("e"), id)
+		},
+		"capsule_store_artifacts": func() {
+			exec("INSERT INTO capsule_store_artifacts(namespace,capsule_id,name,digest_field,content_sha256,retention_state) VALUES(?,?,?,?,?,?)", p.Namespace, id, "payload", "payload_digest", "", "never_retained")
+		},
+		"capsule_store_index_paths": func() {
+			exec("INSERT INTO capsule_store_index_paths(namespace,paths) VALUES(?,?)", p.Namespace, "[]")
+		},
+		"capsule_store_index_records": func() {
+			exec("INSERT INTO capsule_store_index_records(namespace,capsule_id) VALUES(?,?)", p.Namespace, id)
+		},
+		"capsule_store_index": func() {
+			exec("INSERT INTO capsule_store_index(namespace,path,value_sha256,seq) VALUES(?,?,?,?)", p.Namespace, "a", id, 1)
+		},
+	}
+	require.Len(t, rows, len(artifactRows))
+	// get reads both of these, so losing either one reaches the refusal.
+	reset := func() {
+		for table := range rows {
+			exec("DROP TABLE IF EXISTS " + table)
+		}
+		init()
+	}
+	for table, insert := range rows {
+		reset()
+		insert()
+		lost := "capsule_store_capsules"
+		if table == lost {
+			// get misses the record before it reads the artifacts table.
+			lost = "capsule_store_artifacts"
+			exec("UPDATE capsule_store_capsules SET capsule_id=?", strings.Repeat("ab", 32))
+		}
+		exec("DROP TABLE " + lost)
+		suppressed()
+	}
 }
 
 func TestStoreInitHelpClaimsNoProfileWrite(t *testing.T) {
