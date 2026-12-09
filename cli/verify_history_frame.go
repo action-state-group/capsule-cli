@@ -127,6 +127,8 @@ type FrameReport struct {
 	// Detail is the instance's own report members (coverage, claims, ...).
 	Detail map[string]any `json:"detail,omitempty"`
 	NotRun []string       `json:"not_run,omitempty"`
+	// unchecked is a report that is not ACCEPTED although nothing failed.
+	unchecked bool
 }
 
 // envelopeMustPass are the envelope properties a History answer needs

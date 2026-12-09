@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"os"
@@ -21,7 +22,9 @@ const (
 	inferenceVectorsSHA  = "e79ad9030399aafc67e547650b1a8ef8f65365961ed9b5195a85be4681da8db9"
 	inference1VectorsSHA = "d52aff389c5320571a5e434835115a58b65f4a346fd12ea3a8f048d600424742"
 	inference2VectorsSHA = "61058875200dd7a090d775f96122f7717d4e1e85b220159bee39960d56a13de0"
-	outcomeVectorsSHA    = "780e3ad5ca167ea443a888b352eb6330be56764121afacba97716200a4e87fb4"
+	// verdictVectorsSHA is the /0 verdict counts set, at go/v0.27.0.
+	verdictVectorsSHA = "102609bec7c5a1fc496d4dde63bdd0ca64994175b6321e156e0f568ed038554b"
+	outcomeVectorsSHA = "780e3ad5ca167ea443a888b352eb6330be56764121afacba97716200a4e87fb4"
 )
 
 type serviceOut struct {
@@ -29,6 +32,11 @@ type serviceOut struct {
 	Verdict    string            `json:"verdict"`
 	Reason     string            `json:"reason"`
 	Properties map[string]string `json:"history_properties"`
+	Detail     struct {
+		Witness struct {
+			ReceiptsCounted int `json:"receipts_counted"`
+		} `json:"witness"`
+	} `json:"detail"`
 }
 
 func runService(t *testing.T, file any, args ...string) serviceOut {
@@ -39,14 +47,6 @@ func runService(t *testing.T, file any, args ...string) serviceOut {
 	var got serviceOut
 	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
 	return got
-}
-
-// verdictCases publish verdict_counts, which AAC's evaluator does not read
-// (its own vector tests list them as not run).
-var verdictCases = map[string]bool{
-	"v1-verdict-total-withheld": true, "mutant-v1-verdict-total-pins": true,
-	"v2-verdict-total-withheld": true, "mutant-v2-verdict-total-withheld": true,
-	"v2-verdict-one-value": true, "mutant-v2-verdict-one-value": true,
 }
 
 type inferenceCase struct {
@@ -64,8 +64,32 @@ type inferenceCase struct {
 	Inputs   map[string]any `json:"inputs"`
 	Expected struct {
 		Accepted bool              `json:"accepted"`
+		Fails    []string          `json:"fails"`
 		Props    map[string]string `json:"history_properties"`
 	} `json:"expected"`
+}
+
+// publishesVerdictCounts reads the reply's Artifact: base64url in the carried
+// JSON envelope.
+func (tc inferenceCase) publishesVerdictCounts(t *testing.T) bool {
+	t.Helper()
+	reply, ok := tc.Inputs["reply"].(map[string]any)
+	require.True(t, ok)
+	text, ok := reply["octets_text"].(string)
+	require.True(t, ok)
+	var env struct {
+		Artifact string `json:"artifact"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &env))
+	if env.Artifact == "" {
+		return false // a refusal carries no Artifact
+	}
+	octets, err := base64.RawURLEncoding.DecodeString(env.Artifact)
+	require.NoError(t, err)
+	var artifact map[string]any
+	require.NoError(t, json.Unmarshal(octets, &artifact))
+	_, ok = artifact["verdict_counts"]
+	return ok
 }
 
 func (tc inferenceCase) args() []string {
@@ -98,11 +122,12 @@ func TestVerifyHistoryRunsTheInferenceServiceHistoryVectors(t *testing.T) {
 		{inferencehistory.Profile, "inference-service-history-v0", inferenceVectorsSHA},
 		{inferencehistory.Profile1, "inference-service-history-v1", inference1VectorsSHA},
 		{inferencehistory.Profile2, "inference-service-history-v2", inference2VectorsSHA},
+		{inferencehistory.Profile, "inference-service-history-verdicts-v0", verdictVectorsSHA},
 	} {
 		ran := 0
 		for _, tc := range inferenceCases(t, set.dir, set.sha) {
 			// A pair of Histories (period_fixed) is not a one-file History.
-			if _, single := tc.Inputs["request"]; !single || verdictCases[tc.ID] {
+			if _, single := tc.Inputs["request"]; !single {
 				continue
 			}
 			ran++
@@ -114,19 +139,53 @@ func TestVerifyHistoryRunsTheInferenceServiceHistoryVectors(t *testing.T) {
 				var got serviceOut
 				require.NoError(t, json.Unmarshal([]byte(out), &got), out)
 				assert.Equal(t, set.id, got.Kind)
-				if tc.Expected.Accepted {
+				// AAC does not read verdict_counts (agent-action-capsule#723), so
+				// on a file that publishes it no property covering it is passed
+				// and the History is not accepted, whatever the vector expects.
+				unread := tc.publishesVerdictCounts(t)
+				// A property AAC does fail stays FAIL, and the exit stays 1.
+				failed := slices.Contains(slices.Collect(maps.Values(got.Properties)), "FAIL")
+				switch {
+				case unread && !failed:
+					assert.Equal(t, 3, ExitCode(err))
+					assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
+				case tc.Expected.Accepted:
 					assert.NoError(t, err)
 					assert.Equal(t, "ACCEPTED", got.Verdict)
-				} else {
+				default:
 					assert.Equal(t, 1, ExitCode(err))
 					assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
 				}
 				for p, want := range tc.Expected.Props {
+					if unread && slices.Contains(verdictCountsProperties, p) && got.Properties[p] != "FAIL" {
+						want = "NOT_CHECKED"
+					}
 					assert.Equal(t, want, got.Properties[p], p)
 				}
 			})
 		}
 		assert.Positive(t, ran, set.id)
+	}
+}
+
+// --witness-key reaches AAC for the new revisions: receipts are counted with
+// it and not without it.
+func TestVerifyHistoryCountsReceiptsOnlyUnderAWitnessKey(t *testing.T) {
+	for id, set := range map[string]struct{ dir, sha, served string }{
+		inferencehistory.Profile1: {"inference-service-history-v1", inference1VectorsSHA, "v1-standard-served"},
+		inferencehistory.Profile2: {"inference-service-history-v2", inference2VectorsSHA, "v2-standard-served"},
+	} {
+		t.Run(id, func(t *testing.T) {
+			cases := inferenceCases(t, set.dir, set.sha)
+			i := slices.IndexFunc(cases, func(c inferenceCase) bool { return c.ID == set.served })
+			require.GreaterOrEqual(t, i, 0)
+			tc := cases[i]
+			in := maps.Clone(tc.Inputs)
+			in["history"] = id
+			assert.Positive(t, runService(t, in, tc.args()...).Detail.Witness.ReceiptsCounted)
+			tc.Pins.ServiceHistory.WitnessKeys = nil
+			assert.Zero(t, runService(t, in, tc.args()...).Detail.Witness.ReceiptsCounted)
+		})
 	}
 }
 

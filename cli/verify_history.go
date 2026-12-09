@@ -355,6 +355,9 @@ func verifyOtherInstance(c *cobra.Command, id string, raw []byte, holderKeys []s
 	exit := error(nil)
 	if r.Verdict != "ACCEPTED" {
 		exit = ErrHistoryNotAccepted
+		if r.unchecked {
+			exit = ErrPartial
+		}
 		if len(r.Findings) == 0 && r.Reason != "" {
 			// The failure line points at the findings, so never at none.
 			r.Findings = append(r.Findings, r.Reason)

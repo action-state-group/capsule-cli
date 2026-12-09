@@ -1193,6 +1193,16 @@ witness directory. Bundles from `capsulectl bundle` carry the checkpoint's
 signed fields and `checkpoint.cose`, and each record's producer signature
 inline.
 
+`verify --history` also reads an `inference-service-history/0`, `/1` or `/2`
+file, `{history, definition, request, reply}`, whose `history` and definition
+`profile` name the same revision. Give the keys you accept with `--holder-key`,
+`--log-key`, `--witness-key` and `--peer-key`; without a log key the History is
+not accepted. The definition is the file's, so compare the report's
+`detail.definition_digest` with the one you hold. An answer that publishes
+`verdict_counts` is not accepted, and `artifact_form`, `units`, `labels`,
+`period_alignment` and `period_floor` are not reported as passed, until
+agent-action-capsule reads that member (agent-action-capsule#723).
+
 `verify --history HISTORY.json` checks a History at the Basic level of the
 Personal-Agent History Profile v0 (`personal_history_basic/1`). The file is the
 profile's one-file form: the definition, and each request and reply as carried.
