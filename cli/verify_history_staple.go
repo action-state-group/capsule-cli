@@ -164,6 +164,11 @@ func stapleChecks(raw []byte, in stapleInput) (r FrameReport, derivations []stri
 			return r, nil, err
 		}
 		cards := len(rows)
+		// The report's kind is the card derivation every stapled envelope
+		// names. Cards that differ, or do not name one, leave the default.
+		if cards > 0 && isStapleCard(rows[0].derivation) && !slices.ContainsFunc(rows, func(row cardRow) bool { return row.derivation != rows[0].derivation }) {
+			r.Kind = rows[0].derivation
+		}
 		for _, row := range rows {
 			r.Staples = append(r.Staples, row.StapleRow)
 			anchors = append(anchors, row.anchor)
@@ -765,8 +770,10 @@ func stapleOutcome(r *FrameReport) error {
 
 // StapleResult is what StapleVerdict found in a stapled card.
 type StapleResult struct {
-	// Report is the report `verify --history` prints for the staple. Its
-	// kind is history_card/1 for any commitment; Derivations names the cards.
+	// Report is the report `verify --history` prints for the staple. For a
+	// commitment its kind is history_card/1 or history_card/2 when every
+	// Report.Staples row's envelope names that one derivation, and
+	// history_card/1 otherwise; Derivations names each row's.
 	Report FrameReport
 	// Outcome is what `verify --history` exits with: nil when the staple is
 	// ACCEPTED; else ErrHistoryAnswersNoRequest when every check passed but

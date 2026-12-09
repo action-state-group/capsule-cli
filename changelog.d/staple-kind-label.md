@@ -1,0 +1,1 @@
+- **Fixed:** `verify --history` and `StapleVerdict` report the stapled card's derivation as the `kind` of an `evidence-commitment/1`: a commitment stapling `history_card/2` was labelled `history_card/1`. Cards of differing derivations keep `history_card/1`; the checks and verdicts are unchanged (#787).

@@ -58,9 +58,39 @@ func TestStapleVerdictNamesTheChecksNotRun(t *testing.T) {
 	assert.Contains(t, got.NotRun, "responder_trust", "no counterparty key: the responder is not checked")
 }
 
+// stapledEntry is one history_cards member stapling reply as derivation.
+func stapledEntry(stream, derivation string, reply []byte) map[string]any {
+	sum := sha256.Sum256(reply)
+	return map[string]any{"stream": stream, "derivation": derivation,
+		"bytes": base64.StdEncoding.EncodeToString(reply), "sha256": hex.EncodeToString(sum[:])}
+}
+
+func commitmentOf(t *testing.T, cards ...map[string]any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"profile": "evidence-commitment/1", "history_cards": cards})
+	require.NoError(t, err)
+	return raw
+}
+
+// card1Reply is the history_card/1 reply of the staple vectors.
+func card1Reply(t *testing.T) []byte {
+	t.Helper()
+	var vectors []struct {
+		Name  string `json:"name"`
+		Reply string `json:"reply"`
+	}
+	require.NoError(t, json.Unmarshal(checkedFile(t, "staple-v0/vectors.json", stapleVectorsSHA256), &vectors))
+	for _, v := range vectors {
+		if v.Name == "history_card/1" {
+			return []byte(v.Reply)
+		}
+	}
+	t.Fatal("no history_card/1 vector")
+	return nil
+}
+
 // history_card/2, as a {history, request, reply} file and stapled in a
-// commitment: the derivation is the card's, while the report's kind stays
-// as `verify --history` prints it.
+// commitment: the derivation and the report's kind are the card's.
 func TestStapleVerdictReadsHistoryCard2(t *testing.T) {
 	for _, v := range card2Vectors(t) {
 		if v.Name != "history_card/2" {
@@ -77,15 +107,38 @@ func TestStapleVerdictReadsHistoryCard2(t *testing.T) {
 		assert.Equal(t, []string{"history_card/2"}, got.Derivations)
 		assert.Equal(t, "PASS", got.Report.Staples[0].Properties["request_binding"])
 
-		sum := sha256.Sum256([]byte(v.Reply))
-		commitment, err := json.Marshal(map[string]any{"profile": "evidence-commitment/1",
-			"history_cards": []any{map[string]any{"stream": "book-sh-log", "derivation": "history_card/2",
-				"bytes": base64.StdEncoding.EncodeToString([]byte(v.Reply)), "sha256": hex.EncodeToString(sum[:])}}})
-		require.NoError(t, err)
+		card2 := stapledEntry("book-sh-log", "history_card/2", []byte(v.Reply))
+		commitment := commitmentOf(t, card2)
 		got, err = StapleVerdict(commitment, []string{v.Holder}, []string{key})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"history_card/2"}, got.Derivations)
-		assert.Equal(t, "history_card/1", got.Report.Kind, "the verb's kind for any commitment")
+		assert.Equal(t, "history_card/2", got.Report.Kind)
+		path := writeHistory(t, commitment)
+		assert.Equal(t, "history_card/2", runStaple(t, path, "--counterparty-key", v.Holder, "--checkpoint-key", key).Kind)
+
+		got, err = StapleVerdict(commitmentOf(t, card2, card2), []string{v.Holder}, []string{key})
+		require.NoError(t, err)
+		require.Len(t, got.Report.Staples, 2)
+		assert.Equal(t, "history_card/2", got.Report.Kind, "every card is /2")
+
+		// The envelope names the derivation even when its checks fail.
+		var envelope map[string]any
+		require.NoError(t, json.Unmarshal([]byte(v.Reply), &envelope))
+		require.Contains(t, envelope, "sig")
+		envelope["sig"] = "AA"
+		tampered, err := json.Marshal(envelope)
+		require.NoError(t, err)
+		got, err = StapleVerdict(commitmentOf(t, stapledEntry("book-sh-log", "history_card/2", tampered)), []string{v.Holder}, []string{key})
+		require.NoError(t, err)
+		assert.Equal(t, "FAIL", got.Report.Staples[0].Properties["envelope_signature"])
+		assert.Equal(t, "NOT_ACCEPTED", got.Report.Verdict)
+		assert.Equal(t, "history_card/2", got.Report.Kind)
+
+		// Cards that differ leave the default kind.
+		got, err = StapleVerdict(commitmentOf(t, card2, stapledEntry("other", "history_card/1", card1Reply(t))), []string{v.Holder}, []string{key})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"history_card/2", "history_card/1"}, got.Derivations)
+		assert.Equal(t, "history_card/1", got.Report.Kind)
 		return
 	}
 	t.Fatal("no history_card/2 vector")
