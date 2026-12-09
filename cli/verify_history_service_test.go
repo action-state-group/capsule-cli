@@ -437,3 +437,20 @@ func TestVerifyHistoryVerdictCountsKeepsAFail(t *testing.T) {
 		assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
 	})
 }
+
+// A reader that takes no receipt refuses the receipt flags, so none is
+// believed checked (capsule-cli#785). The file is refused before it is read.
+func TestVerifyHistoryRefusesReceiptFlagsOnInstancesThatDoNotReadThem(t *testing.T) {
+	for _, id := range []string{inferencehistory.Profile, inferencehistory.Profile1, inferencehistory.Profile2, outcomeInstance} {
+		for _, flag := range []string{"--receipt", "--anchor-witness-policy"} {
+			t.Run(id+" "+flag, func(t *testing.T) {
+				data, err := json.Marshal(map[string]any{"history": id})
+				require.NoError(t, err)
+				out, err := invoke(t, "", "verify", "--history", writeHistory(t, data), flag, "no-such-file")
+				assert.Equal(t, 2, ExitCode(err))
+				assert.ErrorContains(t, err, flag+" goes with")
+				assert.Empty(t, out)
+			})
+		}
+	}
+}
