@@ -2,21 +2,26 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/action-state-group/agent-action-capsule/go/inferencehistory"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// The vector files are byte copies of agent-action-capsule vectors at
-// df8a31f7 (go/v0.20.0).
+// The vector files are byte copies of agent-action-capsule vectors: /0 and
+// Outcome at df8a31f7 (go/v0.20.0), /1 and /2 at go/v0.27.0.
 const (
-	inferenceVectorsSHA = "e79ad9030399aafc67e547650b1a8ef8f65365961ed9b5195a85be4681da8db9"
-	outcomeVectorsSHA   = "780e3ad5ca167ea443a888b352eb6330be56764121afacba97716200a4e87fb4"
+	inferenceVectorsSHA  = "e79ad9030399aafc67e547650b1a8ef8f65365961ed9b5195a85be4681da8db9"
+	inference1VectorsSHA = "d52aff389c5320571a5e434835115a58b65f4a346fd12ea3a8f048d600424742"
+	inference2VectorsSHA = "61058875200dd7a090d775f96122f7717d4e1e85b220159bee39960d56a13de0"
+	outcomeVectorsSHA    = "780e3ad5ca167ea443a888b352eb6330be56764121afacba97716200a4e87fb4"
 )
 
 type serviceOut struct {
@@ -36,66 +41,123 @@ func runService(t *testing.T, file any, args ...string) serviceOut {
 	return got
 }
 
-// Every inference-service-history/0 case of AAC's vectors, through the CLI
-// with the case's responder and service-history pins given as flags.
-func TestVerifyHistoryRunsTheInferenceServiceHistoryVectors(t *testing.T) {
-	var corpus struct {
-		Cases []struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
-			Pins struct {
-				TrustPolicy struct {
-					ResponderKeys []string `json:"responder_keys"`
-				} `json:"trust_policy"`
-				ServiceHistory struct {
-					LogKeys     []string `json:"log_keys"`
-					WitnessKeys []string `json:"witness_keys"`
-					PeerKeys    []string `json:"peer_keys"`
-				} `json:"service_history"`
-			} `json:"pins"`
-			Inputs   json.RawMessage `json:"inputs"`
-			Expected struct {
-				Accepted bool              `json:"accepted"`
-				Props    map[string]string `json:"history_properties"`
-			} `json:"expected"`
-		} `json:"cases"`
-	}
-	raw, err := os.ReadFile(filepath.Join("testdata", "inference-service-history-v0", "vectors.json"))
-	require.NoError(t, err)
-	require.Equal(t, inferenceVectorsSHA, sha256Hex(raw))
-	require.NoError(t, json.Unmarshal(raw, &corpus))
-	ran := 0
-	for _, tc := range corpus.Cases {
-		var in map[string]any
-		require.NoError(t, json.Unmarshal(tc.Inputs, &in))
-		if _, single := in["request"]; !single {
-			continue // a pair of Histories (period_fixed) is not a one-file History
+// verdictCases publish verdict_counts, which AAC's evaluator does not read
+// (its own vector tests list them as not run).
+var verdictCases = map[string]bool{
+	"v1-verdict-total-withheld": true, "mutant-v1-verdict-total-pins": true,
+	"v2-verdict-total-withheld": true, "mutant-v2-verdict-total-withheld": true,
+	"v2-verdict-one-value": true, "mutant-v2-verdict-one-value": true,
+}
+
+type inferenceCase struct {
+	ID   string `json:"id"`
+	Pins struct {
+		TrustPolicy struct {
+			ResponderKeys []string `json:"responder_keys"`
+		} `json:"trust_policy"`
+		ServiceHistory struct {
+			LogKeys     []string `json:"log_keys"`
+			WitnessKeys []string `json:"witness_keys"`
+			PeerKeys    []string `json:"peer_keys"`
+		} `json:"service_history"`
+	} `json:"pins"`
+	Inputs   map[string]any `json:"inputs"`
+	Expected struct {
+		Accepted bool              `json:"accepted"`
+		Props    map[string]string `json:"history_properties"`
+	} `json:"expected"`
+}
+
+func (tc inferenceCase) args() []string {
+	args := []string{}
+	for flag, keys := range map[string][]string{"--holder-key": tc.Pins.TrustPolicy.ResponderKeys, "--log-key": tc.Pins.ServiceHistory.LogKeys,
+		"--witness-key": tc.Pins.ServiceHistory.WitnessKeys, "--peer-key": tc.Pins.ServiceHistory.PeerKeys} {
+		for _, k := range keys {
+			args = append(args, flag, k)
 		}
-		ran++
-		t.Run(tc.ID, func(t *testing.T) {
-			in["history"] = inferenceInstance
-			args := []string{}
-			for _, k := range tc.Pins.TrustPolicy.ResponderKeys {
-				args = append(args, "--holder-key", k)
-			}
-			for flag, keys := range map[string][]string{"--log-key": tc.Pins.ServiceHistory.LogKeys, "--witness-key": tc.Pins.ServiceHistory.WitnessKeys, "--peer-key": tc.Pins.ServiceHistory.PeerKeys} {
-				for _, k := range keys {
-					args = append(args, flag, k)
-				}
-			}
-			got := runService(t, in, args...)
-			assert.Equal(t, inferenceInstance, got.Kind)
-			if tc.Expected.Accepted {
-				assert.Equal(t, "ACCEPTED", got.Verdict)
-			} else {
-				assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
-			}
-			for p, want := range tc.Expected.Props {
-				assert.Equal(t, want, got.Properties[p], p)
-			}
-		})
 	}
-	assert.Positive(t, ran)
+	return args
+}
+
+func inferenceCases(t *testing.T, dir, sha string) []inferenceCase {
+	t.Helper()
+	var corpus struct {
+		Cases []inferenceCase `json:"cases"`
+	}
+	raw, err := os.ReadFile(filepath.Join("testdata", dir, "vectors.json"))
+	require.NoError(t, err)
+	require.Equal(t, sha, sha256Hex(raw))
+	require.NoError(t, json.Unmarshal(raw, &corpus))
+	return corpus.Cases
+}
+
+// Every inference-service-history case of AAC's /0, /1 and /2 vectors, through
+// the CLI with the case's responder and service-history pins given as flags.
+func TestVerifyHistoryRunsTheInferenceServiceHistoryVectors(t *testing.T) {
+	for _, set := range []struct{ id, dir, sha string }{
+		{inferencehistory.Profile, "inference-service-history-v0", inferenceVectorsSHA},
+		{inferencehistory.Profile1, "inference-service-history-v1", inference1VectorsSHA},
+		{inferencehistory.Profile2, "inference-service-history-v2", inference2VectorsSHA},
+	} {
+		ran := 0
+		for _, tc := range inferenceCases(t, set.dir, set.sha) {
+			// A pair of Histories (period_fixed) is not a one-file History.
+			if _, single := tc.Inputs["request"]; !single || verdictCases[tc.ID] {
+				continue
+			}
+			ran++
+			t.Run(set.id+"/"+tc.ID, func(t *testing.T) {
+				tc.Inputs["history"] = set.id
+				data, err := json.Marshal(tc.Inputs)
+				require.NoError(t, err)
+				out, err := invoke(t, "", append([]string{"verify", "--history", writeHistory(t, data)}, tc.args()...)...)
+				var got serviceOut
+				require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+				assert.Equal(t, set.id, got.Kind)
+				if tc.Expected.Accepted {
+					assert.NoError(t, err)
+					assert.Equal(t, "ACCEPTED", got.Verdict)
+				} else {
+					assert.Equal(t, 1, ExitCode(err))
+					assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
+				}
+				for p, want := range tc.Expected.Props {
+					assert.Equal(t, want, got.Properties[p], p)
+				}
+			})
+		}
+		assert.Positive(t, ran, set.id)
+	}
+}
+
+// AAC picks the floor rule from the definition's profile, so a History naming
+// another revision is refused rather than reported under a rule not applied.
+func TestVerifyHistoryRefusesADefinitionOfAnotherRevision(t *testing.T) {
+	ids := []string{inferencehistory.Profile, inferencehistory.Profile1, inferencehistory.Profile2}
+	cases := inferenceCases(t, "inference-service-history-v2", inference2VectorsSHA)
+	i := slices.IndexFunc(cases, func(c inferenceCase) bool { return c.ID == "v2-standard-served" })
+	require.GreaterOrEqual(t, i, 0)
+	for _, outer := range ids {
+		for _, inner := range ids {
+			if outer == inner {
+				continue
+			}
+			t.Run(outer+" with "+inner, func(t *testing.T) {
+				in := maps.Clone(cases[i].Inputs)
+				def := maps.Clone(in["definition"].(map[string]any))
+				def["profile"] = inner
+				in["history"], in["definition"] = outer, def
+				data, err := json.Marshal(in)
+				require.NoError(t, err)
+				out, err := invoke(t, "", append([]string{"verify", "--history", writeHistory(t, data)}, cases[i].args()...)...)
+				require.Error(t, err)
+				assert.Equal(t, 2, ExitCode(err))
+				assert.ErrorContains(t, err, outer)
+				assert.ErrorContains(t, err, inner)
+				assert.Empty(t, out)
+			})
+		}
+	}
 }
 
 // Every personal_history_outcome/1 case of AAC's vectors, through the CLI
@@ -170,8 +232,8 @@ func TestVerifyHistoryServiceFlagsGoWithTheirOwnFile(t *testing.T) {
 		args    []string
 	}{
 		"log key with an outcome file":        {outcomeInstance, []string{"--log-key", key}},
-		"outcome policy with an inference":    {inferenceInstance, []string{"--outcome-policy", "x.json"}},
-		"a log key that is not 64 hex digits": {inferenceInstance, []string{"--log-key", "abc"}},
+		"outcome policy with an inference":    {inferencehistory.Profile, []string{"--outcome-policy", "x.json"}},
+		"a log key that is not 64 hex digits": {inferencehistory.Profile, []string{"--log-key", "abc"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			data, err := json.Marshal(map[string]any{"history": tc.history})
@@ -205,7 +267,7 @@ func TestVerifyHistoryServiceReportsWhyAndSnakeCase(t *testing.T) {
 			if tc.ID != id {
 				continue
 			}
-			tc.Inputs["history"] = inferenceInstance
+			tc.Inputs["history"] = inferencehistory.Profile
 			data, err := json.Marshal(tc.Inputs)
 			require.NoError(t, err)
 			args := []string{"verify", "--history", writeHistory(t, data)}

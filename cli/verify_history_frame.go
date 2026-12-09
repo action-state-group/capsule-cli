@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
+	"github.com/action-state-group/agent-action-capsule/go/inferencehistory"
 	"github.com/action-state-group/agent-action-capsule/go/standardhistory"
 	"github.com/action-state-group/agent-action-capsule/go/witness"
 	"github.com/spf13/cobra"
@@ -34,10 +35,13 @@ var historyInstances = map[string]historyInstance{
 	outcomeInstance:             {reader: verifyOutcomeHistory},
 	// A staple is a derivation row, not a History instance (REGISTRY.md and
 	// history-frame-v0 §6): the reader is chosen by the file's own id.
-	stapleCommitment:  {staple: true},
-	stapleCard:        {staple: true},
-	stapleCard2:       {staple: true},
-	inferenceInstance: {reader: verifyInferenceHistory},
+	stapleCommitment: {staple: true},
+	stapleCard:       {staple: true},
+	stapleCard2:      {staple: true},
+	// Every inference-service-history revision AAC evaluates.
+	inferencehistory.Profile:  {reader: verifyInferenceHistory},
+	inferencehistory.Profile1: {reader: verifyInferenceHistory},
+	inferencehistory.Profile2: {reader: verifyInferenceHistory},
 }
 
 // historyInstanceOf reads the instance id of a History file. It is the
