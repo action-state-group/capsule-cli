@@ -140,7 +140,7 @@ func verifyInferenceHistory(c *cobra.Command, raw []byte, holderKeys []string) (
 					res.Properties[p] = evidencerequest.StatusNotChecked
 				}
 			}
-			r.Findings = append(r.Findings, "verdict counts not read: agent-action-capsule#723")
+			r.Findings = append(r.Findings, strings.Join(verdictCountsProperties, ", ")+": not checked for verdict_counts (agent-action-capsule#723)")
 		}
 		r.Findings = append(r.Findings, notPassing("history", res.Properties)...)
 		if !res.Accepted && len(r.Findings) == 0 {

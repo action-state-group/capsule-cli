@@ -32,6 +32,7 @@ type serviceOut struct {
 	Verdict    string            `json:"verdict"`
 	Reason     string            `json:"reason"`
 	Properties map[string]string `json:"history_properties"`
+	Findings   []string          `json:"findings"`
 	Detail     struct {
 		Witness struct {
 			ReceiptsCounted int `json:"receipts_counted"`
@@ -155,6 +156,9 @@ func TestVerifyHistoryRunsTheInferenceServiceHistoryVectors(t *testing.T) {
 				default:
 					assert.Equal(t, 1, ExitCode(err))
 					assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
+				}
+				if unread {
+					assert.Contains(t, got.Findings, "artifact_form, units, labels, period_alignment, period_floor: not checked for verdict_counts (agent-action-capsule#723)")
 				}
 				for p, want := range tc.Expected.Props {
 					if unread && slices.Contains(verdictCountsProperties, p) && got.Properties[p] != "FAIL" {
