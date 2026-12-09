@@ -6,8 +6,8 @@ github.com/Azure/go-ansiterm v0.0.0-20210617225240-d185dfc1b5a1 h1:UQHMgLO+TxOEl
 github.com/Azure/go-ansiterm v0.0.0-20210617225240-d185dfc1b5a1/go.mod h1:xomTg63KZ2rFqZQzSB4Vz2SUXa1BpHTVz9L5PTmPC4E=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
-github.com/action-state-group/agent-action-capsule/go v0.26.1-0.20261201135150-8e1260794ba5 h1:r1rzzQVCutEL0Fm/IrYGQYebmLvQRYmpAnz70C5ModM=
-github.com/action-state-group/agent-action-capsule/go v0.26.1-0.20261201135150-8e1260794ba5/go.mod h1:RENcdbZODNLaxDuPUeEeGjqCg+CdebARCA3ORaG8mZc=
+github.com/action-state-group/agent-action-capsule/go v0.27.0 h1:ylHqFBsub3Tyey0qjDHEwgpwQvE4USb3xOsMkG4hEHs=
+github.com/action-state-group/agent-action-capsule/go v0.27.0/go.mod h1:RENcdbZODNLaxDuPUeEeGjqCg+CdebARCA3ORaG8mZc=
 github.com/action-state-group/capsule-emit/go v0.6.1-0.20261208130320-436481442c37 h1:u1IGIF5m1fFinj0Qd5qItnek9H6ZZu+LCXPa0+vpwqs=
 github.com/action-state-group/capsule-emit/go v0.6.1-0.20261208130320-436481442c37/go.mod h1:2AL1INAxYHfB5xlbA/oODa7gYpzitWfrXidIm4CA8Uk=
 github.com/action-state-group/capsule-viewer/go v0.33.0 h1:O2eXayQtolTE9ISMCOlDWWFKwYqo/Ix12Jbnp7zqchk=
