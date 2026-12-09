@@ -18,15 +18,18 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// The two History instances AAC reads since go/v0.20.0 (agent-action-
-// capsule#557). The file holds the instance's own inputs, as the
+// The History instances AAC evaluates for services: personal_history_outcome/1
+// and the inference-service-history revisions (isInferenceInstance). The file holds the instance's own inputs, as the
 // instance's vectors do: the definition the recipient holds and the
 // request and reply octets as carried. Keys and policy are the reader's,
 // given by flag, never read from the file.
-const (
-	inferenceInstance = "inference-service-history/0"
-	outcomeInstance   = "personal_history_outcome/1"
-)
+const outcomeInstance = "personal_history_outcome/1"
+
+// isInferenceInstance reports whether id is an inference-service-history
+// revision AAC evaluates.
+func isInferenceInstance(id string) bool {
+	return id == inferencehistory.Profile || id == inferencehistory.Profile1 || id == inferencehistory.Profile2
+}
 
 // outcomeExchange is one request and reply of an Outcome History.
 type outcomeExchange struct {
@@ -61,23 +64,32 @@ func decodeDefinition(raw json.RawMessage) (any, error) {
 	return evidencerequest.DecodeJSON(raw)
 }
 
-// verifyInferenceHistory evaluates an inference-service-history/0 answer
-// (ISH §8): the exchange under the interop profile and the History
+// verifyInferenceHistory evaluates an inference-service-history answer
+// (ISH §8) of any revision: the exchange under the interop profile and the History
 // properties of the answer against the definition. The log, witness and
-// peer keys are the reader's pins (ISH §9).
+// peer keys are the reader's pins (ISH §9). AAC picks the floor rule from the
+// definition's `profile`, so a file naming one revision with a definition of
+// another is refused: the report would name rules that were not applied.
 func verifyInferenceHistory(c *cobra.Command, raw []byte, holderKeys []string) (FrameReport, error) {
-	r := FrameReport{Kind: inferenceInstance, Findings: []string{}}
+	id, _ := historyInstanceOf(raw)
+	r := FrameReport{Kind: id, Findings: []string{}}
 	var f struct {
 		Definition json.RawMessage `json:"definition"`
 		Request    carried         `json:"request"`
 		Reply      carried         `json:"reply"`
 	}
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return r, InputError("--history is not an inference-service-history/0 file {history, definition, request, reply}: " + err.Error())
+		return r, InputError("--history is not an " + id + " file {history, definition, request, reply}: " + err.Error())
 	}
 	def, err := decodeDefinition(f.Definition)
 	if err != nil {
 		return r, InputError("--history definition: " + err.Error())
+	}
+	// A definition with no profile string is AAC's to fail (definition_form).
+	if m, ok := def.(map[string]any); ok {
+		if profile, ok := m["profile"].(string); ok && profile != id {
+			return r, InputError(fmt.Sprintf("--history names %s but its definition's profile is %q", id, profile))
+		}
 	}
 	req, err1 := f.Request.message()
 	rep, err2 := f.Reply.message()
@@ -121,6 +133,17 @@ func verifyInferenceHistory(c *cobra.Command, raw []byte, holderKeys []string) (
 			}
 		}
 		r.Findings = append(r.Findings, notPassing("envelope", r.Envelope)...)
+		if hasVerdictCounts(res.Exchange.Reply.Artifact) {
+			// Exit 3 is "nothing failed": a FAIL anywhere in the report keeps exit 1.
+			r.unchecked = res.Accepted && !anyFail(r.Envelope, res.Properties, res.Coverage.Properties)
+			res.Accepted = false
+			for _, p := range verdictCountsProperties {
+				if res.Properties[p] == evidencerequest.StatusPass {
+					res.Properties[p] = evidencerequest.StatusNotChecked
+				}
+			}
+			r.Findings = append(r.Findings, strings.Join(verdictCountsProperties, ", ")+": not checked for verdict_counts (agent-action-capsule#723)")
+		}
 		r.Findings = append(r.Findings, notPassing("history", res.Properties)...)
 		if !res.Accepted && len(r.Findings) == 0 {
 			r.Findings = append(r.Findings, "the exchange is not accepted under the interop profile")
@@ -128,6 +151,36 @@ func verifyInferenceHistory(c *cobra.Command, raw []byte, holderKeys []string) (
 	}
 	r.Verdict = acceptedVerdict(res.Accepted)
 	return r, nil
+}
+
+// anyFail reports whether any of the status maps holds a FAIL.
+func anyFail(statuses ...map[string]string) bool {
+	for _, m := range statuses {
+		for _, status := range m {
+			if status == evidencerequest.StatusFail {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// verdictCountsProperties are the History properties that also cover the
+// verdict_counts member (the properties AAC's verdict counts vectors fail).
+var verdictCountsProperties = []string{"artifact_form", "units", "labels", "period_alignment", "period_floor"}
+
+// hasVerdictCounts reports whether the answer's Artifact publishes the
+// verdict_counts member. AAC's Go evaluator does not read it under any revision
+// (agent-action-capsule#723), so a PASS does not cover it. Remove with the AAC
+// release that reads it.
+func hasVerdictCounts(artifact []byte) bool {
+	v, err := evidencerequest.DecodeJSON(artifact)
+	if err != nil {
+		return false
+	}
+	m, _ := v.(map[string]any)
+	_, ok := m["verdict_counts"]
+	return ok
 }
 
 // outcomePolicy is the reader's own Outcome policy (PO §8.4): the

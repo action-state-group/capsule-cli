@@ -355,6 +355,9 @@ func verifyOtherInstance(c *cobra.Command, id string, raw []byte, holderKeys []s
 	exit := error(nil)
 	if r.Verdict != "ACCEPTED" {
 		exit = ErrHistoryNotAccepted
+		if r.unchecked {
+			exit = ErrPartial
+		}
 		if len(r.Findings) == 0 && r.Reason != "" {
 			// The failure line points at the findings, so never at none.
 			r.Findings = append(r.Findings, r.Reason)
@@ -369,9 +372,16 @@ func verifyOtherInstance(c *cobra.Command, id string, raw []byte, holderKeys []s
 // serviceFlagsFit refuses the keys and policy of one instance given with
 // a file of another: the reader would believe a key was checked.
 func serviceFlagsFit(c *cobra.Command, id string, named bool) error {
+	// The instances with their own reader take their inputs from their own
+	// flags and never open a receipt: the reader would believe it was checked.
+	for _, name := range []string{"receipt", "anchor-witness-policy"} {
+		if named && historyInstances[id].reader != nil && c.Flags().Changed(name) {
+			return InputError("--" + name + " goes with a personal_history_basic/1, standard_history or stapled history_card file, not " + id)
+		}
+	}
 	for _, name := range []string{"log-key", "witness-key", "peer-key"} {
-		if c.Flags().Changed(name) && !(named && id == inferenceInstance) {
-			return InputError("--" + name + " goes with an inference-service-history/0 file")
+		if c.Flags().Changed(name) && !(named && isInferenceInstance(id)) {
+			return InputError("--" + name + " goes with an inference-service-history/0, /1 or /2 file")
 		}
 		keys, _ := c.Flags().GetStringArray(name)
 		for _, k := range keys {
