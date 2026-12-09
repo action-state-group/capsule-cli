@@ -1199,7 +1199,7 @@ file, `{history, definition, request, reply}`, whose `history` and definition
 `--log-key`, `--witness-key` and `--peer-key`; without a log key the History is
 not accepted. The definition is the file's, so compare the report's
 `detail.definition_digest` with the one you hold. An answer that publishes
-`verdict_counts` is not accepted, and `artifact_form`, `units`, `labels`,
+`verdict_counts` is not accepted (exit 3 if nothing failed), and `artifact_form`, `units`, `labels`,
 `period_alignment` and `period_floor` are not reported as passed, until
 agent-action-capsule reads that member (agent-action-capsule#723).
 
