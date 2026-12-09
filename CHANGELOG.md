@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.1.8
+
+- CI: a newer push to a pull request cancels the older changelog-fragments run, and the two plain test shards are split by plain-run times (#777).
+
+- **Changed:** requires agent-action-capsule `go/v0.27.0` (was the pseudo-version `8e1260794ba5`), the first Go tag that holds the gate commit `44756b774920` that `capsulectl-book` and `capsulectl-deal` already require. `evidenceresult.CheckRecords` now also honours a Result's optional `applicability_as_of`. Within the `inference-service-history` series, `verify --history` still reads only `/0` files, so the `/2` withholding rule of this version is not reached through the CLI (#782).
+
+- **Changed (verification):** with agent-action-capsule `go/v0.27.0`, `verify --bundle` reports two composed members that agree and whose producer signatures verify under one public key as `redundant` (reason `same_key`) even when their `key_id` strings differ, as with one key written as two hex cases (agent-action-capsule#836), unless another redundancy reason such as `same_observer` already applies. Before, they were not reported redundant for this reason.
+
 ## v0.1.7
 
 ### Added
