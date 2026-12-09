@@ -134,7 +134,9 @@ func verifyInferenceHistory(c *cobra.Command, raw []byte, holderKeys []string) (
 		}
 		r.Findings = append(r.Findings, notPassing("envelope", r.Envelope)...)
 		if hasVerdictCounts(res.Exchange.Reply.Artifact) {
-			r.unchecked, res.Accepted = res.Accepted, false
+			// Exit 3 is "nothing failed": a FAIL anywhere in the report keeps exit 1.
+			r.unchecked = res.Accepted && !anyFail(r.Envelope, res.Properties, res.Coverage.Properties)
+			res.Accepted = false
 			for _, p := range verdictCountsProperties {
 				if res.Properties[p] == evidencerequest.StatusPass {
 					res.Properties[p] = evidencerequest.StatusNotChecked
@@ -149,6 +151,18 @@ func verifyInferenceHistory(c *cobra.Command, raw []byte, holderKeys []string) (
 	}
 	r.Verdict = acceptedVerdict(res.Accepted)
 	return r, nil
+}
+
+// anyFail reports whether any of the status maps holds a FAIL.
+func anyFail(statuses ...map[string]string) bool {
+	for _, m := range statuses {
+		for _, status := range m {
+			if status == evidencerequest.StatusFail {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // verdictCountsProperties are the History properties that also cover the

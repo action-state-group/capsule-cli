@@ -33,6 +33,7 @@ type serviceOut struct {
 	Reason     string            `json:"reason"`
 	Properties map[string]string `json:"history_properties"`
 	Findings   []string          `json:"findings"`
+	Envelope   map[string]string `json:"envelope_properties"`
 	Detail     struct {
 		Witness struct {
 			ReceiptsCounted int `json:"receipts_counted"`
@@ -391,4 +392,48 @@ func TestVerifyHistoryOutcomePolicyIsStrict(t *testing.T) {
 			assert.NotErrorIs(t, err, ErrHistoryNotAccepted)
 		})
 	}
+}
+
+// On a file publishing verdict_counts, a FAIL AAC does report stays a FAIL
+// and exit 1, in a History property or in the envelope.
+func TestVerifyHistoryVerdictCountsKeepsAFail(t *testing.T) {
+	cases := inferenceCases(t, "inference-service-history-verdicts-v0", verdictVectorsSHA)
+	run := func(t *testing.T, id string, edit func(map[string]any)) (serviceOut, error) {
+		t.Helper()
+		i := slices.IndexFunc(cases, func(c inferenceCase) bool { return c.ID == id })
+		require.GreaterOrEqual(t, i, 0)
+		in := maps.Clone(cases[i].Inputs)
+		in["history"] = inferencehistory.Profile
+		if edit != nil {
+			edit(in)
+		}
+		data, err := json.Marshal(in)
+		require.NoError(t, err)
+		out, err := invoke(t, "", append([]string{"verify", "--history", writeHistory(t, data)}, cases[i].args()...)...)
+		var got serviceOut
+		require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+		return got, err
+	}
+	t.Run("history property", func(t *testing.T) {
+		got, err := run(t, "mutant-verdict-counts-undeclared", nil)
+		assert.Equal(t, 1, ExitCode(err))
+		assert.Equal(t, "FAIL", got.Properties["artifact_form"])
+	})
+	// verification_content without verification fails verification_binding
+	// while AAC still accepts the exchange.
+	t.Run("envelope property", func(t *testing.T) {
+		got, err := run(t, "verdict-counts-held", func(in map[string]any) {
+			reply := maps.Clone(in["reply"].(map[string]any))
+			var env map[string]any
+			require.NoError(t, json.Unmarshal([]byte(reply["octets_text"].(string)), &env))
+			env["verification_content"] = []string{"AA"}
+			octets, err := json.Marshal(env)
+			require.NoError(t, err)
+			reply["octets_text"] = string(octets)
+			in["reply"] = reply
+		})
+		assert.Equal(t, "FAIL", got.Envelope["verification_binding"])
+		assert.Equal(t, 1, ExitCode(err))
+		assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
+	})
 }
