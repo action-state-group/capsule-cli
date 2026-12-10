@@ -612,6 +612,7 @@ func TestACardSaysSeveralReasonsApart(t *testing.T) {
 		"quoted end":         {w: w, why: []string{"they asked “is it you?”"}, want: "Why I'm asking: they asked “is it you?”"},
 		"cut short":          {w: w, why: []string{"the checker said…", "(it is new)"}, want: "Why I'm asking: the checker said… (It is new)."},
 		"quoted start":       {w: w, why: []string{"it is new", "“seller protection” is off"}, want: "Why I'm asking: it is new. “Seller protection” is off."},
+		"names keep case":    {w: w, why: []string{"it is new", "iPhone is not what you asked for", "lamp.example is very new"}, want: "Why I'm asking: it is new. iPhone is not what you asked for. lamp.example is very new."},
 		"mid-sentence pack":  {w: inline, why: []string{"it is new", "it is large"}, want: "Because it is new; it is large, I need your OK."},
 	} {
 		t.Run(name, func(t *testing.T) {

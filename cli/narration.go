@@ -816,8 +816,12 @@ func whyLine(w Wording, key string, why []string) string {
 	for i, reason := range said {
 		if i > 0 {
 			start := len(reason) - len(strings.TrimLeft(reason, opening))
-			first, size := utf8.DecodeRuneInString(reason[start:])
-			reason = reason[:start] + string(unicode.ToUpper(first)) + reason[start+size:]
+			// A name that starts a reason keeps its case: iPhone, lamp.example.
+			word, _, _ := strings.Cut(reason[start:], " ")
+			if strings.IndexFunc(word, unicode.IsUpper) < 0 && !strings.Contains(strings.TrimRight(word, ".?!…"+closing), ".") {
+				first, size := utf8.DecodeRuneInString(reason[start:])
+				reason = reason[:start] + string(unicode.ToUpper(first)) + reason[start+size:]
+			}
 		}
 		if last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(reason, closing)); !strings.ContainsRune(".?!…。？！", last) {
 			reason += "."
