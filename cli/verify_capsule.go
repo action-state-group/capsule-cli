@@ -131,26 +131,26 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 	if err != nil {
 		return err
 	}
-	switch verdict, _ := envelope.VerifyRecordSignatureWithKeys(capsule, candidates); verdict {
-	case envelope.Authored:
-	case envelope.Unchecked:
+	signer, authored := envelope.RecordSigner(capsule, candidates)
+	if !authored {
 		// AAC -07 Key discovery: unresolved is not an invalid signature.
+		if verdict, _ := envelope.VerifyRecordSignatureWithKeys(capsule, candidates); verdict != envelope.Unchecked {
+			return fail("producer_signature", "the signature does not verify under the capsule's key_id")
+		}
+		add := "add the producer's key with capsulectl profile update --profile " + p.Name + " --trusted-cose-key <hex COSE_Key>"
+		if len(p.TrustedCOSEKeys) > 0 {
+			add += " (the flag sets the whole list: repeat it for each key already listed)"
+		}
 		out["producer_signature"] = "not_performed: no trusted COSE_Key matches the signature's kid " + envelopeKID(capsule) +
-			", so the signature was not checked; add the producer's key with capsulectl profile update --profile " + p.Name + " --trusted-cose-key <hex COSE_Key>"
+			", so the signature was not checked; " + add
 		out["producer_trust"] = "not_performed"
 		if outErr := Output(c, out); outErr != nil {
 			return outErr
 		}
 		return ErrPartial
-	default:
-		return fail("producer_signature", "the signature does not verify under the capsule's key_id")
 	}
-	// A signature AAC authored with ML-DSA was checked under a listed key, so
-	// its signer is trusted.
-	signer, ok := envelope.RecordSigner(capsule, candidates)
-	if !ok {
-		return fail("producer_signature", "the signature does not verify under the capsule's key_id")
-	}
+	// A signature authored with ML-DSA was checked under a listed key, so its
+	// signer is trusted.
 	if signer.Alg == envelope.COSEAlgorithmMLDSA65 || signer.Alg == envelope.COSEAlgorithmMLDSA87 {
 		out["producer_signature_and_trust"] = "passed"
 		return Output(c, out)

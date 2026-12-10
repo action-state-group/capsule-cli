@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +76,31 @@ func TestVerifyCapsuleReportsAnUnresolvedMLDSAKeyAsNotChecked(t *testing.T) {
 		assert.Equal(t, "not_performed", result["producer_trust"], name)
 		assert.NotContains(t, result, "producer_signature_and_trust", name)
 	}
+}
+
+// The report names the envelope's kid, which for ML-DSA-87 need not be the
+// key_id; with keys already listed it says the flag replaces them.
+func TestVerifyCapsuleNamesTheUnresolvedKID(t *testing.T) {
+	c := mldsaVector(t, "mldsa87-key-unresolved-keyid-sha384")
+	var record struct {
+		Signature string `json:"signature"`
+		KeyID     string `json:"key_id"`
+	}
+	require.NoError(t, json.Unmarshal(c.Record, &record))
+	signature, err := hex.DecodeString(record.Signature)
+	require.NoError(t, err)
+	kid := hex.EncodeToString(envelope.ProtectedKID(signature))
+	require.NotEqual(t, record.KeyID, kid)
+
+	other := mldsaVector(t, "mldsa65-kid-sha256-keyid-sha256-signer").Keys[0]
+	result, err := verifyMLDSAVector(t, c, []string{other})
+	require.ErrorIs(t, err, ErrPartial, result)
+	assert.Contains(t, result["producer_signature"], "signature's kid "+kid+",")
+	assert.Contains(t, result["producer_signature"], "repeat it for each key already listed")
+
+	result, err = verifyMLDSAVector(t, c, nil)
+	require.ErrorIs(t, err, ErrPartial, result)
+	assert.NotContains(t, result["producer_signature"], "already listed")
 }
 
 // Listed Ed25519 keys do not turn an unresolved ML-DSA key into an untrusted
