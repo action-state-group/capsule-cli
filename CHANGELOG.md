@@ -4,7 +4,7 @@
 
 ## v0.1.10
 
-- **Changed:** requires capsule-viewer `go/v0.35.0` (was `go/v0.34.0`), whose page runtime is the one npm `@action-state-group/capsule-viewer` 0.35.0 publishes. The pages capsulectl builds change with it: each Not met link that counts a mock or stand-in judge's verdicts says so, and a count line with a failed or unchecked check carries no pass mark ([viewer 0.35.0](https://github.com/action-state-group/capsule-viewer/blob/go/v0.35.0/CHANGELOG.md)).
+- **Changed:** requires capsule-viewer `go/v0.35.0` (was `go/v0.34.0`), whose page runtime is the one npm `@action-state-group/capsule-viewer` 0.35.0 publishes. The pages capsulectl builds change with it: each Not met link that counts a mock or stand-in judge's verdicts says so, a summary tile or the front notice says when verdicts are a mock or stand-in judge's, a count line with a failed or unchecked check carries no pass mark, a deal receipt's circles keep their captions whole at large root fonts and at 320 px, and a History's "About this file" carries v15's seven labels ([viewer 0.35.0](https://github.com/action-state-group/capsule-viewer/blob/go/v0.35.0/CHANGELOG.md)).
 
 ### Changed
 
