@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.1.10
+
+- **Changed:** requires capsule-viewer `go/v0.35.0` (was `go/v0.34.0`), whose page runtime is the one npm `@action-state-group/capsule-viewer` 0.35.0 publishes. The pages capsulectl builds change with it: each Not met link that counts a mock or stand-in judge's verdicts says so, and a count line with a failed or unchecked check carries no pass mark ([viewer 0.35.0](https://github.com/action-state-group/capsule-viewer/blob/go/v0.35.0/CHANGELOG.md)).
+
+### Changed
+
+- A card with several reasons says each as its own sentence on the "Why I'm asking" line, no longer joined with semicolons. A reason that already ends its sentence no longer gets a second full stop. This applies where the wording entry ends `: {why}.`; any other pinned entry still joins them with semicolons. The ask JSON is unchanged. (#794)
+
+- CI checks the shared components' Go modules against the release set `release-set.pin` names: a module behind or off the
+  set fails, a newer released or merged one passes (`scripts/check-release-set.sh`).
+
 ## v0.1.9
 
 - **Changed:** requires capsule-viewer `go/v0.34.0` (was `go/v0.33.0`), whose page runtime is the one npm `@action-state-group/capsule-viewer` 0.34.0 publishes. The pages capsulectl builds change with it: a Result page opens with its answer, verified report and deal receipt pages have a Summary / Review / Audit depth control, a page that cannot check its file reads incomplete, the banner of a report with no witness reads "No outside witness has vouched for this log", and a contract report can draw its obligation texts from the host's pack ([viewer 0.34.0](https://github.com/action-state-group/capsule-viewer/blob/go/v0.34.0/CHANGELOG.md)).

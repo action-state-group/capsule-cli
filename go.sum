@@ -10,8 +10,8 @@ github.com/action-state-group/agent-action-capsule/go v0.27.0 h1:ylHqFBsub3Tyey0
 github.com/action-state-group/agent-action-capsule/go v0.27.0/go.mod h1:RENcdbZODNLaxDuPUeEeGjqCg+CdebARCA3ORaG8mZc=
 github.com/action-state-group/capsule-emit/go v0.6.1-0.20261208130320-436481442c37 h1:u1IGIF5m1fFinj0Qd5qItnek9H6ZZu+LCXPa0+vpwqs=
 github.com/action-state-group/capsule-emit/go v0.6.1-0.20261208130320-436481442c37/go.mod h1:2AL1INAxYHfB5xlbA/oODa7gYpzitWfrXidIm4CA8Uk=
-github.com/action-state-group/capsule-viewer/go v0.34.0 h1:FQBvo4sGsioZjDPu9IxaQJDnFWT3D9Mb96aItfYJ+aw=
-github.com/action-state-group/capsule-viewer/go v0.34.0/go.mod h1:gDt7Mx9ntmm7nBM/1QOhDDavEqhF5XxQoIdzP62ZaUI=
+github.com/action-state-group/capsule-viewer/go v0.35.0 h1:NDTLjx8gmde9O2x649H/BylU60ucTJkSyL1EY35Topg=
+github.com/action-state-group/capsule-viewer/go v0.35.0/go.mod h1:gDt7Mx9ntmm7nBM/1QOhDDavEqhF5XxQoIdzP62ZaUI=
 github.com/action-state-group/checkpointed-local-log/go v0.4.1-0.20261208130915-57c1bd1d26ab h1:nV+hzBV3hSq/kimOgRGApS4aa/VhhgSQxK8r8DpUM5A=
 github.com/action-state-group/checkpointed-local-log/go v0.4.1-0.20261208130915-57c1bd1d26ab/go.mod h1:EyxKl2HTyBBFyXiwypVlgbeAZXJlyvTXxmSQbmqtbZk=
 github.com/btcsuite/btcd/btcec/v2 v2.5.1 h1:zDnj4h0PTlFz69xIhoGGXYkkkYxPgTv/AfjBxQQLlnE=
