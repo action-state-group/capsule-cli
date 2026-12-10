@@ -606,36 +606,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		if e = DecodeJSONAs("--capsule "+path, raw, &r); e != nil {
 			return e
 		}
-		keys, e := ParseKeys(p.TrustedKeys)
-		if e != nil {
-			return e
-		}
-		if len(keys) == 0 {
-			if e = Output(c, map[string]string{"shape": capsuleShapeRecord, "producer_trust": "not_performed: no trusted key", "cll_inclusion": "not_performed", "business_truth": "not_performed"}); e != nil {
-				return e
-			}
-			return Hint(ErrPartial, causeNoTrustedKey)
-		}
-		checks, e := artifact.Verify(r, keys)
-		if e != nil {
-			if outErr := Output(c, map[string]string{"shape": capsuleShapeRecord, "capsule_and_artifacts": "failed", "cll_inclusion": "not_performed"}); outErr != nil {
-				return outErr
-			}
-			return e
-		}
-		missing := MissingBindings(r)
-		if e = Output(c, map[string]any{"shape": capsuleShapeRecord, "capsule_identity": "passed", "producer_signature_and_trust": "passed", "artifacts": checks, "missing_originals": missing, "cll_inclusion": "not_performed", "business_truth": "not_performed"}); e != nil {
-			return e
-		}
-		if len(missing) > 0 {
-			return Hint(ErrPartial, causeMissingOriginal)
-		}
-		for _, check := range checks {
-			if check.Bound && !check.Verified {
-				return Hint(ErrPartial, causeUnverifiedOriginal)
-			}
-		}
-		return nil
+		return verifyRecordCapsule(c, p, r)
 	}}
 	verify.Flags().String("capsule", "", "A capsule file: an artifact.Record (as `seal --output` and `get --raw` write) or a bare Agent Action Capsule with an inline signature and key_id (as capsule-emit seals); its shape is read from its members and named in the output")
 	verify.Flags().String("bundle", "", "Evidence Bundle (evidence-bundle/v2) JSON file, or an HTML receipt page that carries one, verified offline from the file alone")

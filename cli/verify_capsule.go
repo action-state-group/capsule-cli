@@ -7,8 +7,10 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	aacverify "github.com/action-state-group/agent-action-capsule/go/verify"
+	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/spf13/cobra"
 )
 
@@ -180,6 +182,77 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		}
 	}
 	return fail("producer_signature_and_trust", "the signature verifies, but its key_id is not among the profile's trusted keys")
+}
+
+// verifyRecordCapsule checks an artifact.Record file: its capsule, artifacts
+// and producer envelope under the profile's trusted keys.
+func verifyRecordCapsule(c *cobra.Command, p Profile, r artifact.Record) error {
+	keys, err := ParseKeys(p.TrustedKeys)
+	if err != nil {
+		return err
+	}
+	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return err
+	}
+	checks, verr := artifact.Verify(r, keys, trustMLDSA(cose))
+	if unresolvedKey(verr) {
+		if err := Output(c, map[string]string{
+			"shape": capsuleShapeRecord, "capsule_identity": "passed",
+			"producer_signature": "not_performed: " + unresolvedKeyReport(p, map[string]any{"signature": hex.EncodeToString(r.ProducerEnvelope)}),
+			"producer_trust":     "not_performed", "artifacts": "not_performed",
+			"cll_inclusion": "not_performed", "business_truth": "not_performed",
+		}); err != nil {
+			return err
+		}
+		return Hint(ErrPartial, causeUnresolvedKey)
+	}
+	// With no Ed25519 key listed, a good Ed25519 signature has nothing to be
+	// held to (artifact.Verify stops there, before the artifacts). A bad
+	// capsule or envelope fails whatever is listed.
+	if len(keys) == 0 && errors.Is(verr, artifact.ErrUntrustedSigner) {
+		if err := Output(c, map[string]string{"shape": capsuleShapeRecord, "producer_trust": "not_performed: no trusted key", "cll_inclusion": "not_performed", "business_truth": "not_performed"}); err != nil {
+			return err
+		}
+		return Hint(ErrPartial, causeNoTrustedKey)
+	}
+	if verr != nil {
+		if outErr := Output(c, map[string]string{"shape": capsuleShapeRecord, "capsule_and_artifacts": "failed", "cll_inclusion": "not_performed"}); outErr != nil {
+			return outErr
+		}
+		return verr
+	}
+	missing := MissingBindings(r)
+	if err := Output(c, map[string]any{"shape": capsuleShapeRecord, "capsule_identity": "passed", "producer_signature_and_trust": "passed", "artifacts": checks, "missing_originals": missing, "cll_inclusion": "not_performed", "business_truth": "not_performed"}); err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return Hint(ErrPartial, causeMissingOriginal)
+	}
+	for _, check := range checks {
+		if check.Bound && !check.Verified {
+			return Hint(ErrPartial, causeUnverifiedOriginal)
+		}
+	}
+	return nil
+}
+
+// trustMLDSA authorizes the profile's ML-DSA keys in the artifact library.
+func trustMLDSA(keys []cosekey.Key) artifact.Option {
+	public := make([][]byte, len(keys))
+	for i, key := range keys {
+		public[i] = key.Pub
+	}
+	return artifact.TrustMLDSA(public...)
+}
+
+// unresolvedKey reports that artifact.Verify stopped at an ML-DSA envelope
+// whose key no listed COSE_Key matches. It reaches the envelope only after the
+// record's class and Capsule identity hold.
+func unresolvedKey(err error) bool {
+	return errors.Is(err, artifact.ErrInvalid) &&
+		strings.HasPrefix(err.Error(), artifact.ErrInvalid.Error()+": envelope: ") &&
+		strings.Contains(err.Error(), "envelope_key_unresolved")
 }
 
 // unresolvedKeyReport says why a signature under an unresolved key was not
