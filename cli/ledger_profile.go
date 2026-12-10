@@ -178,11 +178,19 @@ func openLedgerTarget(ctx context.Context, p Profile, use TargetUse) (_ *Target,
 	if err != nil {
 		return nil, err
 	}
+	// A parse error returns before an empty list could mean "any signer".
+	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return nil, err
+	}
 	// Without pinned keys any verified signer is admitted, as the ledger's
 	// writer does.
 	options := []artifact.Option{artifact.Admit(artifact.ClassUnsignedCapsule, artifact.ClassEntry), artifact.MaxRecordBytes(artifact.MaxRecordBytesCeiling)}
-	if len(keys) == 0 {
+	if len(keys) == 0 && len(cose) == 0 {
 		options = append(options, artifact.AnySigner())
+	} else {
+		// A trusted ML-DSA key also resolves the envelopes it signed.
+		options = append(options, trustMLDSA(cose))
 	}
 	var password string
 	if location.scheme != "" {

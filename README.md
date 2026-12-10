@@ -617,7 +617,7 @@ These identifiers select different layers:
 | `--namespace` | Artifact SDK logical grouping within `capsule_store_capsules` and `capsule_store_artifacts`. Records are addressed by namespace and Capsule ID. Not a database/schema or an authorization boundary. |
 | `--log-id` | CLL log within shared `cll_*` tables, not a table name. |
 | `--trusted-key` | Independently provisioned Ed25519 producer public key used to verify Capsule signatures. Not a password or a private signing key. Never trust a key merely because the artifact supplies it. |
-| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule` on a bare capsule and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
+| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule`, by `get` and `verify` on a `ledger` profile, and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
 
 One store (a JSONL directory, a SQLite file or a MySQL database) can contain both
 `example-investigation` and `evaluations` namespaces in the same artifact tables. Storage
@@ -1779,13 +1779,21 @@ URL says `tls=false` (MySQL) or an `sslmode` other than `verify-full`
 
 `verify` grades each entry by its record's class. An entry is not reported as
 changed merely because it is unsigned or nothing here can read it: that exits 3
-(could not check) at worst. Only a signed capsule counts as verified evidence:
+(could not check) at worst. The exception is a signed ML-DSA record whose key is
+not in `--trusted-cose-key`, which exits 1 (below). Only a signed capsule counts as verified evidence:
 `records_passed` counts those, and `not_verified_evidence` counts the
 `unsigned_capsule` and `entry` records apart, with how many passed their checks
 (`checks_ok`). Padding records are counted under `entry`. A log entry with no record, a record that does not match its id, or a
 checkpoint stamp whose signed statement does not hold exits 1. With
 `--trusted-key` on the profile, a record signed by another key could not be
-checked. Every command that writes, `cll checkpoint` and plugin commands are
+checked. A profile with either `--trusted-key` or `--trusted-cose-key` admits
+only the signers it names. An ML-DSA record's key comes only from
+`--trusted-cose-key`, so one signed by a key the list does not hold exits 1, and
+a profile without the list cannot read ML-DSA records. That exit 1 does not
+mean the record changed, even though the report says the file was: the ledger
+reader cannot yet tell a signer the profile does not list from a bad signature
+([capsule-cli#809](https://github.com/action-state-group/capsule-cli/issues/809)).
+`get` refuses such a record too. Every command that writes, `cll checkpoint` and plugin commands are
 refused on a `ledger` profile.
 
 ## Artifact-only and CLL-only profiles
