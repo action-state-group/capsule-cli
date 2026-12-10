@@ -823,8 +823,11 @@ func whyLine(w Wording, key string, why []string) string {
 				reason = reason[:start] + string(unicode.ToUpper(first)) + reason[start+size:]
 			}
 		}
-		if last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(reason, closing)); !strings.ContainsRune(".?!…。？！", last) {
-			reason += "."
+		// An ellipsis inside brackets shortens what they hold, not the sentence.
+		bare := strings.TrimRight(reason, closing)
+		last, _ := utf8.DecodeLastRuneInString(bare)
+		if !strings.ContainsRune(".?!…。？！", last) || last == '…' && strings.ContainsAny(reason[len(bare):], ")）") {
+			reason = strings.TrimRight(reason, " ") + "."
 		}
 		said[i] = reason
 	}
