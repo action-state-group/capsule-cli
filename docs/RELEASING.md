@@ -56,6 +56,17 @@ C. **The CHANGELOG is cut at the tag.** In the pull request that becomes the tag
    empty. A version shipped without this leaves its changes under Unreleased. Then the release
    state has to be rebuilt from the tags (`git log vPREV..vX.Y.Z`).
 
+## The release set
+
+`release-set.pin` names one release set (the versions of the shared components that belong together) by number and manifest
+digest, and `release-set-pins.json` lists where this repository holds each of the four shared components' Go modules it
+builds with. [`scripts/check-release-set.sh`](../scripts/check-release-set.sh), run by CI's `quality` job and by
+`make check` (so both need network access to github.com), fails when one of those modules in `go.mod` is older than the set's
+version, replaced, not a version, or a commit that is not on that module's `main`, and when an install file takes a moving
+reference. A newer released tag or merged commit passes: capsule-cli is itself in the set, so it may move to a newer module
+version before a set that carries that version exists. Moving to the next set is an edit to `release-set.pin` once that set
+is published.
+
 ## Who releases
 
 **The release reviewers are Ethan Zhang (@ethanyzhang) and Steven Mih (@StevenMih).** Either may
