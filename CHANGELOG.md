@@ -6,17 +6,9 @@
 
 - **Changed:** requires capsule-emit `go/v0.7.0` and checkpointed-local-log `go/v0.5.0` (were pseudo-versions at `436481442c37` and `57c1bd1d26ab`), and agent-action-capsule `go` at `c37f241b9d8c` (was `go/v0.27.0`). These bumps add no capsulectl command or flag. The checkpointed-local-log check of a receipt from a non-SCRAPI witness still refuses an algorithm other than EdDSA, with its message now reading "receipt alg is not accepted".
 
-### Fixed
-
-- `verify --capsule` reports a bare capsule whose ML-DSA key it cannot resolve as not checked (`producer_signature: not_performed`, exit 3), not as a signature that does not verify.
-
 ### Added
 
 - A profile's `trusted_cose_keys` (`profile create`/`update --trusted-cose-key`, ML-DSA COSE_Key hex) lets `verify --capsule` check an ML-DSA signature on a bare capsule.
-
-### Fixed
-
-- "Why I'm asking" puts a full stop between two reasons when the first ends in a shortened title inside brackets ("…Otter…). I picked").
 
 ### Changed
 
@@ -25,13 +17,16 @@
 
 ### Fixed
 
+- `verify --capsule` reports a bare capsule whose ML-DSA key it cannot resolve as not checked (`producer_signature: not_performed`, exit 3), not as a signature that does not verify.
+- "Why I'm asking" puts a full stop between two reasons when the first ends in a shortened title inside brackets ("…Otter…). I picked").
 - `verify --capsule` fails a bare capsule whose `signature` or `key_id` is present but not a string, instead of reporting both as absent with exit 3 (capsule-cli#802).
 - JSON written to standard output no longer HTML-escapes `<` and `>`, so a command hint such as `--trusted-cose-key <hex COSE_Key>` reads as typed (capsule-cli#801).
-
-### Fixed
-
-- A `ledger` profile verifies ML-DSA records in `get` and `verify` under its `trusted_cose_keys`. A record signed by an ML-DSA key the list does not hold is still graded `failed` and reported as changed (capsule-cli#809). A ledger profile that pins only `trusted_cose_keys` now treats Ed25519 records as from an untrusted signer, where it accepted any signer before.
+- A `ledger` profile verifies ML-DSA records in `get` and `verify` under its `trusted_cose_keys`. A ledger profile that pins only `trusted_cose_keys` treats Ed25519 records as from an untrusted signer.
 - `verify --capsule` checks an ML-DSA record file (as `get --raw` writes it) under the profile's `trusted_cose_keys`. A record whose ML-DSA key is not listed is reported as not checked (`producer_signature: not_performed`, exit 3). A record file whose Capsule identity or producer envelope does not verify now fails even when the profile lists no Ed25519 `trusted_keys`, where it reported no trusted key.
+
+### Known issue
+
+- On a `ledger` profile, a record signed by an ML-DSA key that `trusted_cose_keys` does not hold is graded `failed` and reported as changed. That result can mean only that the signer is not listed, not that the record was changed (capsule-cli#809).
 
 ## v0.1.10
 
