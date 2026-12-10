@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"
@@ -130,7 +131,10 @@ type Profile struct {
 	} `yaml:"credentials" mapstructure:"credentials"`
 	Signing     Secret   `yaml:"signing,omitempty" mapstructure:"signing"`
 	TrustedKeys []string `yaml:"trusted_keys,omitempty" mapstructure:"trusted_keys"`
-	Checkpoint  struct {
+	// TrustedCOSEKeys is the verifier-configured list of ML-DSA producer
+	// public keys (hex COSE_Key); Ed25519 keys stay in TrustedKeys.
+	TrustedCOSEKeys []string `yaml:"trusted_cose_keys,omitempty" mapstructure:"trusted_cose_keys"`
+	Checkpoint      struct {
 		Signing     Secret   `yaml:"signing,omitempty" mapstructure:"signing"`
 		TrustedKeys []string `yaml:"trusted_keys,omitempty" mapstructure:"trusted_keys"`
 		Endpoint    string   `yaml:"endpoint,omitempty" mapstructure:"endpoint"`
@@ -416,6 +420,9 @@ func (p Profile) validate() error {
 	if _, e := ParseKeys(p.TrustedKeys); e != nil {
 		return e
 	}
+	if _, e := ParseCOSEKeys(p.TrustedCOSEKeys); e != nil {
+		return e
+	}
 	if _, e := ParseKeys(p.Checkpoint.TrustedKeys); e != nil {
 		return e
 	}
@@ -468,6 +475,28 @@ func ParseKeys(values []string) ([]ed25519.PublicKey, error) {
 			return nil, InputError("trusted keys must be 32-byte Ed25519 public keys in hex")
 		}
 		keys = append(keys, ed25519.PublicKey(b))
+	}
+	return keys, nil
+}
+
+// ParseCOSEKeys reads a profile's trusted ML-DSA producer keys: each the hex
+// of one COSE_Key of kty AKP (ML-DSA-65 or ML-DSA-87).
+func ParseCOSEKeys(values []string) ([]cosekey.Key, error) {
+	const want = "trusted COSE keys must be ML-DSA (kty AKP) public COSE_Keys in hex"
+	keys := make([]cosekey.Key, 0, len(values))
+	for _, v := range values {
+		b, e := hex.DecodeString(v)
+		if e != nil {
+			return nil, InputError(want)
+		}
+		key, e := cosekey.Parse(b)
+		if e != nil {
+			return nil, InputError(want + ": " + e.Error())
+		}
+		if key.Kty != cosekey.KtyAKP {
+			return nil, InputError(want)
+		}
+		keys = append(keys, key)
 	}
 	return keys, nil
 }
@@ -659,6 +688,7 @@ func profileCommands() *cobra.Command {
 		f.String("ledger", "", "A ledger directory, or a mysql:// or postgres:// URL without a user or password (sets connection.database for --type ledger; credentials go in --mysql-user and --mysql-password-file or -env)")
 		f.Bool("read-only", false, "Reject operations requiring writes")
 		f.StringSlice("trusted-key", nil, "Trusted producer public key hex (repeatable)")
+		f.StringSlice("trusted-cose-key", nil, "Trusted producer COSE_Key hex, ML-DSA only (repeatable)")
 		f.StringSlice("checkpoint-trusted-key", nil, "Trusted checkpoint signer public key hex (repeatable)")
 		f.String("materiality", "", "A deal profile's materiality predicate (a materiality-predicate/v0 JSON file, or builtin:neutral), pinned by its digest; empty to remove it (every agent pick then pauses). Policy: the user's to set, never the agent's")
 		f.String("wording", "", "The wording pack this profile speaks with: an aac.wording-pack/v0 JSON file, pinned by its SHA-256; a pack that lacks a key of the core's built-in pack or of the plugin's is pinned with a notice and the whole built-in pack is used until the pack is updated; empty to go back to the built-in neutral pack")
@@ -698,7 +728,7 @@ func profileCommands() *cobra.Command {
 			for flag, key := range fields {
 				binds[flag] = key
 			}
-			for flag, key := range map[string]string{"mysql-port": "connection.port", "read-only": "read_only", "trusted-key": "trusted_keys", "checkpoint-trusted-key": "checkpoint.trusted_keys"} {
+			for flag, key := range map[string]string{"mysql-port": "connection.port", "read-only": "read_only", "trusted-key": "trusted_keys", "trusted-cose-key": "trusted_cose_keys", "checkpoint-trusted-key": "checkpoint.trusted_keys"} {
 				binds[flag] = key
 			}
 			for flag, key := range secrets {
