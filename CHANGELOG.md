@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.1.9
+
+- **Changed:** requires capsule-viewer `go/v0.34.0` (was `go/v0.33.0`), whose page runtime is the one npm `@action-state-group/capsule-viewer` 0.34.0 publishes.
+
+- `capsulectl verify --history` reads `inference-service-history/1` and `/2` files as it reads `/0`, so their withholding rules are applied and the report names the file's revision. A file whose `history` and definition `profile` name different revisions is now refused as an input error; before, an outer `/0` with a `/2` definition was checked under `/2` and reported as `/0` (capsule-cli#783).
+- **Changed:** `capsulectl verify --history` no longer reports `artifact_form`, `units`, `labels`, `period_alignment` or `period_floor` PASS, or ACCEPTED, for an `inference-service-history` file of any revision, `/0` included, whose answer publishes `verdict_counts`: AAC's Go evaluator does not read that member (agent-action-capsule#723), so those are `NOT_CHECKED` and the exit is 3 when nothing failed (capsule-cli#783).
+- **Fixed:** `capsulectl verify --history` refuses `--receipt` and `--anchor-witness-policy` (exit 2) on `inference-service-history` and `personal_history_outcome/1` files, which never read them; before, a History could be ACCEPTED with a receipt that was never opened (capsule-cli#785).
+
+- **Fixed:** `verify --history` and `StapleVerdict` report the stapled card's derivation as the `kind` of an `evidence-commitment/1`: a commitment stapling `history_card/2` was labelled `history_card/1`. Cards that differ, or name none, keep `history_card/1` (#787).
+- **Changed:** `verify --history` reads an `evidence-commitment/1`'s top-level `checkpoint` for its digest only, as `commitment find` does (ECC §6 V3), so a commitment stapling cards of two streams is no longer failed for the card not anchored on it. The `commitment_anchor` property is gone; `commitment_checkpoint_digest` FAILs a missing checkpoint, a missing or empty `bytes`, a missing `sha256` or a wrong one, naming it `staple_digest`, and `commitment find` now also refuses a checkpoint with missing or empty `bytes`. Wording is unchanged. A commitment whose only failure was `commitment_anchor` now exits 3, still `NOT_ACCEPTED` (#788).
+
 ## v0.1.8
 
 - CI: a newer push to a pull request cancels the older changelog-fragments run, and the two plain test shards are split by plain-run times (#777).
