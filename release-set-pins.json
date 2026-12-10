@@ -40,6 +40,7 @@
   "component_names": [
     "agent-action-capsule",
     "capsule-emit",
+    "capsule-evidence",
     "capsule-viewer",
     "checkpointed-local-log"
   ],
@@ -1088,6 +1089,10 @@
         "source_commit": "3e6e5014533c07517fea6779bf50d996ca5c57c1",
         "sha256": "6d10d5eb97e15421db0ab922b5f6d1f0a2e9f453fb64e52fb45306ba029ad480"
       }
+    ],
+    "markers": [
+      "capsule-viewer",
+      "history-view"
     ]
   }
 }
