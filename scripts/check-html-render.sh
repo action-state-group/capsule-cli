@@ -85,7 +85,7 @@ check "the error hook ran in the page" contains report.html.dom 'data-render-hoo
 # incomplete, never failed, for a bundle verify --bundle calls VALID.
 check "the page's banner is verified or incomplete, in the contract's words" pill_reads report.html.dom \
   verified '✓ Unchanged since it was sealed' \
-  incomplete "None of the bundle's checks failed, but some were not run: see \"Not checked on this page\" below"
+  incomplete 'No outside witness has vouched for this log'
 # The rendered markup, not the bundle's JSON the page also carries.
 check "the page renders the report" contains report.html.dom 'data-page="report-rows"><h1>Example checks</h1>'
 check "the page renders the row 'Config file'" contains report.html.dom 'data-row-id="config">Config file</button></td><td data-row-status="same">same<'
