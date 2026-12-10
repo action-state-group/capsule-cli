@@ -208,7 +208,7 @@ func TestIncompleteVerifyCapsuleNamesItsCause(t *testing.T) {
 	bareCapsuleProfile(t)
 	code, stderr := verify(bareCapsuleFixture)
 	assert.Equal(t, 3, code)
-	assert.Equal(t, line("the profile lists no trusted key, so the producer's trust was not checked"), stderr)
+	assert.Equal(t, line("the profile lists no trusted Ed25519 key (--trusted-key), so the producer's trust was not checked"), stderr)
 
 	raw, err := os.ReadFile(bareCapsuleFixture)
 	require.NoError(t, err)
@@ -239,4 +239,14 @@ func TestIncompleteVerifyCapsuleNamesItsCause(t *testing.T) {
 	code, stderr = verify(path)
 	assert.Equal(t, 3, code)
 	assert.Equal(t, line("a required original is unavailable"), stderr)
+
+	code, _, stderr = runCapsulectl(t, "cll", "append", "--profile", "test", "--capsule", path)
+	assert.Equal(t, 3, code)
+	assert.Equal(t, line("a required original is unavailable"), stderr)
+
+	request, err = ParseRequest([]byte(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"a","ActionType":"fyi","Operator":"o","Developer":"d","Timestamp":"2026-09-08T00:00:00Z","Effect":{"Type":"payment","Status":"dispatched","EffectAttestation":"self_attested","IrreversibilityClass":"two_way","RequestDigest":"` + strings.Repeat("ab", 32) + `"}}}`))
+	require.NoError(t, err)
+	_, err = (&Target{}).preparePublication(t.Context(), request, key)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, ErrPartial.Error()+": a required original is unavailable", SafeError(err))
 }

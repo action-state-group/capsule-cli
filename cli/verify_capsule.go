@@ -209,5 +209,5 @@ func verifySentPair(c *cobra.Command, p Profile, path string) error {
 	}); err != nil {
 		return err
 	}
-	return ErrPartial
+	return Hint(ErrPartial, causeSentPair)
 }

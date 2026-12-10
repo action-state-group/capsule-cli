@@ -48,9 +48,11 @@ var ErrPartial = errors.New("verification incomplete")
 const (
 	causeMissingOriginal    = "a required original is unavailable"
 	causeUnverifiedOriginal = "a bound original could not be verified"
-	causeNoTrustedKey       = "the profile lists no trusted key, so the producer's trust was not checked"
+	causeNoTrustedKey       = "the profile lists no trusted Ed25519 key (--trusted-key), so the producer's trust was not checked"
 	causeNoSignature        = "the capsule carries no producer signature"
 	causeUnresolvedKey      = "the signature's key was not resolved, so the signature was not checked"
+	causeSentPair           = "a sent pair is not checked here"
+	causeVerifierDidNotRun  = "the verifier could not check a record"
 )
 
 // openLog and initLog dispatch CLL storage by profile type. MySQL and SQLite are

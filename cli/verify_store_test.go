@@ -209,5 +209,5 @@ func TestVerifyProfileStoreExitNamesOriginalsOnlyWhenOneIsMissing(t *testing.T) 
 	cmd.SetOut(io.Discard)
 	err = reportStore(cmd, map[string]any{}, storeFindingsInput{unchecked: []storeCheck{{Sequence: 1, Check: "store_checks"}}})
 	require.ErrorIs(t, err, ErrPartial)
-	assert.Equal(t, ErrPartial.Error(), SafeError(err))
+	assert.Equal(t, ErrPartial.Error()+": the verifier could not check a record", SafeError(err))
 }
