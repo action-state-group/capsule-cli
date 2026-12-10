@@ -4,7 +4,7 @@
 
 ## v0.1.11
 
-- **Changed:** requires capsule-emit `go/v0.7.0` and checkpointed-local-log `go/v0.5.0` (were pseudo-versions at `436481442c37` and `57c1bd1d26ab`), and agent-action-capsule `go` at `c37f241b9d8c` (was `go/v0.27.0`). These bumps add no capsulectl command or flag. A receipt from a non-SCRAPI witness signed with an algorithm other than EdDSA is still refused, with the message now reading "receipt alg is not accepted".
+- **Changed:** requires capsule-emit `go/v0.7.0` and checkpointed-local-log `go/v0.5.0` (were pseudo-versions at `436481442c37` and `57c1bd1d26ab`), and agent-action-capsule `go` at `c37f241b9d8c` (was `go/v0.27.0`). These bumps add no capsulectl command or flag. The checkpointed-local-log check of a receipt from a non-SCRAPI witness still refuses an algorithm other than EdDSA, with its message now reading "receipt alg is not accepted".
 
 ### Fixed
 
@@ -26,7 +26,7 @@
 ### Fixed
 
 - `verify --capsule` fails a bare capsule whose `signature` or `key_id` is present but not a string, instead of reporting both as absent with exit 3 (capsule-cli#802).
-- JSON output no longer HTML-escapes `<` and `>`, so a command hint such as `--trusted-cose-key <hex COSE_Key>` reads as typed (capsule-cli#801).
+- JSON written to standard output no longer HTML-escapes `<` and `>`, so a command hint such as `--trusted-cose-key <hex COSE_Key>` reads as typed (capsule-cli#801).
 
 ### Fixed
 
