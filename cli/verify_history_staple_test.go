@@ -559,7 +559,12 @@ func TestVerifyHistoryCommitmentCheckpointIsReadForItsDigestOnly(t *testing.T) {
 	path := file(t, nil)
 	got, code := verify(t, path)
 	assert.Equal(t, 3, code, got.raw)
-	assert.Contains(t, got.raw, BuiltinWording().Entries["say.verify.history_answers_no_request"][:20])
+	assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
+	var said struct {
+		Say string `json:"say"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(got.raw), &said))
+	assert.Equal(t, BuiltinWording().Entries["say.verify.history_answers_no_request"], said.Say)
 	for _, row := range got.Staples {
 		assert.Equal(t, "PASS", row.Properties["commitment_checkpoint_digest"], got.raw)
 		assert.NotContains(t, row.Properties, "commitment_anchor")
@@ -597,4 +602,18 @@ func TestVerifyHistoryCommitmentCheckpointIsReadForItsDigestOnly(t *testing.T) {
 			require.Len(t, found.Refused, 1, "find refuses it at V3")
 		})
 	}
+}
+
+// A number the signature check cannot decode is a failed check in a report,
+// not an input error before it.
+func TestVerifyHistoryCommitmentWithAnUndecodableNumberStillReports(t *testing.T) {
+	raw := checkedFile(t, "goose-commitment-v1/commitment.json", gooseCommitmentSHA256)
+	path := writeHistory(t, append([]byte(`{"x":1e1000,`), raw[1:]...))
+	out, err := invoke(t, "", "verify", "--history", path, "--counterparty-key", gooseNodeKey)
+	assert.Equal(t, 1, ExitCode(err))
+	var got stapleOut
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	require.Len(t, got.Staples, 1, out)
+	assert.Equal(t, "FAIL", got.Staples[0].Properties["commitment_signature"], out)
+	assert.Equal(t, "PASS", got.Staples[0].Properties["commitment_checkpoint_digest"], out)
 }

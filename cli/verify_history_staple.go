@@ -163,13 +163,17 @@ func stapleChecks(raw []byte, in stapleInput) (r FrameReport, derivations []stri
 			return r, nil, err
 		}
 		cards := len(rows)
-		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			return r, nil, InputError("--history is not a stapled history card: " + err.Error())
+		// Only the checkpoint is decoded; one that does not decode fails the
+		// check and the report goes on.
+		var commitment struct {
+			Checkpoint any `json:"checkpoint"`
+		}
+		if err := json.Unmarshal(raw, &commitment); err != nil {
+			commitment.Checkpoint = nil
 		}
 		// Set here, not on the shared rows: `commitment find` makes this
 		// check as part of V3, before it judges the rows.
-		digestStatus, digestWhy := statusPass, checkpointDigestFailure(doc)
+		digestStatus, digestWhy := statusPass, checkpointDigestFailure(map[string]any{"checkpoint": commitment.Checkpoint})
 		if digestWhy != "" {
 			digestStatus = statusFail
 		}
