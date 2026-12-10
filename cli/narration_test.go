@@ -609,6 +609,9 @@ func TestACardSaysSeveralReasonsApart(t *testing.T) {
 		"several":            {w: w, why: []string{"it's over your limit", "I have no record that you named desk lamp"}, want: "Why I'm asking: it's over your limit. I have no record that you named desk lamp."},
 		"already punctuated": {w: w, why: []string{"this needs approval.", "is it you?"}, want: "Why I'm asking: this needs approval. Is it you?"},
 		"ends in a stop":     {w: w, why: []string{"really!", "this needs approval."}, want: "Why I'm asking: really! This needs approval."},
+		"quoted end":         {w: w, why: []string{"they asked “is it you?”"}, want: "Why I'm asking: they asked “is it you?”"},
+		"cut short":          {w: w, why: []string{"the checker said…", "(it is new)"}, want: "Why I'm asking: the checker said… (It is new)."},
+		"quoted start":       {w: w, why: []string{"it is new", "“seller protection” is off"}, want: "Why I'm asking: it is new. “Seller protection” is off."},
 		"mid-sentence pack":  {w: inline, why: []string{"it is new", "it is large"}, want: "Because it is new; it is large, I need your OK."},
 	} {
 		t.Run(name, func(t *testing.T) {

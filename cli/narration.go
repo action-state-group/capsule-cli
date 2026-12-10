@@ -810,13 +810,16 @@ func whyLine(w Wording, key string, why []string) string {
 	if !strings.HasSuffix(w.Entries[key], ": {why}.") {
 		return w.Line(key, V{"why": strings.Join(why, "; ")})
 	}
+	// Quotes and brackets around a reason are not its first letter or its end.
+	const opening, closing = " \"'“‘(「『（", " \"'”’)」』）"
 	said := slices.Clone(why)
 	for i, reason := range said {
 		if i > 0 {
-			first, size := utf8.DecodeRuneInString(reason)
-			reason = string(unicode.ToUpper(first)) + reason[size:]
+			start := len(reason) - len(strings.TrimLeft(reason, opening))
+			first, size := utf8.DecodeRuneInString(reason[start:])
+			reason = reason[:start] + string(unicode.ToUpper(first)) + reason[start+size:]
 		}
-		if !strings.HasSuffix(reason, ".") && !strings.HasSuffix(reason, "?") && !strings.HasSuffix(reason, "!") {
+		if last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(reason, closing)); !strings.ContainsRune(".?!…。？！", last) {
 			reason += "."
 		}
 		said[i] = reason
