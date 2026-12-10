@@ -48,6 +48,7 @@ var ErrPartial = errors.New("verification incomplete")
 const (
 	causeMissingOriginal    = "a required original is unavailable"
 	causeUnverifiedOriginal = "a bound original could not be verified"
+	causeStoreOriginals     = "a record's original is missing or not verified"
 	causeNoTrustedKey       = "the profile lists no trusted Ed25519 key (--trusted-key), so the producer's trust was not checked"
 	causeNoSignature        = "the capsule carries no producer signature"
 	causeUnresolvedKey      = "the signature's key was not resolved, so the signature was not checked"

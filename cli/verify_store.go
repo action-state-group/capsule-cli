@@ -188,7 +188,7 @@ func reportStore(c *cobra.Command, out map[string]any, in storeFindingsInput) er
 	case len(failed) > 0:
 		return errors.New("store verification failed: " + failed[0].Check + " at sequence " + strconv.FormatUint(failed[0].Sequence, 10))
 	case slices.ContainsFunc(unchecked, func(c storeCheck) bool { return c.Check == "originals" }):
-		return Hint(ErrPartial, "a record's original is missing or not verified")
+		return Hint(ErrPartial, causeStoreOriginals)
 	case slices.ContainsFunc(unchecked, func(c storeCheck) bool { return c.Check == "store_checks" }):
 		return Hint(ErrPartial, causeVerifierDidNotRun)
 	case len(unchecked) > 0:

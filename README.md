@@ -841,8 +841,8 @@ not_performed` and exit 3. This is not a failed signature. If the record's
 The flag sets the whole list, so repeat it for each key to keep.
 
 `countersign request` checks a record's time marker under the same listed keys:
-an ML-DSA record whose key is not listed refuses the bundle as not checked, and
-nothing is sent.
+a time-marked ML-DSA record whose key is not listed refuses the bundle as not
+checked, and nothing is sent.
 
 `verify --profile NAME`, with none of `--capsule`, `--bundle` and `--history`,
 verifies what the profile's store holds. It reads the whole CLL in sequence
