@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-release-set.sh -- no ASG Go module of this repository is behind or off
+# check-release-set.sh -- no shared Go module of this repository is behind or off
 # the release set release-set.pin names (release-set-pins.json). capsule-cli is
 # itself in that set, so a newer released tag or a newer commit on a module's
 # main passes; an older, replaced, unmerged or non-version pin fails.

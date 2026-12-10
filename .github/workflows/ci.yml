@@ -65,7 +65,7 @@ jobs:
         # cli/testdata/contract/cases/SOURCE.json against the public
         # capsule-engine commit it names (capsule-cli#658).
         run: bash scripts/check-contract-source.sh
-      - name: No ASG module is behind or off the release set
+      - name: No shared module is behind or off the release set
         # release-set.pin and release-set-pins.json (docs/RELEASING.md): a
         # newer released or merged module passes, an older, replaced or
         # unmerged one fails.

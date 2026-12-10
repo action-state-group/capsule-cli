@@ -59,11 +59,13 @@ C. **The CHANGELOG is cut at the tag.** In the pull request that becomes the tag
 ## The release set
 
 `release-set.pin` names one release set (the versions of the shared components that belong together) by number and manifest
-digest, and `release-set-pins.json` lists where this repository holds each of them. [`scripts/check-release-set.sh`](../scripts/check-release-set.sh),
-run by CI's `quality` job and by `make check`, fails when an ASG Go module in `go.mod` is older than the set's version,
-replaced, no version, or a commit that is not on that module's `main`, and when an install file takes a moving reference.
-A newer released tag or merged commit passes: capsule-cli is itself in the set, so it moves to a newer module before the
-set that carries it exists. Moving to the next set is an edit to `release-set.pin` once that set is published.
+digest, and `release-set-pins.json` lists where this repository holds each of the four shared components' Go modules it
+builds with. [`scripts/check-release-set.sh`](../scripts/check-release-set.sh), run by CI's `quality` job and by
+`make check` (so both need network access to github.com), fails when one of those modules in `go.mod` is older than the set's
+version, replaced, not a version, or a commit that is not on that module's `main`, and when an install file takes a moving
+reference. A newer released tag or merged commit passes: capsule-cli is itself in the set, so it may move to a newer module
+version before a set that carries that version exists. Moving to the next set is an edit to `release-set.pin` once that set
+is published.
 
 ## Who releases
 
