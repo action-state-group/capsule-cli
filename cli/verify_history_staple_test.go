@@ -413,7 +413,7 @@ func TestVerifyHistoryFailureLineAlwaysHasFindings(t *testing.T) {
 	got, code := run(t, writeHistory(t, noCheckpoint))
 	assert.Equal(t, 1, code, "no key supplies a missing checkpoint")
 	assert.Equal(t, BuiltinWording().Entries["say.verify.history_not_accepted"], got["say"])
-	assert.Contains(t, got["findings"], "staples[0]: commitment_checkpoint_digest FAIL: the checkpoint has no text bytes and sha256")
+	assert.Contains(t, got["findings"], "staples[0]: commitment_checkpoint_digest FAIL: staple_digest: the checkpoint has no text bytes and sha256")
 
 	// Whenever the failure line is said, the top-level findings are not empty.
 	got, code = run(t, filepath.Join("testdata", "goose-commitment-v1", "commitment.json"), "--counterparty-key", hex.EncodeToString(make([]byte, 32)))
@@ -577,29 +577,26 @@ func TestVerifyHistoryCommitmentCheckpointIsReadForItsDigestOnly(t *testing.T) {
 	assert.NotContains(t, found.Nodes[0].Staples[0].Properties, "commitment_checkpoint_digest", "find's rows gain no property")
 
 	empty := sha(nil)
-	for name, tc := range map[string]struct {
-		change func(doc map[string]any)
-		pass   bool
-	}{
-		"no checkpoint":  {func(d map[string]any) { delete(d, "checkpoint") }, false},
-		"another sha256": {func(d map[string]any) { d["checkpoint"].(map[string]any)["sha256"] = strings.Repeat("0", 64) }, false},
-		"bytes omitted, with the digest of nothing": {func(d map[string]any) { d["checkpoint"] = map[string]any{"sha256": empty} }, false},
-		"empty bytes, with their digest":            {func(d map[string]any) { d["checkpoint"] = map[string]any{"bytes": "", "sha256": empty} }, true},
+	for name, change := range map[string]func(doc map[string]any){
+		"no checkpoint":  func(d map[string]any) { delete(d, "checkpoint") },
+		"another sha256": func(d map[string]any) { d["checkpoint"].(map[string]any)["sha256"] = strings.Repeat("0", 64) },
+		"bytes omitted, with the digest of nothing": func(d map[string]any) { d["checkpoint"] = map[string]any{"sha256": empty} },
+		"empty bytes, with their digest":            func(d map[string]any) { d["checkpoint"] = map[string]any{"bytes": "", "sha256": empty} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := file(t, tc.change)
+			path := file(t, change)
 			got, code := verify(t, path)
-			found := findRun(t, path)
-			if tc.pass {
-				assert.Equal(t, 3, code, got.raw)
-				assert.Equal(t, "PASS", got.Staples[0].Properties["commitment_checkpoint_digest"], got.raw)
-				assert.Equal(t, verdictVerified, found.Verdict)
-				return
-			}
 			assert.Equal(t, 1, code, got.raw)
 			assert.Equal(t, "FAIL", got.Staples[0].Properties["commitment_checkpoint_digest"], got.raw)
+			assert.Contains(t, strings.Join(got.Staples[0].Findings, "\n"), "commitment_checkpoint_digest FAIL: staple_digest: ")
+			found := findRun(t, path)
 			assert.NotEqual(t, verdictVerified, found.Verdict)
 			require.Len(t, found.Refused, 1, "find refuses it at V3")
+			want := reasonStapleDigest
+			if name == "no checkpoint" {
+				want = reasonCommitmentForm // the form check comes first
+			}
+			assert.Equal(t, want, found.Refused[0].Refused)
 		})
 	}
 }

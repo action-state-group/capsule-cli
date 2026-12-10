@@ -175,7 +175,7 @@ func stapleChecks(raw []byte, in stapleInput) (r FrameReport, derivations []stri
 		// check as part of V3, before it judges the rows.
 		digestStatus, digestWhy := statusPass, checkpointDigestFailure(map[string]any{"checkpoint": commitment.Checkpoint})
 		if digestWhy != "" {
-			digestStatus = statusFail
+			digestStatus, digestWhy = statusFail, reasonStapleDigest+": "+digestWhy
 		}
 		// The report's kind is the card derivation every stapled envelope
 		// names. Cards that differ, or do not name one, leave the default.
