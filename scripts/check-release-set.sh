@@ -27,7 +27,8 @@ if [[ -z "$set_no" ]]; then
   exit 2
 fi
 
-work=$(mktemp -d)
+# Not $TMPDIR, which may point into this checkout, where the scan would read the download.
+work=$(mktemp -d /tmp/release-set.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 git -C "$work" init --quiet
 git -C "$work" fetch --quiet --depth 1 "https://github.com/$repo" "$checker"
