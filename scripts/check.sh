@@ -65,6 +65,8 @@ step the light check selects the right tests
 bash scripts/check-light-packages.sh
 step "the contract case library's pins name the engine's files"
 bash scripts/check-contract-source.sh
+step no ASG module is behind or off the release set
+bash scripts/check-release-set.sh
 step vet
 go vet ./...
 step rendered skill files match spec.yaml

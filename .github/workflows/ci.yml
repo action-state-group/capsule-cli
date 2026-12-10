@@ -65,6 +65,13 @@ jobs:
         # cli/testdata/contract/cases/SOURCE.json against the public
         # capsule-engine commit it names (capsule-cli#658).
         run: bash scripts/check-contract-source.sh
+      - name: No ASG module is behind or off the release set
+        # release-set.pin and release-set-pins.json (docs/RELEASING.md): a
+        # newer released or merged module passes, an older, replaced or
+        # unmerged one fails.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/check-release-set.sh
       - name: Vet
         run: go vet ./...
       - name: Check the rendered skill files match spec.yaml
@@ -208,7 +215,7 @@ jobs:
   report-failure:
     # A red run on main or the nightly opens or comments on one ci-red issue
     # (.github/scripts/report-failure.sh); a manual run on a branch does not.
-    if: failure() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule')
+    if: failure() && ((github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'main') || github.event_name == 'schedule')
     needs: [quality, tests, test, report-page]
     runs-on: ubuntu-latest
     timeout-minutes: 5
