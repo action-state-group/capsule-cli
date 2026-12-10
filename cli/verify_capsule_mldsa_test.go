@@ -153,4 +153,12 @@ func TestProfileUpdateWritesTrustedCOSEKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{c.Keys[0]}, got.TrustedCOSEKeys)
 	assert.Equal(t, p.TrustedKeys, got.TrustedKeys)
+
+	// The flag sets the whole list: it replaces, it does not add.
+	other := mldsaVector(t, "mldsa87-kid-sha384-keyid-sha384-signer").Keys[1]
+	_, err = invoke(t, "", "profile", "update", "--profile", "test", "--trusted-cose-key", other)
+	require.NoError(t, err)
+	got, err = LoadProfile("test")
+	require.NoError(t, err)
+	assert.Equal(t, []string{other}, got.TrustedCOSEKeys)
 }

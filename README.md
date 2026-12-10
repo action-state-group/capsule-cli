@@ -828,16 +828,16 @@ under its `key_id`, and that key held to the profile's trusted keys. It carries
 no retained originals, so its committed digests are not rehashed, and the
 output says so.
 
-An ML-DSA (-49 or -50) signature names its key only by a thumbprint (`kid`), so
+An ML-DSA (COSE alg -49 or -50) signature names its key only by a thumbprint (`kid`), so
 it is checked under the COSE_Keys the profile lists in `trusted_cose_keys`
 (`profile update --profile NAME --trusted-cose-key <hex COSE_Key>`); a key carried by the file
 is never used. Under a listed key, a good signature reads
 `producer_signature_and_trust: passed` and a bad one fails (exit 1). With no
 listed key matching the `kid`, the signature is not checked:
 `producer_signature: not_performed`, naming the `kid`, with `producer_trust:
-not_performed` and exit 3. This is not a failed signature. It holds only while
-the record's `key_id` could name the `kid`'s key; one that cannot fails. The
-flag sets the whole list, so repeat it for each key to keep.
+not_performed` and exit 3. This is not a failed signature. If the record's
+`key_id` cannot be the key the `kid` names, the record fails (exit 1) instead.
+The flag sets the whole list, so repeat it for each key to keep.
 
 `verify --profile NAME`, with none of `--capsule`, `--bundle` and `--history`,
 verifies what the profile's store holds. It reads the whole CLL in sequence
