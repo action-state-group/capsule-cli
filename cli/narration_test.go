@@ -616,6 +616,7 @@ func TestACardSaysSeveralReasonsApart(t *testing.T) {
 		"cut short, bracketed":  {w: w, why: []string{"(the checker said…)", "it is new"}, want: "Why I'm asking: (the checker said…). It is new."},
 		"full-width brackets":   {w: w, why: []string{"不是你要的（水獭…）", "it is new"}, want: "Why I'm asking: 不是你要的（水獭…）. It is new."},
 		"quoted after bracket":  {w: w, why: []string{"they said “it (Otter…)” ", "it is new"}, want: "Why I'm asking: they said “it (Otter…)”. It is new."},
+		"cut short in quotes":   {w: w, why: []string{"they said “the checker said…”", "it is new"}, want: "Why I'm asking: they said “the checker said…” It is new."},
 		"quoted start":          {w: w, why: []string{"it is new", "“seller protection” is off"}, want: "Why I'm asking: it is new. “Seller protection” is off."},
 		"names keep case":       {w: w, why: []string{"it is new", "iPhone is not what you asked for", "lamp.example is very new"}, want: "Why I'm asking: it is new. iPhone is not what you asked for. lamp.example is very new."},
 		"mid-sentence pack":     {w: inline, why: []string{"it is new", "it is large"}, want: "Because it is new; it is large, I need your OK."},
