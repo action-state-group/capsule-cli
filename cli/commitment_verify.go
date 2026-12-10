@@ -164,9 +164,30 @@ func stapleShapeFailure(doc map[string]any) string {
 	return ""
 }
 
+// checkpointDigestFailure is all V3 reads the top-level checkpoint for, in
+// `commitment find` and `verify --history` alike: its bytes and sha256 are
+// text, and sha256 is that of the decoded bytes. A missing member is not
+// read as empty.
+func checkpointDigestFailure(doc map[string]any) string {
+	o, _ := doc["checkpoint"].(map[string]any)
+	b, hasBytes := o["bytes"].(string)
+	want, hasSum := o["sha256"].(string)
+	if !hasBytes || !hasSum {
+		return "the checkpoint has no text bytes and sha256"
+	}
+	raw, err := base64.StdEncoding.DecodeString(b)
+	if sum := sha256.Sum256(raw); err != nil || want != hex.EncodeToString(sum[:]) {
+		return "checkpoint's sha256 is not the SHA-256 of its bytes"
+	}
+	return ""
+}
+
 // stapleDigestFailure is V3: the checkpoint's and every card's sha256 is that
 // of its decoded bytes.
 func stapleDigestFailure(doc map[string]any) string {
+	if why := checkpointDigestFailure(doc); why != "" {
+		return why
+	}
 	check := func(name string, v any) string {
 		o, _ := v.(map[string]any)
 		b, _ := o["bytes"].(string)
@@ -177,9 +198,6 @@ func stapleDigestFailure(doc map[string]any) string {
 			return name + "'s sha256 is not the SHA-256 of its bytes"
 		}
 		return ""
-	}
-	if why := check("checkpoint", doc["checkpoint"]); why != "" {
-		return why
 	}
 	var cards []any
 	if list, ok := doc["history_cards"].([]any); ok {

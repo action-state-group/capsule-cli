@@ -77,6 +77,13 @@ func restaple(t *testing.T, doc map[string]any, key ed25519.PrivateKey) {
 	card := doc["history_cards"].([]any)[0].(map[string]any)
 	raw, err := base64.StdEncoding.DecodeString(card["bytes"].(string))
 	require.NoError(t, err)
+	out := resignEnvelope(t, raw, key)
+	card["bytes"], card["sha256"] = base64.StdEncoding.EncodeToString(out), sha(out)
+}
+
+// resignEnvelope signs a card envelope again, with key as its responder.
+func resignEnvelope(t *testing.T, raw []byte, key ed25519.PrivateKey) []byte {
+	t.Helper()
 	env := mustDecode(t, raw).(map[string]any)
 	artifact := env["artifact"]
 	delete(env, "sig")
@@ -88,7 +95,7 @@ func restaple(t *testing.T, doc map[string]any, key ed25519.PrivateKey) {
 	env["artifact"] = artifact
 	out, err := evidencerequest.EncodeJCS(env)
 	require.NoError(t, err)
-	card["bytes"], card["sha256"] = base64.StdEncoding.EncodeToString(out), sha(out)
+	return out
 }
 
 func sha(b []byte) string {
@@ -691,14 +698,6 @@ func TestFindWithoutAnyKeyBindsNothing(t *testing.T) {
 	assert.Contains(t, rep.Nodes[0].Live, "not contacted")
 }
 
-func TestStapleFailuresIgnoreAnotherStreamsAnchor(t *testing.T) {
-	row := func(anchor string) cardRow {
-		return cardRow{StapleRow: StapleRow{Properties: map[string]string{"commitment_anchor": anchor}, Findings: []string{}}}
-	}
-	assert.Empty(t, stapleFailures([]cardRow{row("PASS"), row("FAIL")}), "the checkpoint is one stream's")
-	assert.Empty(t, stapleFailures([]cardRow{row("FAIL"), row("FAIL")}), "the top-level checkpoint is read for its digest and nothing else (ECC V3)")
-}
-
 func TestFindRefusesAMalformedStapleInsteadOfAborting(t *testing.T) {
 	bad := resign(t, func(doc map[string]any) { doc["history_cards"] = "x" })
 	path := filepath.Join(t.TempDir(), "bad.json")
@@ -936,12 +935,6 @@ func TestAnnouncedAttributionIsStickyThroughGather(t *testing.T) {
 			assert.Equal(t, "announced", docs[0].Attribution)
 		})
 	}
-}
-
-func TestStapleFailureTextOfAnotherStreamsAnchorIsDropped(t *testing.T) {
-	rows := []cardRow{{StapleRow: StapleRow{Properties: map[string]string{"commitment_anchor": "FAIL"}, Findings: []string{"commitment_anchor FAIL: the commitment's checkpoint is not the card's anchor"}}}}
-	assert.Empty(t, stapleFailures(rows))
-	assert.Empty(t, rows[0].Findings)
 }
 
 func TestTruncationIsReportedWhateverTheFilterLeaves(t *testing.T) {

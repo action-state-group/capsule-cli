@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -67,7 +68,7 @@ func TestVerifyHistoryStapledGooseCommitment(t *testing.T) {
 	assert.Equal(t, "NOT_ACCEPTED", got.Verdict)
 	assert.Equal(t, "NOT_PRESENT", got.AnchorWitnessed.Status)
 	p := got.Staples[0].Properties
-	for _, name := range []string{"envelope_signature", "responder_trust", "card_form", "checkpoint_anchor", "checkpoint_signature", "commitment_signature", "stream_match", "commitment_anchor", "card_digest"} {
+	for _, name := range []string{"envelope_signature", "responder_trust", "card_form", "checkpoint_anchor", "checkpoint_signature", "commitment_signature", "stream_match", "commitment_checkpoint_digest", "card_digest"} {
 		assert.Equal(t, "PASS", p[name], name)
 	}
 	assert.Equal(t, "NOT_PRESENT", p["request_binding"])
@@ -241,7 +242,7 @@ func TestVerifyHistoryStapledGooseCardTampered(t *testing.T) {
 		"a stream the card is not of":          {func(_, c, _ map[string]any) { c["stream"] = "goose/other" }, "stream_match"},
 		"a commitment checkpoint that is another": {func(d, _, _ map[string]any) {
 			d["checkpoint"].(map[string]any)["bytes"] = base64.StdEncoding.EncodeToString([]byte("x"))
-		}, "commitment_anchor"},
+		}, "commitment_checkpoint_digest"},
 		"an envelope whose artifact changed": {func(_, _, e map[string]any) { e["artifact"] = base64.StdEncoding.EncodeToString([]byte("{}")) }, "envelope_signature"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -412,7 +413,7 @@ func TestVerifyHistoryFailureLineAlwaysHasFindings(t *testing.T) {
 	got, code := run(t, writeHistory(t, noCheckpoint))
 	assert.Equal(t, 1, code, "no key supplies a missing checkpoint")
 	assert.Equal(t, BuiltinWording().Entries["say.verify.history_not_accepted"], got["say"])
-	assert.Contains(t, got["findings"], "commitment_anchor NOT_PRESENT")
+	assert.Contains(t, got["findings"], "staples[0]: commitment_checkpoint_digest FAIL: the checkpoint has no text bytes and sha256")
 
 	// Whenever the failure line is said, the top-level findings are not empty.
 	got, code = run(t, filepath.Join("testdata", "goose-commitment-v1", "commitment.json"), "--counterparty-key", hex.EncodeToString(make([]byte, 32)))
@@ -509,4 +510,91 @@ func stapleParity(t *testing.T, path string, args []string, out string, err erro
 	require.NoError(t, json.Unmarshal(data, &returned))
 	assert.Equal(t, printed, returned, "the entry's report is the one the verb prints")
 	return
+}
+
+// A commitment's top-level checkpoint is read for its digest and nothing
+// else (ECC §6 V3), by `verify --history` as by `commitment find`: cards of
+// two streams, at most one of them anchored on it, are both read (#788).
+func TestVerifyHistoryCommitmentCheckpointIsReadForItsDigestOnly(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	public := hex.EncodeToString(private.Public().(ed25519.PublicKey))
+	second := resignEnvelope(t, card1Reply(t), private)
+	reply, err := evidencerequest.ParseReply(evidencerequest.Message{Octets: second, MediaType: evidencerequest.MediaTypeJSON})
+	require.NoError(t, err)
+	var card struct {
+		Stream string `json:"evidence_stream"`
+	}
+	require.NoError(t, json.Unmarshal(reply.Envelope.Artifact, &card))
+	logKeys := []string{
+		"--checkpoint-key", checkpointKeyOf(t, filepath.Join("testdata", "goose-commitment-v1", "commitment.json")),
+		"--checkpoint-key", lastCheckpointKey(t, string(second)),
+	}
+
+	// Each case changes the checkpoint before the commitment is signed.
+	file := func(t *testing.T, change func(doc map[string]any)) string {
+		t.Helper()
+		return writeHistory(t, resignWith(t, private, func(doc map[string]any) {
+			doc["history_cards"] = append(doc["history_cards"].([]any), stapledEntry(card.Stream, "history_card/1", second))
+			if change != nil {
+				change(doc)
+			}
+		}))
+	}
+	verify := func(t *testing.T, path string) (stapleOut, int) {
+		t.Helper()
+		out, err := invoke(t, "", append([]string{"verify", "--history", path, "--counterparty-key", public}, logKeys...)...)
+		var got stapleOut
+		require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+		require.Len(t, got.Staples, 2, out)
+		got.raw = out
+		return got, ExitCode(err)
+	}
+	findRun := func(t *testing.T, path string) findReport {
+		t.Helper()
+		rep, _ := find(t, "--file", path, "--no-pin", "--node-key", public)
+		return rep
+	}
+
+	path := file(t, nil)
+	got, code := verify(t, path)
+	assert.Equal(t, 3, code, got.raw)
+	assert.Contains(t, got.raw, BuiltinWording().Entries["say.verify.history_answers_no_request"][:20])
+	for _, row := range got.Staples {
+		assert.Equal(t, "PASS", row.Properties["commitment_checkpoint_digest"], got.raw)
+		assert.NotContains(t, row.Properties, "commitment_anchor")
+	}
+	assert.NotEqual(t, got.Staples[0].Stream, got.Staples[1].Stream)
+	found := findRun(t, path)
+	require.Len(t, found.Nodes, 1)
+	assert.Equal(t, verdictVerified, found.Verdict, found.Nodes[0].Findings)
+	require.Len(t, found.Nodes[0].Staples, 2)
+	assert.NotContains(t, found.Nodes[0].Staples[0].Properties, "commitment_checkpoint_digest", "find's rows gain no property")
+
+	empty := sha(nil)
+	for name, tc := range map[string]struct {
+		change func(doc map[string]any)
+		pass   bool
+	}{
+		"no checkpoint":  {func(d map[string]any) { delete(d, "checkpoint") }, false},
+		"another sha256": {func(d map[string]any) { d["checkpoint"].(map[string]any)["sha256"] = strings.Repeat("0", 64) }, false},
+		"bytes omitted, with the digest of nothing": {func(d map[string]any) { d["checkpoint"] = map[string]any{"sha256": empty} }, false},
+		"empty bytes, with their digest":            {func(d map[string]any) { d["checkpoint"] = map[string]any{"bytes": "", "sha256": empty} }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := file(t, tc.change)
+			got, code := verify(t, path)
+			found := findRun(t, path)
+			if tc.pass {
+				assert.Equal(t, 3, code, got.raw)
+				assert.Equal(t, "PASS", got.Staples[0].Properties["commitment_checkpoint_digest"], got.raw)
+				assert.Equal(t, verdictVerified, found.Verdict)
+				return
+			}
+			assert.Equal(t, 1, code, got.raw)
+			assert.Equal(t, "FAIL", got.Staples[0].Properties["commitment_checkpoint_digest"], got.raw)
+			assert.NotEqual(t, verdictVerified, found.Verdict)
+			require.Len(t, found.Refused, 1, "find refuses it at V3")
+		})
+	}
 }

@@ -441,16 +441,11 @@ func runFind(in findInput) (findReport, error) {
 	return rep, nil
 }
 
-// stapleFailures names what failed in a commitment's staples. The
-// commitment's top-level checkpoint is read for its digest and nothing else
-// (ECC §6 V3), so a card anchored elsewhere is not a failure, and the
-// property is left out of `find`'s rows.
+// stapleFailures names what failed in a commitment's staples.
 func stapleFailures(rows []cardRow) map[string]string {
 	out := map[string]string{}
 	for i := range rows {
 		row := &rows[i]
-		delete(row.Properties, "commitment_anchor")
-		row.Findings = slices.DeleteFunc(row.Findings, func(f string) bool { return strings.HasPrefix(f, "commitment_anchor FAIL") })
 		for p, status := range row.Properties {
 			if status != statusFail {
 				continue
