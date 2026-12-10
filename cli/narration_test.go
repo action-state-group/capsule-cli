@@ -761,3 +761,24 @@ func TestASettlementSaysItsWorstState(t *testing.T) {
 	assert.Equal(t, "say.settlement.unjoined", settlementKey(of(settlement.PaymentPayerStated, settlement.PaymentUnjoined)))
 	assert.Equal(t, "say.settlement.mismatch", settlementKey(of(settlement.PaymentUnjoined, settlement.PaymentMismatch, settlement.PaymentAgreed)))
 }
+
+// The narration merged into a result and the error object leave a command hint
+// unescaped too.
+func TestNarrationAndErrorObjectLeaveHintsUnescaped(t *testing.T) {
+	say := "add it with --trusted-cose-key <hex COSE_Key>"
+	cmd := NarrateByOutcome(&cobra.Command{Use: "t", RunE: func(c *cobra.Command, _ []string) error {
+		return Output(c, map[string]any{"sequence": uint64(9007199254740993)})
+	}}, func(*cobra.Command, map[string]any, error) Narration { return Narration{Say: say} })
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	require.NoError(t, cmd.Execute())
+	assert.Contains(t, buf.String(), `"say":"`+say+`"`)
+	assert.Contains(t, buf.String(), `"sequence":9007199254740993`)
+
+	outputWritten.Store(0)
+	var stdout, stderr bytes.Buffer
+	hint := "add its public key with `capsulectl profile update --checkpoint-trusted-key <64-hex key>`"
+	exitTo(&stdout, &stderr, &cobra.Command{Use: "x"}, InputError(hint), "capsulectl")
+	assert.Contains(t, stdout.String(), "<64-hex key>")
+	assert.Contains(t, stderr.String(), "<64-hex key>")
+}

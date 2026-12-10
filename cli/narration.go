@@ -522,7 +522,7 @@ func exitTo(stdout, stderr io.Writer, cmd *cobra.Command, err error, name string
 		fmt.Fprintln(stderr, name+": "+msg)
 	}
 	if obj := errorObject(cmd, err); obj != nil && outputWritten.Load() == 0 {
-		_ = json.NewEncoder(stdout).Encode(obj)
+		_ = encodePlain(stdout, obj)
 	}
 	return ExitCode(err)
 }
@@ -644,7 +644,7 @@ func NarrateByOutcome(cmd *cobra.Command, narrate func(c *cobra.Command, result 
 			_, werr := io.WriteString(out, text)
 			return errors.Join(err, werr)
 		}
-		fields, merr := json.Marshal(narrate(c, result, err))
+		fields, merr := marshalPlain(narrate(c, result, err))
 		if merr != nil {
 			return errors.Join(err, merr)
 		}

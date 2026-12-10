@@ -41,7 +41,20 @@ func jsonlDir(p Profile) (string, error) {
 var ErrConflict = errors.New("stored state conflicts with the selected target or identity")
 var ErrPending = errors.New("operation durably saved; delivery pending, retry the same frozen request and target")
 var ErrReadOnlyCLL = errors.New("operation requires writes; profile is read-only")
-var ErrPartial = errors.New("verification incomplete or required originals unavailable")
+var ErrPartial = errors.New("verification incomplete")
+
+// The causes an incomplete verification names after ErrPartial's text, with
+// Hint, where the site knows which one applies.
+const (
+	causeMissingOriginal    = "a required original is unavailable"
+	causeUnverifiedOriginal = "a bound original could not be verified"
+	causeStoreOriginals     = "a record's original is missing or not verified"
+	causeNoTrustedKey       = "the profile lists no trusted Ed25519 key (--trusted-key), so the producer's trust was not checked"
+	causeNoSignature        = "the capsule carries no producer signature"
+	causeUnresolvedKey      = "the signature's key was not resolved, so the signature was not checked"
+	causeSentPair           = "a sent pair is not checked here"
+	causeVerifierDidNotRun  = "the verifier could not check a record"
+)
 
 // openLog and initLog dispatch CLL storage by profile type. MySQL and SQLite are
 // peer backends. For SQLite the coordinate is a file path (opened as its own
@@ -660,7 +673,7 @@ func (t *Target) preparePublication(ctx context.Context, r Request, private ed25
 		return Publication{}, err
 	}
 	if len(MissingBindings(record)) != 0 {
-		return Publication{}, ErrPartial
+		return Publication{}, Hint(ErrPartial, causeMissingOriginal)
 	}
 	if err = t.Artifacts.Put(ctx, record); err != nil {
 		return Publication{}, t.explainArtifacts(ctx, err)

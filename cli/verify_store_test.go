@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/spf13/cobra"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,4 +187,27 @@ func TestVerifyProfileStoreRefusals(t *testing.T) {
 	c.SetContext(t.Context())
 	owned := Profile{Name: "owned", Type: "jsonl", LogID: "l", Log: "example"}
 	require.ErrorContains(t, verifyStore(c, owned), "capsulectl-example plugin")
+}
+
+// The store's exit-3 line names an original only when its report holds an
+// original problem; a failed record still exits 1.
+func TestVerifyProfileStoreExitNamesOriginalsOnlyWhenOneIsMissing(t *testing.T) {
+	d := newDisclosureProfile(t)
+	id := d.publish("purged", `{"n":1}`)
+	require.NoError(t, openRep(t, UseArtifacts).Artifacts.Purge(t.Context(), id))
+	code, _, stderr := runCapsulectl(t, "verify", "--profile", "rep")
+	assert.Equal(t, 3, code)
+	assert.Equal(t, "capsulectl: verification incomplete: a record's original is missing or not verified\n", stderr)
+
+	_, err := appendRecord(t.Context(), openRep(t, UseCLL).Log, strings.Repeat("cd", 32))
+	require.NoError(t, err)
+	code, stdout, _ := runCapsulectl(t, "verify", "--profile", "rep")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stdout, "originals")
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(io.Discard)
+	err = reportStore(cmd, map[string]any{}, storeFindingsInput{unchecked: []storeCheck{{Sequence: 1, Check: "store_checks"}}})
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, ErrPartial.Error()+": the verifier could not check a record", SafeError(err))
 }

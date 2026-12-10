@@ -95,6 +95,10 @@ func TestVerifyCapsuleNamesTheVerifierOfASentPairItDoesNotCheck(t *testing.T) {
 			assert.Contains(t, out, `"shape":"sent-pair"`)
 			assert.Contains(t, out, "not_performed: checked by capsulectl deal verify --capsule "+file)
 			assert.NotContains(t, out, "passed")
+
+			code, _, stderr := runCapsulectl(t, "verify", "--profile", p.Name, "--capsule", file)
+			assert.Equal(t, 3, code)
+			assert.Equal(t, "capsulectl: verification incomplete: a sent pair is not checked here\n", stderr)
 		})
 	}
 }

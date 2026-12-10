@@ -162,3 +162,18 @@ func TestProfileUpdateWritesTrustedCOSEKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{other}, got.TrustedCOSEKeys)
 }
+
+// The printed hint reads as typed, and the exit-3 line names the unresolved
+// key, not an original.
+func TestVerifyCapsuleUnresolvedKeyStreams(t *testing.T) {
+	c := mldsaVector(t, "mldsa65-key-unresolved")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	p, _ := profileFixture(t)
+	require.NoError(t, SaveProfile(p, false))
+	path := filepath.Join(t.TempDir(), "capsule.json")
+	require.NoError(t, os.WriteFile(path, c.Record, 0o600))
+	code, stdout, stderr := runCapsulectl(t, "verify", "--profile", "test", "--capsule", path)
+	assert.Equal(t, 3, code)
+	assert.Contains(t, stdout, "--trusted-cose-key <hex COSE_Key>")
+	assert.Equal(t, "capsulectl: verification incomplete: the signature's key was not resolved, so the signature was not checked\n", stderr)
+}
