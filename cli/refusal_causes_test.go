@@ -244,9 +244,11 @@ func TestIncompleteVerifyCapsuleNamesItsCause(t *testing.T) {
 	assert.Equal(t, 3, code)
 	assert.Equal(t, line("a required original is unavailable"), stderr)
 
-	request, err = ParseRequest([]byte(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"a","ActionType":"fyi","Operator":"o","Developer":"d","Timestamp":"2026-09-08T00:00:00Z","Effect":{"Type":"payment","Status":"dispatched","EffectAttestation":"self_attested","IrreversibilityClass":"two_way","RequestDigest":"` + strings.Repeat("ab", 32) + `"}}}`))
-	require.NoError(t, err)
-	_, err = (&Target{}).preparePublication(t.Context(), request, key)
-	require.ErrorIs(t, err, ErrPartial)
-	assert.Equal(t, ErrPartial.Error()+": a required original is unavailable", SafeError(err))
+	// publish refuses a request that commits to an original it does not carry.
+	newDisclosureProfile(t)
+	path = filepath.Join(t.TempDir(), "request.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":"a","ActionType":"fyi","Operator":"Example Operator","Developer":"d","Timestamp":"2026-09-08T00:00:00Z","Effect":{"Type":"payment","Status":"dispatched","EffectAttestation":"self_attested","IrreversibilityClass":"two_way","RequestDigest":"`+strings.Repeat("ab", 32)+`"}}}`), 0o600))
+	code, _, stderr = runCapsulectl(t, "publish", "--profile", "rep", "--request", path)
+	assert.Equal(t, 3, code)
+	assert.Equal(t, line("a required original is unavailable"), stderr)
 }
