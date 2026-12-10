@@ -604,16 +604,20 @@ func TestACardSaysSeveralReasonsApart(t *testing.T) {
 		why  []string
 		want string
 	}{
-		"one":                {w: w, why: []string{"it needs approval."}, want: "Why I'm asking: it needs approval."},
-		"one, unpunctuated":  {w: w, why: []string{"first payment"}, want: "Why I'm asking: first payment."},
-		"several":            {w: w, why: []string{"it's over your limit", "I have no record that you named desk lamp"}, want: "Why I'm asking: it's over your limit. I have no record that you named desk lamp."},
-		"already punctuated": {w: w, why: []string{"this needs approval.", "is it you?"}, want: "Why I'm asking: this needs approval. Is it you?"},
-		"ends in a stop":     {w: w, why: []string{"really!", "this needs approval."}, want: "Why I'm asking: really! This needs approval."},
-		"quoted end":         {w: w, why: []string{"they asked “is it you?”"}, want: "Why I'm asking: they asked “is it you?”"},
-		"cut short":          {w: w, why: []string{"the checker said…", "(it is new)"}, want: "Why I'm asking: the checker said… (It is new)."},
-		"quoted start":       {w: w, why: []string{"it is new", "“seller protection” is off"}, want: "Why I'm asking: it is new. “Seller protection” is off."},
-		"names keep case":    {w: w, why: []string{"it is new", "iPhone is not what you asked for", "lamp.example is very new"}, want: "Why I'm asking: it is new. iPhone is not what you asked for. lamp.example is very new."},
-		"mid-sentence pack":  {w: inline, why: []string{"it is new", "it is large"}, want: "Because it is new; it is large, I need your OK."},
+		"one":                   {w: w, why: []string{"it needs approval."}, want: "Why I'm asking: it needs approval."},
+		"one, unpunctuated":     {w: w, why: []string{"first payment"}, want: "Why I'm asking: first payment."},
+		"several":               {w: w, why: []string{"it's over your limit", "I have no record that you named desk lamp"}, want: "Why I'm asking: it's over your limit. I have no record that you named desk lamp."},
+		"already punctuated":    {w: w, why: []string{"this needs approval.", "is it you?"}, want: "Why I'm asking: this needs approval. Is it you?"},
+		"ends in a stop":        {w: w, why: []string{"really!", "this needs approval."}, want: "Why I'm asking: really! This needs approval."},
+		"quoted end":            {w: w, why: []string{"they asked “is it you?”"}, want: "Why I'm asking: they asked “is it you?”"},
+		"cut short":             {w: w, why: []string{"the checker said…", "(it is new)"}, want: "Why I'm asking: the checker said… (It is new)."},
+		"cut short in brackets": {w: w, why: []string{"it's not what you asked for (this is Funny Otter…)", "I picked size small"}, want: "Why I'm asking: it's not what you asked for (this is Funny Otter…). I picked size small."},
+		"cut short, bracketed":  {w: w, why: []string{"(the checker said…)", "it is new"}, want: "Why I'm asking: (the checker said…). It is new."},
+		"full-width brackets":   {w: w, why: []string{"不是你要的（水獭…）", "it is new"}, want: "Why I'm asking: 不是你要的（水獭…）. It is new."},
+		"quoted after bracket":  {w: w, why: []string{"they said “it (Otter…)” ", "it is new"}, want: "Why I'm asking: they said “it (Otter…)”. It is new."},
+		"quoted start":          {w: w, why: []string{"it is new", "“seller protection” is off"}, want: "Why I'm asking: it is new. “Seller protection” is off."},
+		"names keep case":       {w: w, why: []string{"it is new", "iPhone is not what you asked for", "lamp.example is very new"}, want: "Why I'm asking: it is new. iPhone is not what you asked for. lamp.example is very new."},
+		"mid-sentence pack":     {w: inline, why: []string{"it is new", "it is large"}, want: "Because it is new; it is large, I need your OK."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := slices.Clone(tc.why)
