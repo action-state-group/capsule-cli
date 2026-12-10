@@ -124,9 +124,36 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		return fail("producer_signature", "the capsule carries one of signature and key_id without the other")
 	}
 	// The signature itself is AAC's record check, which recomputes the
-	// Capsule ID from the record's own content; only trust is the CLI's.
-	if verdict, _ := envelope.VerifyRecordSignature(capsule); verdict != envelope.Authored {
+	// Capsule ID from the record's own content; only trust is the CLI's. An
+	// ML-DSA envelope is checked only under the profile's trusted COSE_Keys,
+	// never under a key the file carries.
+	candidates, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return err
+	}
+	switch verdict, _ := envelope.VerifyRecordSignatureWithKeys(capsule, candidates); verdict {
+	case envelope.Authored:
+	case envelope.Unchecked:
+		// AAC -07 Key discovery: unresolved is not an invalid signature.
+		out["producer_signature"] = "not_performed: no trusted COSE_Key matches the signature's kid " + envelopeKID(capsule) +
+			", so the signature was not checked; add the producer's key with capsulectl profile update --profile " + p.Name + " --trusted-cose-key <hex COSE_Key>"
+		out["producer_trust"] = "not_performed"
+		if outErr := Output(c, out); outErr != nil {
+			return outErr
+		}
+		return ErrPartial
+	default:
 		return fail("producer_signature", "the signature does not verify under the capsule's key_id")
+	}
+	// A signature AAC authored with ML-DSA was checked under a listed key, so
+	// its signer is trusted.
+	signer, ok := envelope.RecordSigner(capsule, candidates)
+	if !ok {
+		return fail("producer_signature", "the signature does not verify under the capsule's key_id")
+	}
+	if signer.Alg == envelope.COSEAlgorithmMLDSA65 || signer.Alg == envelope.COSEAlgorithmMLDSA87 {
+		out["producer_signature_and_trust"] = "passed"
+		return Output(c, out)
 	}
 	keyBytes, _ := hex.DecodeString(key)
 
@@ -148,6 +175,14 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		}
 	}
 	return fail("producer_signature_and_trust", "the signature verifies, but its key_id is not among the profile's trusted keys")
+}
+
+// envelopeKID is the hex of the key the capsule's envelope names, for the
+// report of a signature whose key was not resolved.
+func envelopeKID(capsule map[string]any) string {
+	signature, _ := capsule["signature"].(string)
+	data, _ := hex.DecodeString(signature)
+	return hex.EncodeToString(envelope.ProtectedKID(data))
 }
 
 // verifySentPair never checks a sent pair here: what the pair means (which
