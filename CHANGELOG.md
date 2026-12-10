@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## v0.1.11
+
+- **Changed:** requires capsule-emit `go/v0.7.0` and checkpointed-local-log `go/v0.5.0` (were pseudo-versions at `436481442c37` and `57c1bd1d26ab`), and agent-action-capsule `go` at `c37f241b9d8c` (was `go/v0.27.0`). These bumps add no capsulectl command or flag. A receipt from a non-SCRAPI witness signed with an algorithm other than EdDSA is still refused, with the message now reading "receipt alg is not accepted".
+
+### Fixed
+
+- `verify --capsule` reports a bare capsule whose ML-DSA key it cannot resolve as not checked (`producer_signature: not_performed`, exit 3), not as a signature that does not verify.
+
+### Added
+
+- A profile's `trusted_cose_keys` (`profile create`/`update --trusted-cose-key`, ML-DSA COSE_Key hex) lets `verify --capsule` check an ML-DSA signature on a bare capsule.
+
+### Fixed
+
+- "Why I'm asking" puts a full stop between two reasons when the first ends in a shortened title inside brackets ("…Otter…). I picked").
+
+### Changed
+
+- `countersign request` checks a time-marked ML-DSA record under the profile's `trusted_cose_keys`: an unlisted key's record is refused as not checked rather than as a signature that does not verify, and a listed key's record is accepted if its signature verifies and its time marker passes (capsule-cli#799).
+- The shared exit-3 text is `verification incomplete`, naming the cause where it is known (an unresolved key, an unavailable original, no trusted key, no signature, a sent pair, a verifier that could not run) instead of always naming originals (capsule-cli#801).
+
+### Fixed
+
+- `verify --capsule` fails a bare capsule whose `signature` or `key_id` is present but not a string, instead of reporting both as absent with exit 3 (capsule-cli#802).
+- JSON output no longer HTML-escapes `<` and `>`, so a command hint such as `--trusted-cose-key <hex COSE_Key>` reads as typed (capsule-cli#801).
+
+### Fixed
+
+- A `ledger` profile verifies ML-DSA records in `get` and `verify` under its `trusted_cose_keys`. A record signed by an ML-DSA key the list does not hold is still graded `failed` and reported as changed (capsule-cli#809). A ledger profile that pins only `trusted_cose_keys` now treats Ed25519 records as from an untrusted signer, where it accepted any signer before.
+- `verify --capsule` checks an ML-DSA record file (as `get --raw` writes it) under the profile's `trusted_cose_keys`. A record whose ML-DSA key is not listed is reported as not checked (`producer_signature: not_performed`, exit 3). A record file whose Capsule identity or producer envelope does not verify now fails even when the profile lists no Ed25519 `trusted_keys`, where it reported no trusted key.
+
 ## v0.1.10
 
 - **Changed:** requires capsule-viewer `go/v0.35.0` (was `go/v0.34.0`), whose page runtime is the one npm `@action-state-group/capsule-viewer` 0.35.0 publishes. The pages capsulectl builds change with it: each Not met link that counts a mock or stand-in judge's verdicts says so, a summary tile or the front notice says when verdicts are a mock or stand-in judge's, a count line with a failed or unchecked check carries no pass mark, a deal receipt's circles keep their captions whole at large root fonts and at 320 px, and a History's "About this file" carries v15's seven labels ([viewer 0.35.0](https://github.com/action-state-group/capsule-viewer/blob/go/v0.35.0/CHANGELOG.md)).
