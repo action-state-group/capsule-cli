@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 )
@@ -801,6 +803,29 @@ func NarrateWith(c *cobra.Command, build func(Wording) Narration) Narration {
 	return speakWith(p, err == nil, build)
 }
 
+// whyLine says the reasons through the pack's key. After a closing label
+// ("…: {why}.") each reason reads as its own sentence, with one full stop.
+// A pack that puts {why} anywhere else keeps them one clause, joined with "; ".
+func whyLine(w Wording, key string, why []string) string {
+	if !strings.HasSuffix(w.Entries[key], ": {why}.") {
+		return w.Line(key, V{"why": strings.Join(why, "; ")})
+	}
+	said := slices.Clone(why)
+	for i, reason := range said {
+		if i > 0 {
+			first, size := utf8.DecodeRuneInString(reason)
+			reason = string(unicode.ToUpper(first)) + reason[size:]
+		}
+		if !strings.HasSuffix(reason, ".") && !strings.HasSuffix(reason, "?") && !strings.HasSuffix(reason, "!") {
+			reason += "."
+		}
+		said[i] = reason
+	}
+	// The label's own full stop closes the last sentence.
+	text := w.Line(key, V{"why": strings.Join(said, " ")})
+	return strings.TrimSuffix(text, ".")
+}
+
 // AskText is a card as the lines the user reads: the tag, the question,
 // the facts, the terms a yes agrees to, why it is asked, what is good to
 // know and what comes next.
@@ -812,7 +837,7 @@ func AskText(w Wording, a Ask) string {
 		if key == "" {
 			key = "card.why.label"
 		}
-		lines = append(lines, w.Line(key, V{"why": strings.Join(a.Why, "; ")}))
+		lines = append(lines, whyLine(w, key, a.Why))
 	}
 	if a.GoodToKnow != "" {
 		lines = append(lines, w.Line("card.good_to_know.label", V{"text": a.GoodToKnow}))

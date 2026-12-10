@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -591,6 +592,34 @@ func TestACardRendersAsItsLines(t *testing.T) {
 		Reply: "words", Options: []AskOption{{Label: "Hold", Choice: "hold"}}})
 	assert.Equal(t, "PAUSED FOR YOU\nRaise your limit?\nWhy I'm asking: first payment.\n"+w.Entries["card.reply.words"], text)
 	assert.NotContains(t, text, "Hold")
+}
+
+// Several reasons read as several sentences; the card's own Why is untouched.
+func TestACardSaysSeveralReasonsApart(t *testing.T) {
+	w := BuiltinWording()
+	inline := Wording{Entries: map[string]string{"card.why.label": "Because {why}, I need your OK."}}
+	for name, tc := range map[string]struct {
+		w    Wording
+		key  string
+		why  []string
+		want string
+	}{
+		"one":                {w: w, why: []string{"it needs approval."}, want: "Why I'm asking: it needs approval."},
+		"one, unpunctuated":  {w: w, why: []string{"first payment"}, want: "Why I'm asking: first payment."},
+		"several":            {w: w, why: []string{"it's over your limit", "I have no record that you named desk lamp"}, want: "Why I'm asking: it's over your limit. I have no record that you named desk lamp."},
+		"already punctuated": {w: w, why: []string{"this needs approval.", "is it you?"}, want: "Why I'm asking: this needs approval. Is it you?"},
+		"ends in a stop":     {w: w, why: []string{"really!", "this needs approval."}, want: "Why I'm asking: really! This needs approval."},
+		"mid-sentence pack":  {w: inline, why: []string{"it is new", "it is large"}, want: "Because it is new; it is large, I need your OK."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := slices.Clone(tc.why)
+			assert.Equal(t, tc.want, AskText(tc.w, Ask{Why: tc.why, WhyKey: tc.key}))
+			assert.Equal(t, before, tc.why)
+		})
+	}
+	stopped := Wording{Entries: map[string]string{"card.why.label_stopped": "Why I stopped: {why}."}}
+	assert.Equal(t, "Why I stopped: your rules don't allow this. They asked for a code.",
+		AskText(stopped, Ask{Why: []string{"your rules don't allow this", "they asked for a code"}, WhyKey: "card.why.label_stopped"}))
 }
 
 // The keys are listed once, sorted, so the pack reads in order.
