@@ -4,13 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/action-state-group/capsule-cli/cli"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/action-state-group/capsule-cli/cli"
 
 	"github.com/action-state-group/capsule-viewer/go/emitter"
 	"github.com/action-state-group/capsule-viewer/go/pageruntime"
@@ -360,11 +361,11 @@ func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
 // The declaration is the page runtime's own, and the built-ins are the
 // pinned commit's files.
 func TestThePresentationRuntimeDeclarationIsTheRuntimes(t *testing.T) {
-	assert.Contains(t, string(pageruntime.IIFE), `var PRESENTATION_API_V0 = "aac.presentation-api/v0";
-  var REFERENCE_PRESENTATION_RUNTIME = Object.freeze({
-    presentationApis: Object.freeze([PRESENTATION_API_V0]),
-    runtimeVersion: "0.1.0"
-  });`)
+	// The runtime is minified, so its names are not stable: take the name the API string is bound to, then require the
+	// frozen declaration that lists that name and version.
+	api := regexp.MustCompile(`([\w$]+)="aac\.presentation-api/v0"`).FindStringSubmatch(string(pageruntime.IIFE))
+	require.NotNil(t, api, "the runtime names the presentation API")
+	assert.Contains(t, string(pageruntime.IIFE), `Object.freeze({presentationApis:Object.freeze([`+api[1]+`]),runtimeVersion:"0.1.0"})`)
 	assert.Equal(t, []string{"aac.presentation-api/v0"}, presentationRuntime.PresentationAPIs)
 	assert.Equal(t, "0.1.0", presentationRuntime.Version)
 	want := map[string]string{
