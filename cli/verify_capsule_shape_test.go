@@ -212,3 +212,32 @@ func TestVerifyCapsuleGradesAMissingSignatureOrKeyID(t *testing.T) {
 		}
 	}
 }
+
+// A signature or key_id that is present but not a string fails (exit 1),
+// whether or not the other member is there; only absent members read as absent.
+func TestVerifyCapsuleFailsANonStringSignatureOrKeyID(t *testing.T) {
+	bareCapsuleProfile(t)
+	raw, err := os.ReadFile(bareCapsuleFixture)
+	require.NoError(t, err)
+	for name, edit := range map[string]func(map[string]any){
+		"signature null":             func(c map[string]any) { c["signature"] = nil },
+		"signature number":           func(c map[string]any) { c["signature"] = 0.5 },
+		"key_id null":                func(c map[string]any) { c["key_id"] = nil },
+		"key_id number":              func(c map[string]any) { c["key_id"] = 7 },
+		"both null":                  func(c map[string]any) { c["signature"], c["key_id"] = nil, nil },
+		"wrong key_id, no signature": func(c map[string]any) { c["key_id"] = 7; delete(c, "signature") },
+		"wrong signature, no key_id": func(c map[string]any) { c["signature"] = nil; delete(c, "key_id") },
+	} {
+		var capsule map[string]any
+		require.NoError(t, json.Unmarshal(raw, &capsule))
+		edit(capsule)
+		edited, err := json.Marshal(capsule)
+		require.NoError(t, err)
+		path := filepath.Join(t.TempDir(), "capsule.json")
+		require.NoError(t, os.WriteFile(path, edited, 0o600))
+		result, err := verifyCapsuleOutput(t, path)
+		require.Error(t, err, name)
+		assert.Equal(t, 1, ExitCode(err), name)
+		assert.Contains(t, result["producer_signature"], "is not a string", name)
+	}
+}

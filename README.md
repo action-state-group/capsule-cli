@@ -826,7 +826,8 @@ or `capsule`); a file with the members of both, or of neither, is refused. A
 bare capsule gets the same checks: its `capsule_id` recomputed, its signature
 under its `key_id`, and that key held to the profile's trusted keys. It carries
 no retained originals, so its committed digests are not rehashed, and the
-output says so.
+output says so. A `signature` or `key_id` that is present but not a string fails
+(exit 1); only a capsule without the members reads as carrying no signature.
 
 An ML-DSA (COSE alg -49 or -50) signature names its key only by a thumbprint (`kid`), so
 it is checked under the COSE_Keys the profile lists in `trusted_cose_keys`

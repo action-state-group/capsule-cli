@@ -99,6 +99,16 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		return errors.New("capsule verification failed: " + why)
 	}
 
+	// A member that is present but not a string is malformed, not absent. It is
+	// graded before identity, which would refuse a number for its own reason.
+	for _, name := range []string{"signature", "key_id"} {
+		if value, present := capsule[name]; present {
+			if _, text := value.(string); !text {
+				return fail("producer_signature", name+" is not a string")
+			}
+		}
+	}
+
 	identity := aacverify.Verify(capsule, nil, nil)
 	if !identity.OK {
 		var codes []string
