@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -282,7 +284,7 @@ func OneArg(c *cobra.Command, args []string) error {
 }
 func Output(c *cobra.Command, value any) error {
 	// RawMessage preserves exact JSON numbers while promoting result fields.
-	data, err := json.Marshal(value)
+	data, err := marshalPlain(value)
 	if err != nil {
 		return err
 	}
@@ -302,7 +304,25 @@ func Output(c *cobra.Command, value any) error {
 	if _, exists := fields["voice"]; !exists && !byOutcome(c) {
 		fields["voice"] = json.RawMessage(`"silent"`)
 	}
-	return json.NewEncoder(c.OutOrStdout()).Encode(fields)
+	return encodePlain(c.OutOrStdout(), fields)
+}
+
+// encodePlain writes v as one JSON line without HTML escaping, so a command
+// hint such as `<hex COSE_Key>` reads as it must be typed. It is for output a
+// person or tool reads; signed and hashed bytes keep their own encoding.
+func encodePlain(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+// marshalPlain is encodePlain's json.Marshal.
+func marshalPlain(v any) ([]byte, error) {
+	var b bytes.Buffer
+	if err := encodePlain(&b, v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // SafeError intentionally never returns a driver/config/request error string:
@@ -594,7 +614,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 			if e = Output(c, map[string]string{"shape": capsuleShapeRecord, "producer_trust": "not_performed: no trusted key", "cll_inclusion": "not_performed", "business_truth": "not_performed"}); e != nil {
 				return e
 			}
-			return ErrPartial
+			return Hint(ErrPartial, causeNoTrustedKey)
 		}
 		checks, e := artifact.Verify(r, keys)
 		if e != nil {
@@ -608,11 +628,11 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 			return e
 		}
 		if len(missing) > 0 {
-			return ErrPartial
+			return Hint(ErrPartial, causeMissingOriginal)
 		}
 		for _, check := range checks {
 			if check.Bound && !check.Verified {
-				return ErrPartial
+				return Hint(ErrPartial, causeUnverifiedOriginal)
 			}
 		}
 		return nil
@@ -775,7 +795,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 			return e
 		}
 		if len(MissingBindings(r)) != 0 {
-			return ErrPartial
+			return Hint(ErrPartial, causeMissingOriginal)
 		}
 		use := UseCLL
 		if p.Namespace != "" {

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +20,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
+	"github.com/fxamacker/cbor/v2"
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
@@ -1630,6 +1636,136 @@ func TestCountersignRequestRefusesRedirects(t *testing.T) {
 			after, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, raw, after)
+		})
+	}
+}
+
+// resealMLDSA is resealCapsule with a deterministic ML-DSA-65 signer; it
+// returns the signer's COSE_Key in the hex a profile lists.
+func resealMLDSA(t *testing.T, capsule map[string]interface{}, seed byte) string {
+	t.Helper()
+	seedBytes := make([]byte, mldsa.PrivateKeySize)
+	seedBytes[0] = seed
+	private, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seedBytes)
+	require.NoError(t, err)
+	key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: envelope.COSEAlgorithmMLDSA65, Pub: private.PublicKey().Bytes()}
+	preimage := map[string]interface{}{}
+	for name, member := range capsule {
+		if name != "capsule_id" && name != "signature" && name != "key_id" && !canonical.LocalOnlyFields[name] {
+			preimage[name] = member
+		}
+	}
+	data, err := canonical.JCS(preimage)
+	require.NoError(t, err)
+	sum := sha256.Sum256(data)
+	mode, err := cbor.CanonicalEncOptions().EncMode()
+	require.NoError(t, err)
+	kid := cosekey.Thumbprint(key, crypto.SHA256)
+	protected, err := mode.Marshal(map[int64]interface{}{1: key.Alg, 3: envelope.ContentType, 4: kid})
+	require.NoError(t, err)
+	toSign, err := mode.Marshal([]interface{}{"Signature1", protected, []byte{}, sum[:]})
+	require.NoError(t, err)
+	signature, err := private.SignDeterministic(toSign, nil)
+	require.NoError(t, err)
+	message, err := mode.Marshal(cbor.Tag{Number: 18, Content: []interface{}{protected, map[int64]interface{}{}, sum[:], signature}})
+	require.NoError(t, err)
+	capsule["capsule_id"] = hex.EncodeToString(sum[:])
+	capsule["signature"] = hex.EncodeToString(message)
+	capsule["key_id"] = hex.EncodeToString(kid)
+	encoded, err := mode.Marshal(map[int64]interface{}{1: key.Kty, 3: key.Alg, -1: key.Pub})
+	require.NoError(t, err)
+	return hex.EncodeToString(encoded)
+}
+
+// countersign request checks a marked ML-DSA record under the profile's
+// trusted COSE_Keys: a listed key's record is sent, an unlisted key's is
+// refused as not checked, and nothing is sent or written on a refusal.
+func TestCountersignRequestCommandChecksMLDSAUnderTheProfileKeys(t *testing.T) {
+	profile, _ := profileFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var requests atomic.Int64
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		var submission countersignSubmission
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		require.NoError(t, decoder.Decode(&submission))
+		entry, _ := countersignerEntry(t, mustDigest(t, submission.Bundle), []CountersignCheck{{Name: "chain_consistency", Result: "pass"}})
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(countersignSubmissionResponse{Countersignatures: []CountersignatureEntry{entry}}))
+	}))
+	defer server.Close()
+	old := newCountersignClient
+	newCountersignClient = func() *http.Client {
+		return &http.Client{Transport: server.Client().Transport, Timeout: 5 * time.Second}
+	}
+	t.Cleanup(func() { newCountersignClient = old })
+
+	// A legacy bundle whose first record is marked and ML-DSA signed: a mixed
+	// bundle, whose other two records keep the unmarked note.
+	build := func(marker string) (map[string]interface{}, string) {
+		bundle := decodedTimeMarkerFixture(t, "legacy-record")
+		record := firstRecord(t, bundle)
+		decoder := json.NewDecoder(strings.NewReader(marker))
+		decoder.UseNumber()
+		var member interface{}
+		require.NoError(t, decoder.Decode(&member))
+		record[timeMarkerMember] = member
+		return bundle, resealMLDSA(t, record, 1)
+	}
+	_, otherKey := func() (map[string]interface{}, string) {
+		record := map[string]interface{}{}
+		return record, resealMLDSA(t, record, 2)
+	}()
+
+	cases := []struct {
+		name    string
+		marker  string
+		listed  func(own string) []string
+		alter   bool
+		refused string
+	}{
+		{name: "listed key", marker: `{"rule":1}`, listed: func(own string) []string { return []string{own} }},
+		{name: "no key", marker: `{"rule":1}`, listed: func(string) []string { return nil }, refused: "so the signature was not checked; add the producer's key with capsulectl profile update --profile " + profile.Name + " --trusted-cose-key <hex COSE_Key>"},
+		{name: "wrong key", marker: `{"rule":1}`, listed: func(string) []string { return []string{otherKey} }, refused: "repeat it for each key already listed"},
+		{name: "bad signature", marker: `{"rule":1}`, listed: func(own string) []string { return []string{own} }, alter: true, refused: "does not verify under its key_id"},
+		{name: "time marker", marker: `{"rule":1,"placement":"stated"}`, listed: func(own string) []string { return []string{own} }, refused: "was placed at a time the caller stated"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle, own := build(tc.marker)
+			if tc.alter {
+				record := firstRecord(t, bundle)
+				signature, err := hex.DecodeString(record["signature"].(string))
+				require.NoError(t, err)
+				signature[len(signature)-1] ^= 1
+				record["signature"] = hex.EncodeToString(signature)
+			}
+			p := profile
+			p.TrustedCOSEKeys = tc.listed(own)
+			require.NoError(t, SaveProfile(p, false))
+			t.Cleanup(func() { require.NoError(t, os.RemoveAll(os.Getenv("XDG_CONFIG_HOME"))) })
+			raw, err := json.Marshal(bundle)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "bundle.json")
+			require.NoError(t, os.WriteFile(path, raw, 0o600))
+			requests.Store(0)
+			out, err := invoke(t, "", "countersign", "request", "--profile", p.Name, "--service", server.URL, "--window", "30d", "--bundle", path)
+			after, readErr := os.ReadFile(path)
+			require.NoError(t, readErr)
+			if tc.refused != "" {
+				require.ErrorIs(t, err, ErrInput)
+				assert.ErrorContains(t, err, tc.refused)
+				assert.Zero(t, requests.Load(), "a refused bundle is never sent")
+				assert.Equal(t, raw, after)
+				return
+			}
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, requests.Load())
+			assert.NotEqual(t, raw, after)
+			var result map[string]interface{}
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			assert.Equal(t, "2 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", result["time_marker_note"])
 		})
 	}
 }

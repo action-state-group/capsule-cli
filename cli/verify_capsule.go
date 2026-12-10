@@ -119,7 +119,7 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		if outErr := Output(c, out); outErr != nil {
 			return outErr
 		}
-		return ErrPartial
+		return Hint(ErrPartial, causeNoSignature)
 	case hasSig != hasKey:
 		return fail("producer_signature", "the capsule carries one of signature and key_id without the other")
 	}
@@ -137,17 +137,12 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		if verdict, _ := envelope.VerifyRecordSignatureWithKeys(capsule, candidates); verdict != envelope.Unchecked {
 			return fail("producer_signature", "the signature does not verify under the capsule's key_id")
 		}
-		add := "add the producer's key with capsulectl profile update --profile " + p.Name + " --trusted-cose-key <hex COSE_Key>"
-		if len(p.TrustedCOSEKeys) > 0 {
-			add += " (the flag sets the whole list: repeat it for each key already listed)"
-		}
-		out["producer_signature"] = "not_performed: no trusted COSE_Key matches the signature's kid " + envelopeKID(capsule) +
-			", so the signature was not checked; " + add
+		out["producer_signature"] = "not_performed: " + unresolvedKeyReport(p, capsule)
 		out["producer_trust"] = "not_performed"
 		if outErr := Output(c, out); outErr != nil {
 			return outErr
 		}
-		return ErrPartial
+		return Hint(ErrPartial, causeUnresolvedKey)
 	}
 	// A signature authored with ML-DSA was checked under a listed key, so its
 	// signer is trusted.
@@ -166,7 +161,7 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		if outErr := Output(c, out); outErr != nil {
 			return outErr
 		}
-		return ErrPartial
+		return Hint(ErrPartial, causeNoTrustedKey)
 	}
 	for _, trusted := range keys {
 		if bytes.Equal(trusted, keyBytes) {
@@ -175,6 +170,17 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 		}
 	}
 	return fail("producer_signature_and_trust", "the signature verifies, but its key_id is not among the profile's trusted keys")
+}
+
+// unresolvedKeyReport says why a signature under an unresolved key was not
+// checked, and the command that adds the key.
+func unresolvedKeyReport(p Profile, capsule map[string]any) string {
+	report := "no trusted COSE_Key matches the signature's kid " + envelopeKID(capsule) +
+		", so the signature was not checked; add the producer's key with capsulectl profile update --profile " + p.Name + " --trusted-cose-key <hex COSE_Key>"
+	if len(p.TrustedCOSEKeys) > 0 {
+		report += " (the flag sets the whole list: repeat it for each key already listed)"
+	}
+	return report
 }
 
 // envelopeKID is the hex of the key the capsule's envelope names, for the

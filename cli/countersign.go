@@ -350,8 +350,8 @@ var newCountersignClient = func() *http.Client { return &http.Client{Timeout: 30
 //     (a backfill that stamps a past time the producer stated).
 //   - `placed_records` above 0: a daily Close over placed records, refused even
 //     when the placed records themselves are not in the bundle.
-func refuseCallerTimedBundle(bundle map[string]interface{}) error {
-	_, err := checkCallerTimedBundle(bundle)
+func refuseCallerTimedBundle(bundle map[string]interface{}, profile ...Profile) error {
+	_, err := checkCallerTimedBundle(bundle, profile...)
 	return err
 }
 
@@ -360,13 +360,13 @@ func refuseCallerTimedBundle(bundle map[string]interface{}) error {
 // refusals therefore examined (a records[] header object, or a disclosed
 // header or input original that is an Evidence Record header held to the
 // capsule's agent_input_digest).
-func checkCallerTimedBundle(bundle map[string]interface{}) (map[string]bool, error) {
+func checkCallerTimedBundle(bundle map[string]interface{}, profile ...Profile) (map[string]bool, error) {
 	records, _ := bundle["records"].([]interface{})
 	shown := map[string]bool{}
 	// The signed marker member comes first: it is read only from a capsule
 	// whose producer signature verifies, and it alone is visible on a
 	// withheld bundle.
-	markers, err := verifiedTimeMarkers(records)
+	markers, err := verifiedTimeMarkers(records, profile...)
 	if err != nil {
 		return nil, err
 	}
@@ -528,8 +528,18 @@ func markerCount(value interface{}) (uint64, bool) {
 // invalid, refuses the bundle before anything is signed, sent or written.
 // Trust in the signing key is not decided here; a capsule without the member
 // is not read at all, since its absence proves nothing.
-func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
+func verifiedTimeMarkers(records []interface{}, profile ...Profile) (map[string]timeMarker, error) {
 	markers := map[string]timeMarker{}
+	var p Profile
+	if len(profile) > 0 {
+		p = profile[0]
+	}
+	// An ML-DSA envelope is checked only under the profile's trusted
+	// COSE_Keys, never under a key the bundle carries.
+	candidates, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return nil, err
+	}
 	for _, raw := range records {
 		capsule, _ := raw.(map[string]interface{})
 		member, has := capsule[timeMarkerMember]
@@ -541,7 +551,12 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 		if computed, err := canonical.ComputeCapsuleID(capsule); err != nil || computed != id {
 			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but its capsule_id does not match its content, so the member cannot be trusted")
 		}
-		if verdict, _ := envelope.VerifyRecordSignature(capsule); verdict != envelope.Authored {
+		switch verdict, _ := envelope.VerifyRecordSignatureWithKeys(capsule, candidates); verdict {
+		case envelope.Authored:
+		case envelope.Unchecked:
+			// AAC -07 Key discovery: unresolved is not an invalid signature.
+			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " which cannot be trusted: " + unresolvedKeyReport(p, capsule))
+		default:
 			return nil, InputError("countersign request refuses this bundle: " + name + " carries " + timeMarkerMember + " but its producer signature does not verify under its key_id, so the member cannot be trusted")
 		}
 		marker, err := parseTimeMarker(member)
@@ -570,9 +585,9 @@ func verifiedTimeMarkers(records []interface{}) (map[string]timeMarker, error) {
 // to any header the bundle shows. A record whose header the bundle shows is
 // checked by those refusals, so it is not counted. It returns "" when every
 // record is covered.
-func timeMarkerNote(bundle map[string]interface{}) string {
+func timeMarkerNote(bundle map[string]interface{}, profile ...Profile) string {
 	records, _ := bundle["records"].([]interface{})
-	shown, err := checkCallerTimedBundle(bundle)
+	shown, err := checkCallerTimedBundle(bundle, profile...)
 	if err != nil {
 		return ""
 	}
@@ -717,8 +732,8 @@ func describeHeaderRecord(header map[string]interface{}) string {
 
 // buildCountersignSubmission signs the bundle digest with the requester's own
 // key and assembles the request body countersign request submits.
-func buildCountersignSubmission(bundle map[string]interface{}, window, requesterID string, key ed25519.PrivateKey) (countersignSubmission, string, error) {
-	if err := refuseCallerTimedBundle(bundle); err != nil {
+func buildCountersignSubmission(bundle map[string]interface{}, window, requesterID string, key ed25519.PrivateKey, profile ...Profile) (countersignSubmission, string, error) {
+	if err := refuseCallerTimedBundle(bundle, profile...); err != nil {
 		return countersignSubmission{}, "", err
 	}
 	digest, err := aacbundle.BundleDigest(bundle)
@@ -1075,7 +1090,7 @@ func countersignCommands() *cobra.Command {
 		}
 		// Before the disclosures refusal below, so a bundle that discloses a
 		// placed record names that reason, not only the disclosure.
-		if err := refuseCallerTimedBundle(bundle); err != nil {
+		if err := refuseCallerTimedBundle(bundle, profile); err != nil {
 			return err
 		}
 		if _, present := bundle["disclosures"]; present {
@@ -1086,7 +1101,7 @@ func countersignCommands() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		submission, digest, err := buildCountersignSubmission(bundle, window, profile.LogID, key)
+		submission, digest, err := buildCountersignSubmission(bundle, window, profile.LogID, key, profile)
 		if err != nil {
 			return err
 		}
@@ -1106,7 +1121,7 @@ func countersignCommands() *cobra.Command {
 			return err
 		}
 		result := map[string]any{"bundle_digest": digest, "bundle": writePath, "countersignatures_added": len(entries)}
-		if note := timeMarkerNote(bundle); note != "" {
+		if note := timeMarkerNote(bundle, profile); note != "" {
 			result["time_marker_note"] = note
 		}
 		return Output(c, result)

@@ -38,3 +38,14 @@ func TestOutputRejectsInvalidObjects(t *testing.T) {
 		assert.Empty(t, buf.String())
 	}
 }
+
+// A command hint reads as typed in the raw bytes, and a number past float64's
+// precision survives beside it.
+func TestOutputLeavesAngleBracketsUnescaped(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+	require.NoError(t, Output(cmd, map[string]any{"hint": "--trusted-cose-key <hex COSE_Key>", "sequence": uint64(9007199254740993)}))
+	assert.Contains(t, buf.String(), `"hint":"--trusted-cose-key <hex COSE_Key>"`)
+	assert.Contains(t, buf.String(), `"sequence":9007199254740993`)
+}

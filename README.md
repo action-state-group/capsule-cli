@@ -617,7 +617,7 @@ These identifiers select different layers:
 | `--namespace` | Artifact SDK logical grouping within `capsule_store_capsules` and `capsule_store_artifacts`. Records are addressed by namespace and Capsule ID. Not a database/schema or an authorization boundary. |
 | `--log-id` | CLL log within shared `cll_*` tables, not a table name. |
 | `--trusted-key` | Independently provisioned Ed25519 producer public key used to verify Capsule signatures. Not a password or a private signing key. Never trust a key merely because the artifact supplies it. |
-| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule` on a bare capsule. Ed25519 keys stay in `--trusted-key`. |
+| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule` on a bare capsule and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
 
 One store (a JSONL directory, a SQLite file or a MySQL database) can contain both
 `example-investigation` and `evaluations` namespaces in the same artifact tables. Storage
@@ -838,6 +838,10 @@ listed key matching the `kid`, the signature is not checked:
 not_performed` and exit 3. This is not a failed signature. If the record's
 `key_id` cannot be the key the `kid` names, the record fails (exit 1) instead.
 The flag sets the whole list, so repeat it for each key to keep.
+
+`countersign request` checks a record's time marker under the same listed keys:
+an ML-DSA record whose key is not listed refuses the bundle as not checked, and
+nothing is sent.
 
 `verify --profile NAME`, with none of `--capsule`, `--bundle` and `--history`,
 verifies what the profile's store holds. It reads the whole CLL in sequence

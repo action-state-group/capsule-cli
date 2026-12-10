@@ -196,3 +196,47 @@ func TestInputRefusalLeadsWithItsCause(t *testing.T) {
 	// A hint of another class keeps its class text.
 	assert.Equal(t, ErrConflict.Error()+": pass another id", SafeError(Hint(ErrConflict, "pass another id")))
 }
+
+// Each incomplete `verify --capsule` names its own cause and no other.
+func TestIncompleteVerifyCapsuleNamesItsCause(t *testing.T) {
+	line := func(cause string) string { return "capsulectl: verification incomplete: " + cause + "\n" }
+	verify := func(path string) (int, string) {
+		code, _, stderr := runCapsulectl(t, "verify", "--profile", "test", "--capsule", path)
+		return code, stderr
+	}
+
+	bareCapsuleProfile(t)
+	code, stderr := verify(bareCapsuleFixture)
+	assert.Equal(t, 3, code)
+	assert.Equal(t, line("the profile lists no trusted key, so the producer's trust was not checked"), stderr)
+
+	raw, err := os.ReadFile(bareCapsuleFixture)
+	require.NoError(t, err)
+	var capsule map[string]any
+	require.NoError(t, json.Unmarshal(raw, &capsule))
+	delete(capsule, "signature")
+	delete(capsule, "key_id")
+	unsigned, err := json.Marshal(capsule)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "unsigned.json")
+	require.NoError(t, os.WriteFile(path, unsigned, 0o600))
+	code, stderr = verify(path)
+	assert.Equal(t, 3, code)
+	assert.Equal(t, line("the capsule carries no producer signature"), stderr)
+
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	p, key := profileFixture(t)
+	require.NoError(t, SaveProfile(p, false))
+	request, err := ParseRequest(requestFixture(t))
+	require.NoError(t, err)
+	record, err := Seal(request, key)
+	require.NoError(t, err)
+	record.Artifacts = nil
+	encoded, err := json.Marshal(record)
+	require.NoError(t, err)
+	path = filepath.Join(t.TempDir(), "missing.json")
+	require.NoError(t, os.WriteFile(path, encoded, 0o600))
+	code, stderr = verify(path)
+	assert.Equal(t, 3, code)
+	assert.Equal(t, line("a required original is unavailable"), stderr)
+}
