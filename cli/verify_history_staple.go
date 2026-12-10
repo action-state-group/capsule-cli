@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -164,7 +163,27 @@ func stapleChecks(raw []byte, in stapleInput) (r FrameReport, derivations []stri
 			return r, nil, err
 		}
 		cards := len(rows)
+		// Only the checkpoint is decoded; one that does not decode fails the
+		// check and the report goes on.
+		var commitment struct {
+			Checkpoint any `json:"checkpoint"`
+		}
+		if err := json.Unmarshal(raw, &commitment); err != nil {
+			commitment.Checkpoint = nil
+		}
+		// Set here, not on the shared rows: `commitment find` makes this
+		// check as part of V3, before it judges the rows.
+		digestStatus, digestWhy := statusPass, checkpointDigestFailure(map[string]any{"checkpoint": commitment.Checkpoint})
+		if digestWhy != "" {
+			digestStatus, digestWhy = statusFail, reasonStapleDigest+": "+digestWhy
+		}
+		// The report's kind is the card derivation every stapled envelope
+		// names. Cards that differ, or do not name one, leave the default.
+		if cards > 0 && isStapleCard(rows[0].derivation) && !slices.ContainsFunc(rows, func(row cardRow) bool { return row.derivation != rows[0].derivation }) {
+			r.Kind = rows[0].derivation
+		}
 		for _, row := range rows {
+			row.set("commitment_checkpoint_digest", digestStatus, digestWhy)
 			r.Staples = append(r.Staples, row.StapleRow)
 			anchors = append(anchors, row.anchor)
 			derivations = append(derivations, row.derivation)
@@ -484,25 +503,6 @@ func commitmentChecks(raw []byte, counterparty string) cardRow {
 	return row
 }
 
-// commitmentCheckpoint is the digest of the commitment's own checkpoint
-// statement, the one its stapled card is anchored on.
-func commitmentCheckpoint(raw []byte) (string, bool) {
-	var doc struct {
-		Checkpoint struct {
-			Bytes string `json:"bytes"`
-		} `json:"checkpoint"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return "", false
-	}
-	statement, err := base64.StdEncoding.DecodeString(doc.Checkpoint.Bytes)
-	if err != nil || len(bytes.TrimSpace(statement)) == 0 {
-		return "", false
-	}
-	sum := sha256.Sum256(statement)
-	return hex.EncodeToString(sum[:]), true
-}
-
 // alsoServed reads --also-served: each file is another served copy of the
 // card, {history: "history_card/1" or "history_card/2", request, reply}.
 func alsoServed(c *cobra.Command) ([]evidencerequest.Exchange, error) {
@@ -626,7 +626,7 @@ func envelopeOf(x evidencerequest.Exchange) *evidencerequest.Envelope {
 
 // commitmentStapleRows checks every history card a commitment staples: the
 // card as a signed envelope, its stream and digest against the commitment's
-// labels, and the commitment's own signature and checkpoint. `verify
+// labels, and the commitment's own signature. `verify
 // --history` and `commitment find` read a commitment's staples through it, so
 // the two cannot disagree. An evidence-commitment/0 staples one card in
 // history_card, read as a list of one that names no stream.
@@ -682,14 +682,6 @@ func commitmentStapleRows(raw []byte, counterparty string, ckKeys []string) ([]c
 			row.set(k, v, "")
 		}
 		row.Findings = append(row.Findings, commitment.Findings...)
-		switch sum, ok := commitmentCheckpoint(raw); {
-		case !ok:
-			row.set("commitment_anchor", statusNotPresent, "")
-		case row.anchor != sum:
-			row.set("commitment_anchor", statusFail, "the commitment's checkpoint is not the card's anchor")
-		default:
-			row.set("commitment_anchor", statusPass, "")
-		}
 		rows = append(rows, row)
 	}
 	return rows, nil
@@ -765,8 +757,10 @@ func stapleOutcome(r *FrameReport) error {
 
 // StapleResult is what StapleVerdict found in a stapled card.
 type StapleResult struct {
-	// Report is the report `verify --history` prints for the staple. Its
-	// kind is history_card/1 for any commitment; Derivations names the cards.
+	// Report is the report `verify --history` prints for the staple. For a
+	// commitment its kind is history_card/1 or history_card/2 when every
+	// Report.Staples row's envelope names that one derivation, and
+	// history_card/1 otherwise; Derivations names each row's.
 	Report FrameReport
 	// Outcome is what `verify --history` exits with: nil when the staple is
 	// ACCEPTED; else ErrHistoryAnswersNoRequest when every check passed but
