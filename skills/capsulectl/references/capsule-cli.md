@@ -405,7 +405,7 @@ there and run every step below there.
    anyone. Take two more values from what the commitment says the party offers:
 
    ```sh
-   jq -c '{subjects: .answers.subjects, derivations: .answers.derivations, cards: [(.history_cards // [.history_card])[] | .derivation // (.bytes | @base64d | fromjson | .derivation)]}' COMMITMENT.json
+   jq -c '{subjects: .answers.subjects, derivations: .answers.derivations, cards: [((.history_cards // []) + [.history_card // empty])[] | .bytes | @base64d | fromjson | .derivation]}' COMMITMENT.json
    ```
 
    `SUBJECT` is `checkpoints` if `subjects` lists it, else `full_history`.

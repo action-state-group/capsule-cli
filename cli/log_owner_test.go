@@ -400,6 +400,13 @@ func TestCllVerifySendsAWindowCheckpointToTheOwner(t *testing.T) {
 			_, copied, found := strings.Cut(out, "--proof=")
 			require.True(t, found, out)
 			assert.NoFileExists(t, strings.Fields(copied)[0])
+			// It holds the proof's own bytes while the plugin runs.
+			writeLauncher(t, root, "capsulectl-ledger", firstPartyLauncher("ledger")+"for a in \"$@\"; do case \"$a\" in --proof=*) cat \"${a#--proof=}\";; esac; done\n", 0o755)
+			out, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", window)
+			require.NoError(t, err, out)
+			sent, err := os.ReadFile(window)
+			require.NoError(t, err)
+			assert.Contains(t, out, string(sent))
 
 			// In the owner's process without a backend it does not start itself.
 			previous := runningPlugin

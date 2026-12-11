@@ -596,7 +596,10 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 			mutate(fresh)
 		}
 		artifact, err := evidencerequest.EncodeJCS(fresh)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		requestSum, artifactSum := sha256.Sum256(request), sha256.Sum256(artifact)
 		env := map[string]any{
 			"profile": evidencerequest.ProfileIDv1, "request_digest": hex.EncodeToString(requestSum[:]),
@@ -606,11 +609,17 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 			"responder":       hex.EncodeToString(key.Public().(ed25519.PublicKey)), "issued_at": Clock().Format("2006-01-02T15:04:05Z"),
 		}
 		body, err := evidencerequest.EncodeJCS(env)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		env["sig"] = hex.EncodeToString(ed25519.Sign(key, body))
 		env["artifact"] = base64.RawURLEncoding.EncodeToString(artifact)
 		out, err := evidencerequest.EncodeJCS(env)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		_, _ = w.Write(out)
 	}
 }
@@ -1097,4 +1106,26 @@ func TestCardDerivationToAskIsOneTheCommitmentLists(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = cardDerivationToAsk(&commitmentDoc{doc: map[string]any{}}, chains)
 	assert.False(t, ok)
+}
+
+// A node that lists no derivation of a stapled card is not asked at all.
+func TestFindDoesNotAskForADerivationTheNodeDoesNotList(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	asked := make(chan struct{}, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked <- struct{}{} }))
+	t.Cleanup(srv.Close)
+	old := commitmentClient
+	commitmentClient = srv.Client()
+	t.Cleanup(func() { commitmentClient = old })
+	octets := resignWith(t, key, func(doc map[string]any) {
+		doc["ask"] = map[string]any{"bindings": []any{"http"}, "endpoint": srv.URL + "/evidence"}
+		doc["answers"] = map[string]any{"subjects": []any{"checkpoints"}, "derivations": []any{"history_card/2"}}
+	})
+	path := filepath.Join(t.TempDir(), "c.json")
+	require.NoError(t, os.WriteFile(path, octets, 0o600))
+	rep, err := find(t, "--file", path, "--no-pin", "--node-key", hex.EncodeToString(key.Public().(ed25519.PublicKey)))
+	require.NoError(t, err)
+	assert.Equal(t, "NOT_CHECKED: the commitment lists no derivation of a card it staples; only the stapled chains were checked", rep.Nodes[0].Live)
+	assert.Empty(t, asked)
 }

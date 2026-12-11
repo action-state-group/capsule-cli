@@ -398,8 +398,8 @@ func pluginHelp(root *cobra.Command, meta PluginMetadata) string {
 		added = append(added, "capsulectl "+meta.Name+" "+strings.Join(g.path, " ")+" "+g.name)
 	}
 	for _, command := range root.Commands() {
-		for _, flag := range strings.Fields(command.Annotations[pluginFlagsAnnotation]) {
-			added = append(added, "capsulectl "+meta.Name+" "+command.Name()+" --"+flag)
+		if flags := strings.Fields(command.Annotations[pluginFlagsAnnotation]); len(flags) > 0 {
+			added = append(added, "capsulectl "+meta.Name+" "+command.Name()+" --"+strings.Join(flags, " --"))
 		}
 	}
 	if len(added) > 0 {
