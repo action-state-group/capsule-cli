@@ -1343,8 +1343,8 @@ key is refused. `history_card/1` lists every checkpoint, so a long log outgrows
 it; `history_card/2`, whose size grows with the logarithm of the number of
 checkpoints, is the bounded form for a long log. Staple it with `--derivation history_card/2`
 on both the plugin's staple command and `commitment publish`: the commitment then
-carries the /2 card, and its `answers.derivations` and the policy's `stranger_safe` name
-`history_card/2`. `capsulectl verify --history` and `commitment find` check a staple of either,
+carries the /2 card, and its `answers.derivations` and the stranger tier of the signed
+`disclosure-pack/0` policy name `history_card/2`. `capsulectl verify --history` and `commitment find` check a staple of either,
 and for a `history_card/2` the card's checkpoint chain is agent-action-capsule's
 `CheckHistoryCard2`.
 
