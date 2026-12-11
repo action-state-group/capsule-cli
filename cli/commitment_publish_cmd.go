@@ -205,7 +205,7 @@ func commitmentPublishCommand() *cobra.Command {
 	f.StringSlice("predicate-class", []string{"performed:counterparty_half"}, "lcap.predicate_classes, <class>:<name> (repeat for each)")
 	f.Bool("human-gated", true, "Whether a person approves each answer")
 	f.String("answers-within", "PT24H", "How long an asker should wait, an ISO 8601 duration: not shorter than the node's poll interval")
-	f.String("share-deal-half", "counterparty", "The signed disclosure policy's share_deal_half: counterparty, or empty to share none")
+	f.String("share-deal-half", "counterparty", "Who the signed disclosure pack gives the deal half to: counterparty, or empty to share it with no one")
 	f.String("checkpoint-key", "", "The key the card's checkpoints are signed by, 64 lowercase hex (default: read from the card; the profile's checkpoint.signing is checked against it when you give one)")
 	f.String("mailbox-key", "", "A file holding the node's Nostr mailbox secret (`mailbox key new`, mode 600): it names ask.nostr.mailbox_key and signs the announce event")
 	f.StringArray("nostr-relay", nil, "A relay (wss:) the node reads its mailbox on and announces to (repeat for each); with --mailbox-key it becomes ask.nostr")

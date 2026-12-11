@@ -20,6 +20,7 @@ import (
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
+	"github.com/action-state-group/capsule-emit/go/store"
 	"github.com/btcsuite/btcd/btcec/v2"
 )
 
@@ -241,6 +242,38 @@ func dumped(doc map[string]any) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// disclosureMember is the disclosure policy's `policy` member, a
+// disclosure-pack/0: strangers are answered the stapled card, and a
+// counterparty the deal half when shareDealHalf says so. capsule-evidence owns
+// the mapping from these two switches (the profile's §7 table) and the refusals
+// a signer applies.
+func disclosureMember(stapled, shareDealHalf string) (map[string]any, error) {
+	switches := map[string]any{"stranger_safe": []string{stapled}}
+	if shareDealHalf != "" {
+		switches["share_deal_half"] = shareDealHalf
+	}
+	raw, err := json.Marshal(switches)
+	if err != nil {
+		return nil, err
+	}
+	reading, err := store.ReadEarlierPolicy(raw, store.EarlierDefinitions{})
+	if err != nil {
+		return nil, err
+	}
+	pack, err := reading.Pack()
+	if err != nil {
+		return nil, err
+	}
+	if err := pack.Adoptable(nil); err != nil {
+		return nil, err
+	}
+	member, err := json.Marshal(pack)
+	if err != nil {
+		return nil, err
+	}
+	return decodeObject(member)
+}
+
 // buildPublishPlan signs the commitment and its policy, then builds the
 // carrier entries; nothing is written or sent. The signed octets are checked
 // by the reader's own V2 and V3 before they are returned.
@@ -289,9 +322,9 @@ func buildPublishPlan(in publishInput) (publishPlan, error) {
 	if err != nil {
 		return publishPlan{}, err
 	}
-	policy := map[string]any{"stranger_safe": []any{cardDerivation}}
-	if in.ShareDealHalf != "" {
-		policy["share_deal_half"] = in.ShareDealHalf
+	policy, err := disclosureMember(cardDerivation, in.ShareDealHalf)
+	if err != nil {
+		return publishPlan{}, err
 	}
 	signedPolicy, err := signedWith(map[string]any{"profile": policyProfile, "key_id": keyID, "policy": policy}, in.Seed)
 	if err != nil {
