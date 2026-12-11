@@ -298,9 +298,10 @@ func TestGetCapsuleWithKeys(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The profile's Ed25519 key signed no ML-DSA record, so a bundle built around
-// one does not declare it unless the caller names a key.
-func TestMLDSABundleLeavesOutTheInferredProducerKey(t *testing.T) {
+// The declared key is the producer's countersigning key, so a bundle of
+// ML-DSA records still declares it: leaving it out would let a
+// countersignature by that key read as independent.
+func TestMLDSABundleStillDeclaresTheProducerKey(t *testing.T) {
 	p := sqliteProfile(t)
 	identity, listed := mldsaIdentity(t)
 	p.TrustedCOSEKeys = []string{listed}
@@ -314,18 +315,14 @@ func TestMLDSABundleLeavesOutTheInferredProducerKey(t *testing.T) {
 	require.NoError(t, target.Close())
 	out, err := invoke(t, "", "cll", "checkpoint", "create", "--profile", p.Name)
 	require.NoError(t, err, out)
-
-	declared := func(extra ...string) bool {
-		path := filepath.Join(t.TempDir(), "bundle.json")
-		out, err := invoke(t, "", append([]string{"bundle", "--root", pub.CapsuleID, "--out", path, "--profile", p.Name}, extra...)...)
-		require.NoError(t, err, out)
-		raw, err := os.ReadFile(path)
-		require.NoError(t, err)
-		bundle, err := DecodeBundleJSON(raw)
-		require.NoError(t, err)
-		_, ok := DeclaredProducerKey(bundle)
-		return ok
-	}
-	assert.False(t, declared())
-	assert.True(t, declared("--producer-key", p.TrustedKeys[0]))
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	out, err = invoke(t, "", "bundle", "--root", pub.CapsuleID, "--out", path, "--profile", p.Name)
+	require.NoError(t, err, out)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	bundle, err := DecodeBundleJSON(raw)
+	require.NoError(t, err)
+	declared, ok := DeclaredProducerKey(bundle)
+	require.True(t, ok)
+	assert.Equal(t, p.TrustedKeys[0], hex.EncodeToString(declared))
 }

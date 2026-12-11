@@ -304,11 +304,12 @@ func (c Checker) PublishFrozen(ctx context.Context, req Request) (Publication, e
 // plugin's own answer and names the person's answer for a release record. A
 // completion looks here first so it does not seal a second record. A record
 // that says approval_spent is not the action's record. Only a record signed
-// by Key counts, and its payload, when readable, must be the original the
-// signature commits to and name exactly these ids. A release record whose
-// payload is purged is found by the check-release marker in its signed
-// action_id alone, which names the answer but not the person's approval; any
-// other record with no readable payload is not found.
+// by the checker's own signer (Identity, and Key when set) counts, and its
+// payload, when readable, must be the original the signature commits to and
+// name exactly these ids. A release record whose payload is purged is found by
+// the check-release marker in its signed action_id alone, which names the
+// answer but not the person's approval; any other record with no readable
+// payload is not found.
 func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAnswerCapsuleID string) (id string, found bool, err error) {
 	own, ownCOSE := c.ownKeys()
 	err = checkScan(ctx, c.Log, func(rid string, rec artifact.Record, _ map[string]any) bool {

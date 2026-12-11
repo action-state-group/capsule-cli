@@ -373,3 +373,25 @@ func TestLedgerChecksAnMLDSADisclosureLine(t *testing.T) {
 	substituted := verify(identity.PublicKey()[:32], listed)
 	assert.Contains(t, findings(substituted, "failed"), ledgerWords("finding.ledger.key", nil))
 }
+
+// Once a profile pins ML-DSA keys, a disclosure line signed with an Ed25519
+// key it does not list is not accepted either.
+func TestLedgerPinnedToMLDSAKeysDoesNotTrustAnotherEd25519Disclosure(t *testing.T) {
+	line := ledgerLines(t, "mixed")[3]
+	record := artifact.Record{CapsuleID: lineField(t, line, "capsule_id"), Class: artifact.ClassEntry, Capsule: []byte(line)}
+	_, listed := mldsaIdentity(t)
+	verify := func(ed []string, cose ...string) string {
+		newLedger(t, record)
+		p, err := LoadProfile("led")
+		require.NoError(t, err)
+		p.TrustedKeys, p.TrustedCOSEKeys = ed, cose
+		require.NoError(t, SaveProfile(p, true))
+		out, _ := invoke(t, "", "verify", "--profile", "led")
+		return out
+	}
+	signer := lineField(t, line, "key_id")
+	assert.Contains(t, verify(nil, listed), ledgerWords("finding.ledger.untrusted", nil))
+	assert.NotContains(t, verify([]string{signer}, listed), ledgerWords("finding.ledger.untrusted", nil))
+	// No ML-DSA key listed: as before.
+	assert.NotContains(t, verify(nil), ledgerWords("finding.ledger.untrusted", nil))
+}

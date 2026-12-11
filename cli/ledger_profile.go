@@ -462,7 +462,7 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 		return err
 	}
 	ledgerBoundTaken()
-	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	keys, cose, err := profileTrust(p)
 	if err != nil {
 		return err
 	}
@@ -510,6 +510,9 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 			return err
 		case r.Class == artifact.ClassEntry:
 			v = gradeEntry(r.Capsule, at.CapsuleID, cose...)
+			if v.failed == "" && v.unchecked == "" && len(cose) > 0 && unlistedDisclosureSigner(r.Capsule, keys) {
+				v.unchecked = ledgerWords("finding.ledger.untrusted", nil)
+			}
 			if v.checkpoint != nil && bytes.Equal(v.checkpoint, latest) {
 				stamped = true
 			}
@@ -635,6 +638,29 @@ func gradeEntry(line []byte, id string, cose ...cosekey.Key) lineVerdict {
 		return lineVerdict{failed: ledgerWords("finding.ledger.binding", nil)}
 	}
 	return grade()
+}
+
+// unlistedDisclosureSigner reports a disclosure line signed with an Ed25519
+// key the profile does not list. An ML-DSA signature verifies only under a
+// listed key, so it needs no second look.
+func unlistedDisclosureSigner(line []byte, trusted []ed25519.PublicKey) bool {
+	record, err := aacbundle.Decode(line)
+	if err != nil || record["kind"] != "disclosure_record" {
+		return false
+	}
+	signature, _ := record["signature"].(string)
+	signed, err := hex.DecodeString(signature)
+	if err != nil {
+		return false
+	}
+	kid := aacenvelope.ProtectedKID(signed)
+	// An Ed25519 kid is the key itself, and the only kid that verifies
+	// without a candidate key.
+	id, _ := record["capsule_id"].(string)
+	if _, err := emit.VerifyEnvelope(id, signed); err != nil {
+		return false
+	}
+	return !slices.ContainsFunc(trusted, func(k ed25519.PublicKey) bool { return bytes.Equal(k, kid) })
 }
 
 // A disclosure record's id is the digest of its body without the signature.

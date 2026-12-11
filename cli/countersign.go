@@ -1077,9 +1077,6 @@ func countersignCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if producerKey, err = declarableProducerKey(c, target.Artifacts, root, cose, producerKey); err != nil {
-				return errors.Join(err, target.Close())
-			}
 			bundle, err = AssembleBundle(c.Context(), target.Artifacts, target.Log, profile.LogID, BundleOptions{Root: root, ClosureDepth: closureDepth, Payloads: "none", ProducerKey: producerKey, CandidateKeys: cose})
 			if closeErr := target.Close(); closeErr != nil {
 				err = errors.Join(err, closeErr)
