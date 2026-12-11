@@ -387,11 +387,19 @@ func TestCllVerifySendsAWindowCheckpointToTheOwner(t *testing.T) {
 			require.ErrorIs(t, err, ErrInput)
 			assert.Contains(t, SafeError(err), "needs the capsulectl-ledger plugin, which is not installed")
 
+			// "<log_id>/" names no log under it, so no plugin is asked.
+			_, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", proof(p.LogID+"/"))
+			require.ErrorIs(t, err, ErrConflict)
+
 			writeLauncher(t, root, "capsulectl-ledger", firstPartyLauncher("ledger"), 0o755)
 			out, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", window)
 			require.NoError(t, err, out)
 			assert.Contains(t, out, "ran capsulectl-ledger: cll verify")
-			assert.Contains(t, out, "--proof="+window)
+			// The plugin gets a copy of the bytes already read, removed after.
+			assert.NotContains(t, out, "--proof="+window)
+			_, copied, found := strings.Cut(out, "--proof=")
+			require.True(t, found, out)
+			assert.NoFileExists(t, strings.Fields(copied)[0])
 
 			// In the owner's process without a backend it does not start itself.
 			previous := runningPlugin

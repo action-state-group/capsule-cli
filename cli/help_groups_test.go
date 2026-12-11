@@ -271,13 +271,15 @@ func TestAPluginsHelpIsThePlugins(t *testing.T) {
 	out := runHelp(t, plugin())
 	assert.True(t, strings.HasPrefix(out, "The capsulectl deal plugin. The commands listed here are the plugin's own.\n"), out)
 	assert.Contains(t, out, "Core commands run here too; `capsulectl --help` lists them.")
-	assert.Contains(t, out, "  capsulectl cll checkpoint cadence\n  capsulectl bundle --deal\n")
+	assert.Contains(t, out, "  capsulectl deal cll checkpoint cadence\n  capsulectl deal bundle --deal\n")
 	assert.NotContains(t, out, "Seal, store and publish AAC Capsules")
 	listed := out[strings.Index(out, "Expert:"):strings.Index(out, "Flags:")]
 	assert.Contains(t, listed, "\n  offer ")
 	for _, core := range []string{"publish", "bundle", "cll", "profile", "plugin", "store"} {
 		assert.NotContains(t, listed, "\n  "+core+" ")
 	}
+	// What the help names runs as written.
+	assert.Contains(t, runHelp(t, plugin(), "cll", "checkpoint", "cadence"), "capsulectl deal cll checkpoint cadence")
 	// A core command left out of the help still runs (capsule-cli#236).
 	assert.Contains(t, runHelp(t, plugin(), "profile"), "capsulectl deal profile")
 	root := plugin()

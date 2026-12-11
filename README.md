@@ -411,10 +411,11 @@ plugin trust, profile presence, signing-key-file permissions, and (only with
 checkpoint endpoint. Under `plugins.doctors` it lists the command of each
 trusted plugin whose metadata declares a `doctor` subcommand (for example
 `capsulectl book doctor`), which checks what that plugin owns; the core runs
-none of them. `book result open`, the book plugin's command, validates and prints a Result v0
-document's aggregate/coverage statement as text (or `--format json`); the
-Result v0 schema is still DRAFT, so this is a structural check, not schema
-validation, and it stands in for the `capsule-viewer` build. `result build`
+none of them. `book result open`, the book plugin's command, validates a Result v0
+document against the Result v0 schema and prints its aggregate/coverage statement
+as text (or `--format json`). A claim that is checked against the records it cites
+is only checked against the schema there, since a file does not hold them;
+`book result build` checks it against the book. `result build`
 needs no plugin: it seals a caller-supplied Result v0 into the profile's log
 as one Capsule whose payload is the document and whose `references` cite,
 `acted_on`, every record the claims cite. It checks the document with
@@ -1083,8 +1084,12 @@ the submitter suppress service bodies, URLs and credentials.
 The latest CLL checkpoint and the statement returned by `checkpoint create`
 are available without a configured witness.
 
-`cll verify` takes JSON with `checkpoint` (base64 signed bytes), optional
-`capsule_id`, zero-based `leaf_index`, and `path` (array of base64 nodes). It verifies
+`cll verify` takes JSON with `checkpoint` (base64 signed bytes) and, to check
+inclusion, `capsule_id` with `inclusion_proof`, the structured MMR proof (`V`,
+`Kind`, `Size`, zero-based `LeafIndex`, and `Witness`, `PeaksLeft` and `PeaksRight`
+as arrays of base64 nodes). A checkpoint of a log under a plugin profile's
+`log_id`, such as a book's monthly window, is checked by that plugin, which must
+be installed. It verifies
 the profile's expected log, trusted signer, embedded consistency proof and optional
 inclusion through cll-go. It does not prove producer signatures or business truth.
 No trusted external prefix/time is inferred merely from a self-consistent checkpoint.

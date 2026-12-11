@@ -395,15 +395,15 @@ func pluginHelp(root *cobra.Command, meta PluginMetadata) string {
 	text += "\nCore commands run here too; `capsulectl --help` lists them."
 	var added []string
 	for _, g := range grafts {
-		added = append(added, "capsulectl "+strings.Join(g.path, " ")+" "+g.name)
+		added = append(added, "capsulectl "+meta.Name+" "+strings.Join(g.path, " ")+" "+g.name)
 	}
 	for _, command := range root.Commands() {
 		for _, flag := range strings.Fields(command.Annotations[pluginFlagsAnnotation]) {
-			added = append(added, "capsulectl "+command.Name()+" --"+flag)
+			added = append(added, "capsulectl "+meta.Name+" "+command.Name()+" --"+flag)
 		}
 	}
 	if len(added) > 0 {
-		text += "\n\nAdded to core commands, for a profile whose log this plugin keeps:\n  " + strings.Join(added, "\n  ")
+		text += "\n\nAdded to core commands:\n  " + strings.Join(added, "\n  ")
 	}
 	return text
 }

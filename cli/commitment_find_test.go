@@ -1024,16 +1024,16 @@ func TestAKilledRunsLockIsNotLeftBehind(t *testing.T) {
 func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	var asked []string
-	var handler http.HandlerFunc
+	asked := make(chan string, 4)
+	handler := nodeStub(t, key, nil)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Subject map[string]any `json:"subject"`
 		}
-		require.NoError(t, json.Unmarshal(body, &req))
+		assert.NoError(t, json.Unmarshal(body, &req))
 		for kind := range req.Subject {
-			asked = append(asked, kind)
+			asked <- kind
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		handler(w, r)
@@ -1042,7 +1042,6 @@ func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
 	old := commitmentClient
 	commitmentClient = srv.Client()
 	t.Cleanup(func() { commitmentClient = old })
-	handler = nodeStub(t, key, nil)
 	nodeKey := hex.EncodeToString(key.Public().(ed25519.PublicKey))
 
 	for name, tc := range map[string]struct {
@@ -1055,7 +1054,6 @@ func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
 		"no answers":              {nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			asked = nil
 			octets := resignWith(t, key, func(doc map[string]any) {
 				doc["ask"] = map[string]any{"bindings": []any{"http"}, "endpoint": srv.URL + "/evidence"}
 				if tc.subjects == nil {
@@ -1068,7 +1066,11 @@ func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, octets, 0o600))
 			rep, err := find(t, "--file", path, "--no-pin", "--node-key", nodeKey)
 			require.NoError(t, err)
-			assert.Equal(t, tc.ask, asked)
+			var got []string
+			for len(asked) > 0 {
+				got = append(got, <-asked)
+			}
+			assert.Equal(t, tc.ask, got)
 			if tc.ask == nil {
 				assert.Equal(t, "NOT_CHECKED: the commitment lists no subject a history card answers; only the stapled chains were checked", rep.Nodes[0].Live)
 			} else {
@@ -1076,4 +1078,23 @@ func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The live request names a derivation the node says it answers, not merely the
+// first card's.
+func TestCardDerivationToAskIsOneTheCommitmentLists(t *testing.T) {
+	chains := []cardChain{{Derivation: "history_card/1"}, {Derivation: "history_card/2"}}
+	doc := func(listed ...any) *commitmentDoc {
+		return &commitmentDoc{doc: map[string]any{"answers": map[string]any{"derivations": listed}}}
+	}
+	got, ok := cardDerivationToAsk(doc("history_card/2"), chains)
+	assert.True(t, ok)
+	assert.Equal(t, "history_card/2", got)
+	got, ok = cardDerivationToAsk(doc("history_card/2", "history_card/1"), chains)
+	assert.True(t, ok)
+	assert.Equal(t, "history_card/1", got)
+	_, ok = cardDerivationToAsk(doc("history_card/2"), chains[:1])
+	assert.False(t, ok)
+	_, ok = cardDerivationToAsk(&commitmentDoc{doc: map[string]any{}}, chains)
+	assert.False(t, ok)
 }
