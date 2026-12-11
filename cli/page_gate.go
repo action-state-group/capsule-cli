@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 )
 
 // A page that checks itself (`bundle --html`, `disclose --html`, a plugin's
@@ -30,6 +32,12 @@ func PageGate(value map[string]interface{}) error {
 // extensions the core does not read (see ExtensionReader), so a caller's own
 // gate judges a page as its own verb judges the file. The core's gate passes nil.
 func PageGateWith(value map[string]interface{}, newReader ExtensionReaderFactory) error {
+	return PageGateWithKeys(value, nil, newReader)
+}
+
+// PageGateWithKeys is PageGateWith with the verifier's own ML-DSA public keys
+// (see AssessBundleWithKeys).
+func PageGateWithKeys(value map[string]interface{}, keys []cosekey.Key, newReader ExtensionReaderFactory) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -37,7 +45,7 @@ func PageGateWith(value map[string]interface{}, newReader ExtensionReaderFactory
 	if value, err = DecodeBundleJSON(raw); err != nil {
 		return err
 	}
-	env := &assessEnv{newReader: newReader}
+	env := &assessEnv{keys: keys, newReader: newReader}
 	_, pageVerdict, result := bundleAssessment(value, env)
 	if env.readerError != nil {
 		return env.readerError

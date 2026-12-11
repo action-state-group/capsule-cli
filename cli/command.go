@@ -609,7 +609,15 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		return verifyRecordCapsule(c, p, r)
 	}}
 	verify.Flags().String("capsule", "", "A capsule file: an artifact.Record (as `seal --output` and `get --raw` write) or a bare Agent Action Capsule with an inline signature and key_id (as capsule-emit seals); its shape is read from its members and named in the output")
-	verify.Flags().String("bundle", "", "Evidence Bundle (evidence-bundle/v2) JSON file, or an HTML receipt page that carries one, verified offline from the file alone")
+	verify.Flags().String("bundle", "", "Evidence Bundle (evidence-bundle/v2) JSON file, or an HTML receipt page that carries one, verified offline from the file; its ML-DSA record signatures are checked only under keys you give (--trusted-cose-key, --profile)")
+	verify.Flags().StringSlice(trustedCOSEKeyFlag, nil, "With --bundle: a producer's ML-DSA public key to trust, as COSE_Key hex (repeatable); added to the trusted_cose_keys of --profile, never replacing them")
+	// A PreRunE, so a plugin that replaces RunE keeps the refusal.
+	verify.PreRunE = func(c *cobra.Command, _ []string) error {
+		if bundle, _ := c.Flags().GetString("bundle"); bundle == "" && c.Flags().Changed(trustedCOSEKeyFlag) {
+			return InputError("--trusted-cose-key goes with --bundle; for a capsule or a store, list the key in the profile")
+		}
+		return nil
+	}
 	verify.Flags().String("witness-directory", "", "With --bundle: a witness directory (witnesses.json format) naming the witnesses and keys whose receipts to check; without it no receipt is checked")
 	verify.Flags().String("history", "", "A History file: a one-file personal_history_basic/1 (the profile's §8.2 form), a served standard_history/1, standard_history/3, standard_history/4 or standard_history/5 answer {history, request, reply} (or a staple file as a plugin's staple command prints it, {derivation, staple: {request, reply}}), a stapled history_card/1 or history_card/2 (an evidence-commitment/1 or a {history: \"history_card/1\" or \"history_card/2\", request, reply} file), an inference-service-history/0, /1 or /2 file {history, definition, request, reply} (the definition is the file's and its profile must be the same revision as the file's history: compare its definition_digest with the one you hold; when the answer publishes verdict_counts, artifact_form, units, labels, period_alignment and period_floor are NOT_CHECKED rather than PASS and it is not ACCEPTED, exit 3 if nothing failed), or a personal_history_outcome/1 file {history, definition, exchanges, evidence, openings}, chosen by its own id; its envelopes and History properties are checked offline, from the file alone, with agent-action-capsule's verifier")
 	verify.Flags().StringArray("holder-key", nil, "With --history: a holder key you accept, as 64 lowercase hex characters, obtained from the holder by another channel (repeat for each); without one no History is accepted")

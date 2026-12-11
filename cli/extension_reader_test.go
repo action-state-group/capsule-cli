@@ -369,7 +369,7 @@ func (d *dirCapture) Read(ctx *ExtensionContext, kind string) (map[string]any, [
 // entry points outside their definitions passes the nil literal, so there is no
 // registration, discovery or hook that installs one.
 func TestCoreNeverPassesAReader(t *testing.T) {
-	calls := regexp.MustCompile(`\b(AssessBundle|PageGateWith|VerifyBundleFileWith)\(([^)]*)\)`)
+	calls := regexp.MustCompile(`\b(AssessBundle|AssessBundleWithKeys|PageGateWith|PageGateWithKeys|VerifyBundleFileWith)\(([^)]*)\)`)
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	checked := 0
