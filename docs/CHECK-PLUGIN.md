@@ -208,7 +208,7 @@ does, sealing with that identity and only that one. Approver keys stay Ed25519.
 
 | Method | What it must do |
 |---|---|
-| `Publish(ctx, req, key)` | Seal `req` with `key`, and only `key`, and append it. Signing with `key` only is the log's duty: the API does not read the capsule back. A log that signs with another key fails closed: `Approve` accepts only a check answer signed by a key in `Trusted` and an approval signed by a pinned approver key, and `FindActionRecord` counts only a record signed by `Key`. |
+| `Publish(ctx, req, key)` | Seal `req` with `key`, and only `key`, and append it. Signing with `key` only is the log's duty: the API does not read the capsule back. A log that signs with another key fails closed: `Approve` accepts only a check answer signed by a key in `Trusted` and an approval signed by a pinned approver key, and `FindActionRecord` counts only a record signed by the checker's own signer (`Key`, or `Identity` when set; see below). |
 | `Get(ctx, id)` | Return a capsule by the id `Publish` returned, or `artifact.ErrNotFound`. |
 | `Entries(ctx, fn)` | Call `fn` on every record of the log in order until it returns true. Skip an entry only when the log holds the id but no capsule; any other unreadable record is an error. |
 | `Claim(ctx, rec)` | Store `rec` and append its id only if it is not there yet, as one atomic insert-if-absent, and say whether this call inserted it. This is the one place the API relies on the log for atomicity, as the core's log append does: a `Claim` that is not atomic voids single use. |
