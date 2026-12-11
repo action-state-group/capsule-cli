@@ -134,7 +134,7 @@ func saveKeyProfile(t *testing.T, cose ...string) {
 	require.NoError(t, SaveProfile(p, false))
 }
 
-const oneUnchecked = "1 record signature was not checked: no trusted COSE_Key matches its key; give the producer's key with --trusted-cose-key <hex COSE_Key>"
+const oneUnchecked = "1 record signature was not checked: no key given with --trusted-cose-key or the profile matches it; give the producer's key with --trusted-cose-key <hex COSE_Key>"
 
 func TestVerifyBundleChecksMLDSARecordsUnderTheGivenKeys(t *testing.T) {
 	for name, other := range map[string]string{vector65: vector87, vector87: vector65} {
@@ -248,7 +248,7 @@ func TestVerifyBundleCountsTheUncheckedSignatures(t *testing.T) {
 	b, _ := mldsaBundle(t, vector87)
 	_, message, err := verifyBundleWith(t, writeBundle(t, composedAround(t, []interface{}{}, a, b)))
 	require.ErrorIs(t, err, ErrPartial)
-	assert.Equal(t, "2 record signatures were not checked: no trusted COSE_Key matches their keys; give the producer's key with --trusted-cose-key <hex COSE_Key>", message)
+	assert.Equal(t, "2 record signatures were not checked: no key given with --trusted-cose-key or the profile matches them; give the producer's key with --trusted-cose-key <hex COSE_Key>", message)
 	_, message, err = verifyBundleWith(t, writeBundle(t, composedAround(t, []interface{}{}, a, a)))
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, oneUnchecked, message)

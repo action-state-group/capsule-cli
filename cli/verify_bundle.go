@@ -154,9 +154,10 @@ func bundleKeys(c *cobra.Command) ([]cosekey.Key, Profile, error) {
 // uncheckedSignaturesHint says that n record signatures were not checked for
 // want of a key, and how to give it.
 func uncheckedSignaturesHint(n int, profile Profile) string {
-	hint := "1 record signature was not checked: no trusted COSE_Key matches its key"
+	given := "no key given with --" + trustedCOSEKeyFlag + " or the profile matches "
+	hint := "1 record signature was not checked: " + given + "it"
 	if n > 1 {
-		hint = fmt.Sprintf("%d record signatures were not checked: no trusted COSE_Key matches their keys", n)
+		hint = fmt.Sprintf("%d record signatures were not checked: %sthem", n, given)
 	}
 	hint += "; give the producer's key with --" + trustedCOSEKeyFlag + " <hex COSE_Key>"
 	if profile.Name == "" {

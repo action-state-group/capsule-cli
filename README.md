@@ -1023,7 +1023,8 @@ compare those keys with the producer's public key, obtained some other way.
 An ML-DSA-65 or ML-DSA-87 record is different: its `key_id` is only a thumbprint,
 so its signature is checked only under a key you give
 ([ML-DSA records in a bundle](#mldsa-records-in-a-bundle)).
-For an Ed25519 signer:
+For an Ed25519 signer (an ML-DSA
+`key_id` in that list is a thumbprint, not a key):
 
 ```bash
 jq -r '.records[].key_id, .checkpoint.key_id' bundle.json | sort -u   # here: "$public"
