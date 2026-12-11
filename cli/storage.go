@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
+	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	artifactjsonl "github.com/action-state-group/capsule-emit/go/artifact/jsonl"
 	artifactmysql "github.com/action-state-group/capsule-emit/go/artifact/mysql"
@@ -86,18 +88,24 @@ func initLog(ctx context.Context, p Profile, coordinate, logID string) error {
 	}
 }
 
+// NewArtifactStore opens p's artifact store. It trusts the Ed25519 keys given
+// and the ML-DSA keys p lists in trusted_cose_keys.
 func NewArtifactStore(p Profile, db *sql.DB, keys []ed25519.PublicKey) (ArtifactStore, error) {
+	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return nil, err
+	}
 	switch p.Type {
 	case "mysql":
-		return artifactmysql.New(db, p.Namespace, keys)
+		return artifactmysql.New(db, p.Namespace, keys, trustMLDSA(cose))
 	case "sqlite":
-		return artifactsqlite.New(db, p.Namespace, keys)
+		return artifactsqlite.New(db, p.Namespace, keys, trustMLDSA(cose))
 	case "jsonl":
 		dir, e := jsonlDir(p)
 		if e != nil {
 			return nil, e
 		}
-		return artifactjsonl.New(filepath.Join(dir, JSONLArtifactFile), p.Namespace, keys)
+		return artifactjsonl.New(filepath.Join(dir, JSONLArtifactFile), p.Namespace, keys, trustMLDSA(cose))
 	default:
 		return nil, InputError("profile type must be mysql, sqlite or jsonl")
 	}
@@ -552,11 +560,11 @@ func openTarget(ctx context.Context, p Profile, use TargetUse) (_ *Target, err e
 	if p.ReadOnly && use != UseArtifacts && use != UseCLLRead && use != UseRead {
 		return nil, ErrReadOnlyCLL
 	}
-	keys, err := ParseKeys(p.TrustedKeys)
+	keys, cose, err := profileTrust(p)
 	if err != nil {
 		return nil, err
 	}
-	if len(keys) == 0 && needsArtifacts {
+	if len(keys) == 0 && len(cose) == 0 && needsArtifacts {
 		return nil, InputError("artifact operations require producer trusted_keys")
 	}
 	db, dsn, err := connection(p)
@@ -692,6 +700,78 @@ func (t *Target) Publish(ctx context.Context, r Request, private ed25519.Private
 	if err != nil {
 		return result, err
 	}
+	return t.appendPublication(ctx, result)
+}
+
+// OwnedIdentityLog is an OwnedLog that can publish under a signing identity.
+// Target.PublishWith needs it on a plugin's log and passes the identity
+// through unchanged.
+type OwnedIdentityLog interface {
+	PublishWith(ctx context.Context, r Request, identity emit.SigningIdentity) (Publication, error)
+}
+
+// PublishWith is Publish under any signing identity, ML-DSA included. The
+// profile must trust the identity's public key. A retry of the same request
+// keeps the envelope already stored, since an ML-DSA signature differs on
+// every signing.
+func (t *Target) PublishWith(ctx context.Context, r Request, identity emit.SigningIdentity) (Publication, error) {
+	if t.Owned != nil {
+		owned, ok := t.Owned.(OwnedIdentityLog)
+		if !ok {
+			return Publication{}, InputError("this profile's log plugin cannot publish under a signing identity")
+		}
+		return owned.PublishWith(ctx, r, identity)
+	}
+	record, err := SealWith(r, identity)
+	if err != nil {
+		return Publication{}, err
+	}
+	if len(MissingBindings(record)) != 0 {
+		return Publication{}, Hint(ErrPartial, causeMissingOriginal)
+	}
+	if err = putKeepingEnvelope(ctx, t.Artifacts, record); err != nil {
+		return Publication{}, t.explainArtifacts(ctx, err)
+	}
+	return t.appendPublication(ctx, Publication{Namespace: t.Profile.Namespace, LogID: t.Profile.LogID, CapsuleID: record.CapsuleID, State: "pending"})
+}
+
+// putKeepingEnvelope puts record. When the store already holds this capsule
+// (an earlier attempt, or a concurrent one) and the two differ only in the
+// signature bytes of one signer, it puts record under the stored envelope, so
+// the store still applies its own checks. Anything else stays a conflict.
+func putKeepingEnvelope(ctx context.Context, store ArtifactStore, record artifact.Record) error {
+	conflict := store.Put(ctx, record)
+	if !errors.Is(conflict, artifact.ErrConflict) {
+		return conflict
+	}
+	stored, err := store.Get(ctx, record.CapsuleID)
+	if err != nil {
+		return errors.Join(conflict, err)
+	}
+	if !bytes.Equal(envelope.ProtectedKID(stored.ProducerEnvelope), envelope.ProtectedKID(record.ProducerEnvelope)) {
+		return conflict
+	}
+	record.ProducerEnvelope = stored.ProducerEnvelope
+	prepared, err := artifact.Prepare(record)
+	if err != nil {
+		return err
+	}
+	want, err := stored.StorageChecksum()
+	if err != nil {
+		return err
+	}
+	got, err := prepared.StorageChecksum()
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return conflict
+	}
+	return store.Put(ctx, record)
+}
+
+// appendPublication appends a stored record's id to a plain profile's log.
+func (t *Target) appendPublication(ctx context.Context, result Publication) (Publication, error) {
 	entry, err := appendRecord(ctx, t.Log, result.CapsuleID)
 	if err != nil {
 		return result, err

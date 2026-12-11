@@ -766,11 +766,11 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		if e != nil {
 			return e
 		}
-		keys, e := ParseKeys(p.TrustedKeys)
+		keys, cose, e := profileTrust(p)
 		if e != nil {
 			return e
 		}
-		if _, e = artifact.Verify(r, keys); e != nil {
+		if _, e = artifact.Verify(r, keys, trustMLDSA(cose)); e != nil {
 			return e
 		}
 		if len(MissingBindings(r)) != 0 {

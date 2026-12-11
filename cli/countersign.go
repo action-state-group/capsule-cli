@@ -1069,11 +1069,15 @@ func countersignCommands() *cobra.Command {
 				// request refuses.
 				return Hint(ErrPluginLogProfile, "build the bundle elsewhere and pass --bundle")
 			}
+			_, cose, err := profileTrust(profile)
+			if err != nil {
+				return err
+			}
 			target, err := OpenTarget(c.Context(), profile, UsePublication)
 			if err != nil {
 				return err
 			}
-			bundle, err = AssembleBundle(c.Context(), target.Artifacts, target.Log, profile.LogID, BundleOptions{Root: root, ClosureDepth: closureDepth, Payloads: "none", ProducerKey: producerKey})
+			bundle, err = AssembleBundle(c.Context(), target.Artifacts, target.Log, profile.LogID, BundleOptions{Root: root, ClosureDepth: closureDepth, Payloads: "none", ProducerKey: producerKey, CandidateKeys: cose})
 			if closeErr := target.Close(); closeErr != nil {
 				err = errors.Join(err, closeErr)
 			}

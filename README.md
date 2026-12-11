@@ -617,7 +617,7 @@ These identifiers select different layers:
 | `--namespace` | Artifact SDK logical grouping within `capsule_store_capsules` and `capsule_store_artifacts`. Records are addressed by namespace and Capsule ID. Not a database/schema or an authorization boundary. |
 | `--log-id` | CLL log within shared `cll_*` tables, not a table name. |
 | `--trusted-key` | Independently provisioned Ed25519 producer public key used to verify Capsule signatures. Not a password or a private signing key. Never trust a key merely because the artifact supplies it. |
-| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule` and `verify --bundle` (which also takes the flag itself), by `get` and `verify` on a `ledger` profile, and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
+| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures. The artifact store trusts these keys beside the `--trusted-key` ones, so a record signed with a listed key is written and read (`publish`, `get`, `cll append`, `verify --profile`, bundle building). Also used by `verify --capsule` and `verify --bundle` (which also takes the flag itself), by `get` and `verify` on a `ledger` profile, and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
 
 One store (a JSONL directory, a SQLite file or a MySQL database) can contain both
 `example-investigation` and `evaluations` namespaces in the same artifact tables. Storage

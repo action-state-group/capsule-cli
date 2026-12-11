@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
@@ -69,6 +71,16 @@ type CheckLog interface {
 	Claim(ctx context.Context, rec artifact.Record) (claimID string, inserted bool, err error)
 }
 
+// algorithmEdDSA is COSE's EdDSA algorithm identifier (RFC 9053).
+const algorithmEdDSA = -8
+
+// CheckIdentityLog is a CheckLog that can publish under a signing identity,
+// which a Checker with an Identity needs. PublishWith seals r with identity,
+// and only identity, and otherwise does what CheckLog.Publish does.
+type CheckIdentityLog interface {
+	PublishWith(ctx context.Context, r Request, identity emit.SigningIdentity) (Publication, error)
+}
+
 // Checker runs a pinned check plugin and seals its capsules into Log.
 type Checker struct {
 	Log CheckLog
@@ -76,6 +88,13 @@ type Checker struct {
 	Key ed25519.PrivateKey
 	// Trusted are the keys a check answer of this log must verify against.
 	Trusted []ed25519.PublicKey
+	// Identity, when set, signs every capsule the checker seals instead of
+	// Key, and Log must be a CheckIdentityLog. It is never an approver. A Key
+	// also set still counts as the checker's own when it looks for records it
+	// sealed earlier.
+	Identity *emit.SigningIdentity
+	// TrustedCOSE are the ML-DSA keys a check answer may also verify against.
+	TrustedCOSE []cosekey.Key
 	// Pin is the profile's rules_checker pin: the plugin and its approver_keys.
 	Pin       ProfileRulesChecker
 	Operator  string
@@ -211,10 +230,42 @@ func (c Checker) SealAnswer(ctx context.Context, actionDigest string, out CheckO
 	return pub.CapsuleID, nil
 }
 
-// publish seals req through the log. The log signs with c.Key, and only c.Key:
-// that is its documented duty, not checked here.
+// publish seals req through the log. The log signs with c.Identity when set,
+// else c.Key, and only that: it is the log's documented duty, not checked
+// here.
 func (c Checker) publish(ctx context.Context, req Request) (Publication, error) {
-	return c.Log.Publish(ctx, req, c.Key)
+	if c.Identity == nil {
+		return c.Log.Publish(ctx, req, c.Key)
+	}
+	log, err := c.identityLog()
+	if err != nil {
+		return Publication{}, err
+	}
+	return log.PublishWith(ctx, req, *c.Identity)
+}
+
+// identityLog is the log as one that publishes under c.Identity.
+func (c Checker) identityLog() (CheckIdentityLog, error) {
+	log, ok := c.Log.(CheckIdentityLog)
+	if !ok {
+		return nil, InputError("the checker has a signing identity, but its log cannot publish under one")
+	}
+	return log, nil
+}
+
+// ownKeys are the public keys of what the checker signs with.
+func (c Checker) ownKeys() (ed []ed25519.PublicKey, cose []cosekey.Key) {
+	if c.Identity == nil || len(c.Key) != 0 {
+		ed = append(ed, c.Key.Public().(ed25519.PublicKey))
+	}
+	if c.Identity != nil {
+		if c.Identity.Algorithm() == algorithmEdDSA {
+			ed = append(ed, ed25519.PublicKey(c.Identity.PublicKey()))
+		} else {
+			cose = append(cose, cosekey.Key{Pub: c.Identity.PublicKey()})
+		}
+	}
+	return ed, cose
 }
 
 // ActionRecordRequest builds the action record's seal request without
@@ -259,9 +310,9 @@ func (c Checker) PublishFrozen(ctx context.Context, req Request) (Publication, e
 // action_id alone, which names the answer but not the person's approval; any
 // other record with no readable payload is not found.
 func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAnswerCapsuleID string) (id string, found bool, err error) {
-	own := []ed25519.PublicKey{c.Key.Public().(ed25519.PublicKey)}
+	own, ownCOSE := c.ownKeys()
 	err = checkScan(ctx, c.Log, func(rid string, rec artifact.Record, _ map[string]any) bool {
-		m, verr := verifiedPayload(rec, own)
+		m, verr := verifiedPayload(rec, own, ownCOSE...)
 		if verr == nil {
 			human, _ := m["human_answer_capsule_id"].(string)
 			if m["kind"] != checkRecordKind || m["check"] != "answered" || m["answer_capsule_id"] != answerCapsuleID || human != humanAnswerCapsuleID {
@@ -275,7 +326,7 @@ func (c Checker) FindActionRecord(ctx context.Context, answerCapsuleID, humanAns
 		}
 		// No verified payload: a purged release record still carries the
 		// marker in its signed capsule.
-		if _, verr := artifact.Verify(rec, own); verr != nil {
+		if _, verr := artifact.Verify(rec, own, trustMLDSA(ownCOSE)); verr != nil {
 			return false
 		}
 		capsule, derr := emit.DecodePayload(rec.Capsule)
@@ -303,6 +354,13 @@ func (c Checker) Approve(ctx context.Context, approval artifact.Record, actionDi
 	if err != nil {
 		return res, err
 	}
+	// A log that cannot publish the action record is refused before the
+	// approval is spent.
+	if c.Identity != nil {
+		if _, err = c.identityLog(); err != nil {
+			return res, err
+		}
+	}
 	m, err := verifiedPayload(approval, keys)
 	if err != nil {
 		return res, InputError(fmt.Sprintf("the approval is not a verified answer of a pinned approver key: %v", err))
@@ -318,7 +376,7 @@ func (c Checker) Approve(ctx context.Context, approval artifact.Record, actionDi
 	if err != nil {
 		return res, InputError("this profile's log holds no check answer for the approval")
 	}
-	am, err := verifiedPayload(answerRec, c.Trusted)
+	am, err := verifiedPayload(answerRec, c.Trusted, c.TrustedCOSE...)
 	if err != nil {
 		return res, InputError(fmt.Sprintf("the check answer the approval answers does not verify: %v", err))
 	}
@@ -357,8 +415,11 @@ func (c Checker) approverKeys() ([]ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = checkNoOwnKey(keys, c.Key); err != nil {
-		return nil, err
+	own, _ := c.ownKeys()
+	for _, key := range keys {
+		if slices.ContainsFunc(own, func(o ed25519.PublicKey) bool { return o.Equal(key) }) {
+			return nil, ErrAgentKeyApprover
+		}
 	}
 	if len(keys) == 0 {
 		return nil, InputError("no approver_keys are pinned for this profile's check plugin, so no human answer can be accepted")
@@ -400,11 +461,15 @@ func (c Checker) claimRecord(answer artifact.Record) (artifact.Record, error) {
 		return artifact.Record{}, InputError("the check answer carries no readable timestamp")
 	}
 	body, _ := json.Marshal(map[string]any{"kind": checkClaimKind, "answer_capsule_id": answer.CapsuleID})
-	return Seal(Request{
+	req := Request{
 		Version: "capsule-seal-request/v1",
 		Capsule: emit.Input{ActionID: "check-claim:" + answer.CapsuleID, ActionType: emit.ActionTypeFYI, Operator: "capsulectl", Developer: "capsulectl", Timestamp: at},
 		Payload: body,
-	}, c.Key)
+	}
+	if c.Identity != nil {
+		return SealWith(req, *c.Identity)
+	}
+	return Seal(req, c.Key)
 }
 
 // checkScan calls fn with the payload of every record of the log that carries
@@ -457,6 +522,10 @@ type targetCheckLog struct{ t *Target }
 
 func (l targetCheckLog) Publish(ctx context.Context, r Request, key ed25519.PrivateKey) (Publication, error) {
 	return l.t.Publish(ctx, r, key)
+}
+
+func (l targetCheckLog) PublishWith(ctx context.Context, r Request, identity emit.SigningIdentity) (Publication, error) {
+	return l.t.PublishWith(ctx, r, identity)
 }
 
 func (l targetCheckLog) Get(ctx context.Context, id string) (artifact.Record, error) {
