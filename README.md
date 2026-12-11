@@ -341,7 +341,7 @@ capsulectl get --profile NAME --capsule-id ID [--raw] [--output FILE.json]
 capsulectl verify --profile NAME --capsule ARTIFACT.json|CAPSULE.json
 capsulectl verify --bundle RECEIPT.html   # an HTML page that embeds a bundle
 capsulectl verify --profile NAME   # no file flag: verify the profile's store
-capsulectl verify --bundle BUNDLE.json [--witness-directory WITNESSES.json]
+capsulectl verify --bundle BUNDLE.json [--witness-directory WITNESSES.json] [--trusted-cose-key HEX]... [--profile NAME]
 capsulectl verify --history HISTORY.json [--holder-key HEX]...
 capsulectl commitment find --directory URL|--a2a-card URL|--nostr-relay WSS_URL --node-id HEX|--file COMMITMENT.json [--node-key HEX]
 capsulectl commitment publish --profile NAME --staple STAPLE.json --community acme-loop --binding acme/respond --out DIR [--yes --to ard|a2a|nostr ...]
@@ -617,7 +617,7 @@ These identifiers select different layers:
 | `--namespace` | Artifact SDK logical grouping within `capsule_store_capsules` and `capsule_store_artifacts`. Records are addressed by namespace and Capsule ID. Not a database/schema or an authorization boundary. |
 | `--log-id` | CLL log within shared `cll_*` tables, not a table name. |
 | `--trusted-key` | Independently provisioned Ed25519 producer public key used to verify Capsule signatures. Not a password or a private signing key. Never trust a key merely because the artifact supplies it. |
-| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule`, by `get` and `verify` on a `ledger` profile, and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
+| `--trusted-cose-key` | An ML-DSA producer public key as a hex COSE_Key (repeatable), in `trusted_cose_keys`: a key list this verifier configures, used by `verify --capsule` and `verify --bundle` (which also takes the flag itself), by `get` and `verify` on a `ledger` profile, and by `countersign request` on a time-marked record. Ed25519 keys stay in `--trusted-key`. |
 
 One store (a JSONL directory, a SQLite file or a MySQL database) can contain both
 `example-investigation` and `evaluations` namespaces in the same artifact tables. Storage
@@ -1019,7 +1019,12 @@ A record or payload changed after sealing makes it `INVALID` (exit 1). `INCOMPLE
 **What VALID rests on.** It means the signatures verify under the keys the bundle
 itself carries: each record's `key_id`, and the key in the checkpoint's signed
 statement. It does not mean they are keys you already trust. To trust the signer,
-compare those keys with the producer's public key, obtained some other way:
+compare those keys with the producer's public key, obtained some other way.
+An ML-DSA-65 or ML-DSA-87 record is different: its `key_id` is only a thumbprint,
+so its signature is checked only under a key you give
+([ML-DSA records in a bundle](#mldsa-records-in-a-bundle)).
+For an Ed25519 signer (an ML-DSA
+`key_id` in that list is a thumbprint, not a key):
 
 ```bash
 jq -r '.records[].key_id, .checkpoint.key_id' bundle.json | sort -u   # here: "$public"
@@ -1085,8 +1090,9 @@ inclusion through cll-go. It does not prove producer signatures or business trut
 No trusted external prefix/time is inferred merely from a self-consistent checkpoint.
 
 `verify --bundle BUNDLE.json` checks an Evidence Bundle (`evidence-bundle/v2`,
-draft-mih-zhang-agent-disclosure-bundle-01) offline, from the file alone. No
-profile and no network are used. It checks:
+draft-mih-zhang-agent-disclosure-bundle-01) offline. It needs no network, and
+no profile or key unless a record is signed with ML-DSA
+([ML-DSA records in a bundle](#mldsa-records-in-a-bundle)). It checks:
 
 - every record's identity;
 - every record's producer signature (`signature`: the hex producer envelope;
@@ -1114,6 +1120,24 @@ and does not gate; any other extension, and any countersignature, is listed as c
   unsigned record, declared-missing citations);
 - 1: a claim failed (an edited record, a signature that does not verify, a
   checkpoint field that differs from its signature).
+
+<a id="mldsa-records-in-a-bundle"></a>
+**ML-DSA records in a bundle.** A record signed with ML-DSA-65 or ML-DSA-87 is checked only under the public
+keys you give, never under a key the bundle carries. Put the producer's public
+key, a COSE_Key in hex, in `PRODUCER_COSE_KEY_HEX`:
+
+```bash
+capsulectl verify --bundle BUNDLE.json --trusted-cose-key "$PRODUCER_COSE_KEY_HEX"
+capsulectl verify --bundle BUNDLE.json --profile NAME   # the profile's trusted_cose_keys
+```
+
+`--trusted-cose-key` repeats, and on `verify` it adds to the profile's
+`trusted_cose_keys` (on `profile update` the same flag sets the whole list).
+With `--profile` only the profile file is read; no store is opened. The keys
+cover the bundle's composed members too. A record whose key you did not give is
+not checked: if nothing else failed, the verdict is `INCOMPLETE` (exit 3) and
+the error says how many signatures were not checked. A signature that fails
+under its key is `INVALID` (exit 1).
 
 **An extension this verifier does not read.** An extension kind that `verify --bundle`
 does not interpret, such as a plugin's profile for its own records, is covered

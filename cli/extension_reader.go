@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	"github.com/action-state-group/agent-action-capsule/go/witness"
 )
 
@@ -76,12 +78,45 @@ var coreReadKinds = []string{aacbundle.ParentLogWitnessKind}
 var coreOwnedKinds = []string{aacbundle.ParentLogWitnessKind, aacbundle.ComposedKind}
 
 // assessEnv carries what one assessment needs through composed members: the
-// witness directory, the optional reader factory, and the reader bugs found
-// (a refused entry), which AssessBundle returns as its error.
+// witness directory, the verifier's own ML-DSA keys, the optional reader
+// factory, and what the assessment found beside its report: the records whose
+// signature no key resolved, and the reader bugs (a refused entry), which
+// AssessBundle returns as its error.
 type assessEnv struct {
 	directory   *witness.Directory
+	keys        []cosekey.Key
 	newReader   ExtensionReaderFactory
 	readerError error
+	unchecked   map[[2]string]bool
+}
+
+// options are the AAC verifier options of this assessment. The only ML-DSA
+// keys it trusts are the caller's, never one a bundle carries.
+func (e *assessEnv) options() aacbundle.Options {
+	options := bundleOptions
+	if e != nil {
+		options.CandidateKeys = e.keys
+	}
+	return options
+}
+
+// noteUnchecked records the signatures of a bundle's records that AAC could
+// not check for want of a key. Composed members may carry one record twice,
+// counted once, or one capsule under two signatures, counted as two.
+func (e *assessEnv) noteUnchecked(value map[string]interface{}, states map[string]string) {
+	records, _ := value["records"].([]interface{})
+	for _, raw := range records {
+		record, _ := raw.(map[string]interface{})
+		id, _ := record["capsule_id"].(string)
+		if states[id] != envelope.Unchecked {
+			continue
+		}
+		if e.unchecked == nil {
+			e.unchecked = map[[2]string]bool{}
+		}
+		signature, _ := record["signature"].(string)
+		e.unchecked[[2]string{id, signature}] = true
+	}
 }
 
 func (e *assessEnv) reader() (reader ExtensionReader) {
@@ -120,7 +155,16 @@ func (e *assessEnv) fail(format string, args ...any) {
 // own assessment. A non-nil error is a reader bug (an entry for a kind the core
 // reads, a read without an entry): the other results must not be used.
 func AssessBundle(value map[string]interface{}, directory *witness.Directory, newReader ExtensionReaderFactory) (verdict, pageVerdict string, report map[string]any, err error) {
-	env := &assessEnv{directory: directory, newReader: newReader}
+	return AssessBundleWithKeys(value, directory, nil, newReader)
+}
+
+// AssessBundleWithKeys is AssessBundle with the verifier's own ML-DSA public
+// keys (see ParseCOSEKeys), for the bundle's records and those of its composed
+// members. A record signed with ML-DSA whose key is not among them is not
+// checked. With no keys and a nil factory the verdict and report are
+// BundleVerdict's.
+func AssessBundleWithKeys(value map[string]interface{}, directory *witness.Directory, keys []cosekey.Key, newReader ExtensionReaderFactory) (verdict, pageVerdict string, report map[string]any, err error) {
+	env := &assessEnv{directory: directory, keys: keys, newReader: newReader}
 	verdict, pageVerdict, report = bundleAssessment(value, env)
 	return verdict, pageVerdict, report, env.readerError
 }

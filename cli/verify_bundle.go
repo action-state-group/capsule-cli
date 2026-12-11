@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/action-state-group/agent-action-capsule/go/disclosure"
 	"github.com/action-state-group/agent-action-capsule/go/witness"
 	"github.com/spf13/cobra"
@@ -63,8 +64,8 @@ func claim(result aacbundle.ClaimResult) claimOutput {
 // when the bundle carries checkpoint.cose), disclosures, a composed/v1
 // extension (bundle -01 §7.2, with each member bundle assessed as its own
 // Evidence Bundle), and which other extensions and countersignatures were
-// carried but not verified here. No profile, no
-// network. Exit 0 when every claim passes, 3 (ErrPartial) when nothing failed
+// carried but not verified here. No network, and
+// no profile unless one is named for its ML-DSA keys. Exit 0 when every claim passes, 3 (ErrPartial) when nothing failed
 // but something is not shown, 1 (ErrBundleInvalid) when a claim failed.
 func verifyBundleFile(c *cobra.Command, path string) error {
 	return VerifyBundleFileWith(c, path, nil)
@@ -73,7 +74,8 @@ func verifyBundleFile(c *cobra.Command, path string) error {
 // VerifyBundleFileWith is verifyBundleFile with an optional factory of readers
 // for the extensions the core does not read (see ExtensionReader): a caller's
 // own verb reuses the page-file extraction, the exit codes and the report.
-// The core's verb passes nil.
+// The core's verb passes nil. The ML-DSA keys are c's --trusted-cose-key
+// values and the trusted_cose_keys of the profile c selects, added together.
 func VerifyBundleFileWith(c *cobra.Command, path string, newReader ExtensionReaderFactory) error {
 	var directory *witness.Directory
 	if directoryPath, _ := c.Flags().GetString("witness-directory"); directoryPath != "" {
@@ -82,6 +84,10 @@ func VerifyBundleFileWith(c *cobra.Command, path string, newReader ExtensionRead
 			return err
 		}
 		directory = &rows
+	}
+	keys, profile, err := bundleKeys(c)
+	if err != nil {
+		return err
 	}
 	raw, err := ReadBundleInput(path)
 	if err != nil {
@@ -101,9 +107,10 @@ func VerifyBundleFileWith(c *cobra.Command, path string, newReader ExtensionRead
 	if value["bundle_kind"] != "evidence-bundle/v2" || value["bundle_version"] != "2" {
 		return InputError("--bundle is not an evidence-bundle/v2 file (bundle_kind \"evidence-bundle/v2\", bundle_version \"2\")")
 	}
-	verdict, pageVerdict, report, err := AssessBundle(value, directory, newReader)
-	if err != nil {
-		return err
+	env := &assessEnv{directory: directory, keys: keys, newReader: newReader}
+	verdict, pageVerdict, report := bundleAssessment(value, env)
+	if env.readerError != nil {
+		return env.readerError
 	}
 	if err := Output(c, report); err != nil {
 		return err
@@ -111,8 +118,59 @@ func VerifyBundleFileWith(c *cobra.Command, path string, newReader ExtensionRead
 	if verdict == "INCOMPLETE" && pageVerdict == "VALID" {
 		return errServedRefusalsOnly{}
 	}
+	if verdict == "INCOMPLETE" && len(env.unchecked) > 0 {
+		return Hint(ErrPartial, uncheckedSignaturesHint(len(env.unchecked), profile))
+	}
 	return verdictError(verdict)
 }
+
+// bundleKeys are the ML-DSA public keys the command line gives for a bundle:
+// the --trusted-cose-key values and the trusted_cose_keys of the profile it
+// selects, when it selects one. Only the profile file is read: no store is
+// opened and its log's owner is not asked for. The profile returned is the
+// zero value when none is selected.
+func bundleKeys(c *cobra.Command) ([]cosekey.Key, Profile, error) {
+	var values []string
+	if c.Flags().Lookup(trustedCOSEKeyFlag) != nil {
+		given, err := c.Flags().GetStringSlice(trustedCOSEKeyFlag)
+		if err != nil {
+			return nil, Profile{}, err
+		}
+		values = given
+	}
+	var profile Profile
+	if name, _ := c.Flags().GetString("profile"); name != "" || inheritedProfile() != "" {
+		selected, err := selectedProfile(c)
+		if err != nil {
+			return nil, Profile{}, err
+		}
+		profile = selected
+		values = append(values, profile.TrustedCOSEKeys...)
+	}
+	keys, err := ParseCOSEKeys(values)
+	return keys, profile, err
+}
+
+// uncheckedSignaturesHint says that n record signatures were not checked for
+// want of a key, and how to give it.
+func uncheckedSignaturesHint(n int, profile Profile) string {
+	given := "no key given with --" + trustedCOSEKeyFlag + " or the profile matches "
+	hint := "1 record signature was not checked: " + given + "it"
+	if n > 1 {
+		hint = fmt.Sprintf("%d record signatures were not checked: %sthem", n, given)
+	}
+	hint += "; give the producer's key with --" + trustedCOSEKeyFlag + " <hex COSE_Key>"
+	if profile.Name == "" {
+		return hint
+	}
+	hint += ", or add it to the profile with capsulectl profile update --profile " + profile.Name + " --" + trustedCOSEKeyFlag + " <hex COSE_Key>"
+	if len(profile.TrustedCOSEKeys) > 0 {
+		hint += " (there the flag sets the whole list: repeat it for each key already listed)"
+	}
+	return hint
+}
+
+const trustedCOSEKeyFlag = "trusted-cose-key"
 
 // errServedRefusalsOnly is ErrPartial for a bundle that is INCOMPLETE only
 // because composed/v1 refusal members are served answers (pageVerdict VALID,
@@ -156,7 +214,7 @@ func BundleVerdict(value map[string]interface{}, directory *witness.Directory) (
 // served refusals of the top-level composed block only: a composed member's
 // own bundle is assessed for its verdict alone.
 func bundleAssessment(value map[string]interface{}, env *assessEnv) (verdict, pageVerdict string, report map[string]any) {
-	result := aacbundle.VerifyBundleWithOptions(value, bundleOptions)
+	result := aacbundle.VerifyBundleWithOptions(value, env.options())
 	report, verdict, pageVerdict = assessBundle(value, result, env)
 	return verdict, pageVerdict, report
 }
@@ -169,7 +227,8 @@ const (
 	CheckedAgainstDraft  = "draft-mih-zhang-agent-disclosure-bundle-01"
 )
 
-// bundleOptions are the AAC verifier options verify --bundle uses.
+// bundleOptions are the AAC verifier options verify --bundle uses, before the
+// caller's keys (assessEnv.options).
 var bundleOptions = aacbundle.Options{RefusalSignature: verifyRefusalSignature, ResponseSignature: verifyResponseSignature}
 
 // withSelection takes a producer-selected bundle's interval coverage and
@@ -193,7 +252,7 @@ func withSelection(value map[string]interface{}, result aacbundle.VerificationRe
 // something not shown makes it INCOMPLETE.
 func assessBundle(value map[string]interface{}, result aacbundle.VerificationResult, env *assessEnv) (map[string]any, string, string) {
 	directory := env.directory
-	strict := aacbundle.VerifyStrict(value, aacbundle.StrictOptions{Options: bundleOptions, WitnessDirectory: directory})
+	strict := aacbundle.VerifyStrict(value, aacbundle.StrictOptions{Options: env.options(), WitnessDirectory: directory})
 	result = withSelection(value, result, strict)
 	records := map[string]string{}
 	ids := make([]string, 0, len(result.CapsuleResults))
@@ -242,6 +301,7 @@ func assessBundle(value map[string]interface{}, result aacbundle.VerificationRes
 	}
 
 	signatures, signatureStates := signaturesClaim(strict)
+	env.noteUnchecked(value, signatureStates)
 	signedCheckpoint, statement := CheckpointClaim(value)
 	witnesses, witnessReceipts := witnessClaim(value, statement, directory)
 	categoryCoverage, coverageClaim := categoryCoverageClaim(strict)
