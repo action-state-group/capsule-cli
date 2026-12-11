@@ -406,7 +406,7 @@ func finishInstall(r *os.Root, root, staged string, allowMismatch bool) (pluginI
 	}
 	// The rename is the commit point: from here the destination has changed.
 	if err := syncPluginDir(r); err != nil {
-		return result, Hint(errInstalledNotDurable, fmt.Sprintf("capsulectl-%s %s was installed at %s (replacing %s; checks: %s; version: %s), but its directory could not be synced (%v)", name, FirstNonEmpty(result.Version, "unversioned"), result.Path, FirstNonEmpty(result.ReplacedVersion, "nothing"), strings.Join(result.Checks, ", "), result.VersionCheck, err))
+		return result, Hint(errInstalledNotDurable, fmt.Sprintf("capsulectl-%s %s was installed at %s (replacing %s; checks: %s; version: %s), but its directory could not be synced (%v); run the install again to confirm it", name, FirstNonEmpty(result.Version, "unversioned"), result.Path, FirstNonEmpty(result.ReplacedVersion, "nothing"), strings.Join(result.Checks, ", "), result.VersionCheck, err))
 	}
 	return result, nil
 }

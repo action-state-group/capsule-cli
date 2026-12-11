@@ -1116,7 +1116,8 @@ These are the only values today, and the set is closed; a new value is a new rel
 The posted revision of the draft is -03. `verify --bundle` does not yet meet it: it
 reports an empty-history Bundle (-03 §3.1) as `INVALID`
 ([agent-action-capsule#925](https://github.com/action-state-group/agent-action-capsule/issues/925)),
-so it still names -01.
+so it still names -01. `composed/v1` (below) is already checked as -03 §8.2
+describes, apart from an empty-history member.
 Each member bundle of a `composed/v1` block carries the same `checked_against`.
 
 It prints each claim's status and the bundle digest. A `composed/v1` extension is verified

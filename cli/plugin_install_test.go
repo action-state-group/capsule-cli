@@ -934,6 +934,7 @@ func TestPluginInstallReportsAnUnsyncedCommit(t *testing.T) {
 	_, err := invoke(t, "", "plugin", "install", launcherFile(t, "acme", "1", ""))
 	require.ErrorIs(t, err, errPluginDurability)
 	assert.True(t, strings.HasPrefix(SafeError(err), "installed, durability not confirmed: capsulectl-acme 1 was installed at "), SafeError(err))
+	assert.Contains(t, SafeError(err), "run the install again to confirm it")
 	assert.Equal(t, 3, ExitCode(err), "not the status of an install that did not happen")
 	_, statErr := os.Stat(filepath.Join(root, "capsulectl-acme"))
 	assert.NoError(t, statErr, "the rename committed")
