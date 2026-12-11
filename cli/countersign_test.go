@@ -626,7 +626,7 @@ func TestASavedLiveCountersignerListResolvesItsKey(t *testing.T) {
 	dir, err := fetchCountersignerDirectory(t.Context(), nil, path)
 	require.NoError(t, err)
 	require.Len(t, dir.Countersigners, 1)
-	row, found := resolveSigner(dir, strings.ToUpper("26305f8760045f56ed4e8833ba502410cd6a2bdacfb52382c070140cbfa2f4fd"))
+	row, found := resolveSigner(dir, "26305f8760045f56ed4e8833ba502410cd6a2bdacfb52382c070140cbfa2f4fd")
 	require.True(t, found)
 	assert.Equal(t, "Action State Group", row.Name)
 	_, found = resolveSigner(dir, strings.Repeat("ab", 32))
@@ -752,7 +752,7 @@ print(json.dumps({
 // vector capsule-anchor generates and commits
 // (packages/tests/countersign/vectors/countersign-v1.json). The two copies
 // must stay byte-identical: regenerate there, copy here, update this pin.
-const countersignVectorSHA256 = "d057691c3e20f92b815dc47780493f83b594424d8cfb9db13f3782049b3155fb"
+const countersignVectorSHA256 = "8d4ccf3850325267c07bae3f82882185694a719ca822093ac129da11cccc0ca2"
 
 type countersignVector struct {
 	SignerPublicKeyHex   string                 `json:"signer_public_key_hex"`
@@ -1780,4 +1780,70 @@ func TestCountersignRequestCommandChecksMLDSAUnderTheProfileKeys(t *testing.T) {
 			assert.Equal(t, "2 of 3 records carry no time marker and show no record header; this command did not check how they were timed.", result["time_marker_note"])
 		})
 	}
+}
+
+func TestResolveSignerFollowsAACsReading(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	row := func(name, id string) countersignerDirectoryRow {
+		return countersignerDirectoryRow{Name: name, KeyIDs: []string{id}}
+	}
+	for name, tc := range map[string]struct {
+		rows []countersignerDirectoryRow
+		want string
+	}{
+		"one name":                   {[]countersignerDirectoryRow{row("Alice", key)}, "Alice"},
+		"the same name twice":        {[]countersignerDirectoryRow{row("Alice", key), row("Alice", key)}, "Alice"},
+		"two names":                  {[]countersignerDirectoryRow{row("Alice", key), row("Bob", key)}, ""},
+		"two names, then the first":  {[]countersignerDirectoryRow{row("Alice", key), row("Bob", key), row("Alice", key)}, ""},
+		"an upper-case key id":       {[]countersignerDirectoryRow{row("Alice", strings.ToUpper(key))}, ""},
+		"a row without a name":       {[]countersignerDirectoryRow{row("", key)}, ""},
+		"a nameless row beside one":  {[]countersignerDirectoryRow{row("", key), row("Alice", key)}, "Alice"},
+		"a name that lists no match": {[]countersignerDirectoryRow{row("Alice", strings.Repeat("cd", 32))}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := resolveSigner(countersignerDirectory{Countersigners: tc.rows}, key)
+			assert.Equal(t, tc.want != "", ok)
+			assert.Equal(t, tc.want, got.Name)
+		})
+	}
+}
+
+func TestCountersignVerifyAKeyUnderTwoNamesIsUnresolved(t *testing.T) {
+	bundle, profile, _ := withheldBundleFixture(t)
+	digest, err := aacbundle.BundleDigest(bundle)
+	require.NoError(t, err)
+	entry, _ := countersignerEntry(t, digest, []CountersignCheck{{Name: "key_hygiene", Result: "pass"}})
+	require.NoError(t, AttachCountersignatures(bundle, []CountersignatureEntry{entry}))
+	directory := countersignerDirectory{Countersigners: []countersignerDirectoryRow{
+		{Name: "Alice", KeyIDs: []string{entry.Signer.KeyID}},
+		{Name: "Bob", KeyIDs: []string{entry.Signer.KeyID}},
+	}}
+	dirServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		require.NoError(t, json.NewEncoder(w).Encode(directory))
+	}))
+	defer dirServer.Close()
+	client := &http.Client{Transport: dirServer.Client().Transport, Timeout: 5 * time.Second}
+	trusted, err := ParseKeys(profile.TrustedKeys)
+	require.NoError(t, err)
+	_, reports, summary, err := VerifyCountersignatures(t.Context(), client, dirServer.URL, bundle, trusted)
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, "unresolved_signer", reports[0].State)
+	assert.Equal(t, "unresolved_signer", summary)
+	assert.Empty(t, reports[0].SignerName)
+}
+
+// The refusal names what a person can look for in the bundle (capsule-cli#652).
+func TestCountersignRequestNamesTheDisclosuresMember(t *testing.T) {
+	bundle, profile, _ := withheldBundleFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	require.NoError(t, SaveProfile(profile, false))
+	bundle["disclosures"] = map[string]interface{}{}
+	raw, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+	_, err = invoke(t, "", "countersign", "request", "--profile", profile.Name, "--service", "https://countersign.invalid/", "--window", "30d", "--bundle", path)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, "countersign request refuses a bundle carrying disclosures; submit a bundle with no disclosures member", SafeError(err))
 }

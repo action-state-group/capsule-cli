@@ -20,7 +20,8 @@ one that already printed a report (such as `contract validate`) and a plugin's
 command that ran do not. Exit codes: 0 success; 1 operational failure or a
 failing verdict (an invalid document or bundle, a breaking contract diff, a
 command that `record action` ran and that failed); 2 input; 3 partial
-verification; 4 publication pending; 5 conflict; 6 alarm; 7 paused for the user;
+verification, or a `plugin install` that put the plugin in place but could not
+confirm it is durable; 4 publication pending; 5 conflict; 6 alarm; 7 paused for the user;
 8 refused by the check. If `record action` ran the command but could not seal
 its record, it exits 4: save the request printed on stderr to a file and, on
 the person's yes, finish
@@ -401,10 +402,19 @@ there and run every step below there.
    a `nonce` you have not used before, and a `deadline`: a UTC time still
    ahead, after which you stop waiting (replace `DEADLINE`, for example
    `2027-01-02T12:00:00Z`). This asks for the party's history card, which a party answers to
-   anyone:
+   anyone. Take two more values from what the commitment says the party offers:
+
+   ```sh
+   jq -c '{subjects: .answers.subjects, derivations: .answers.derivations, cards: [.history_cards[].derivation]}' COMMITMENT.json
+   ```
+
+   `SUBJECT` is `checkpoints` if `subjects` lists it, else `full_history`.
+   `DERIVATION` is one named in `cards` that `derivations` also lists. If
+   there is no such subject or derivation, there is no card to ask for: stop
+   and tell the person.
 
    ```
-   {"coverage":{"min_freshness":1},"deadline":"DEADLINE","derivation":"history_card/1","nonce":"FRESH_NONCE","subject":{"checkpoints":null}}
+   {"coverage":{"min_freshness":1},"deadline":"DEADLINE","derivation":"DERIVATION","nonce":"FRESH_NONCE","subject":{"SUBJECT":null}}
    ```
 
 3. Send it, after "Before you send" above. For a relay on a private network,
@@ -444,7 +454,7 @@ there and run every step below there.
 
    ```sh
    jq -n --rawfile q request.json --rawfile r answer.json \
-     '{history:"history_card/1",request:{media_type:"application/json",octets_text:$q},reply:{media_type:"application/json",octets_text:$r}}' > history.json
+     '{history:($q|fromjson|.derivation),request:{media_type:"application/json",octets_text:$q},reply:{media_type:"application/json",octets_text:$r}}' > history.json
    capsulectl verify --history history.json --counterparty-key NODE_KEY --checkpoint-key CHECKPOINT_KEY
    ```
 

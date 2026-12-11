@@ -42,8 +42,8 @@ func VerifyCheckpoint(p Profile, raw []byte) (checkpoint.Record, error) {
 		return r, e
 	}
 	if r.LogID != p.LogID && !backendOwnsLogID(p, r.LogID) {
-		if p.HasPluginLog() {
-			return r, fmt.Errorf("%w: checkpoint log id %q is neither the profile's log_id %q nor a log under it (\"%s/<suffix>\") that the profile's backend plugin declares", ErrConflict, r.LogID, p.LogID, p.LogID)
+		if p.HasPluginLog() || p.HasOwnedStore() {
+			return r, Hint(ErrConflict, fmt.Sprintf("checkpoint log id %q is neither the profile's log_id %q nor a log under it (\"%s/<suffix>\") that the profile's backend plugin declares", r.LogID, p.LogID, p.LogID))
 		}
 		return r, ErrConflict
 	}
@@ -734,6 +734,14 @@ func addCheckpointCommands(logs *cobra.Command) {
 		var proof Proof
 		if e = DecodeJSONAs("--proof "+path, raw, &proof); e != nil {
 			return e
+		}
+		// Only the plugin that owns the profile can say whether a log under
+		// its log_id, such as a month's window, is the profile's
+		// (capsule-cli#709). The profile's own log verifies here without it.
+		if parsed, e := checkpoint.ParseRecord(proof.Checkpoint); e == nil && (p.HasPluginLog() || p.HasOwnedStore()) && strings.HasPrefix(parsed.LogID, p.LogID+"/") {
+			if done, e := runInLogOwner(c, p, nil); done {
+				return e
+			}
 		}
 		r, e := VerifyCheckpoint(p, proof.Checkpoint)
 		if e != nil {

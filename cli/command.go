@@ -405,7 +405,7 @@ func ExitCode(err error) int {
 		return exit.Code
 	case errors.Is(err, ErrInput):
 		return 2
-	case errors.Is(err, ErrPartial):
+	case errors.Is(err, ErrPartial), errors.Is(err, errInstalledNotDurable):
 		return 3
 	case errors.Is(err, ErrPending):
 		return 4
@@ -819,7 +819,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}
 	replaceCommands(root, extra)
 	applyGrafts(root)
-	if hideCoreInHelp {
+	if pluginTree.building {
 		own := map[string]bool{}
 		for _, c := range extra {
 			own[c.Name()] = true
@@ -830,17 +830,19 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 				c.Hidden, hidden[c.Name()] = true, true
 			}
 		}
-		// A hidden core command runs only on a line the core forwarded for a
-		// page (pageLineEnv): the plugin's public commands are its own.
-		root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
-			top := c
-			for top.HasParent() && top.Parent().HasParent() {
-				top = top.Parent()
+		if pluginTree.ownOnly {
+			// A hidden core command runs only on a line the core forwarded for
+			// a page (pageLineEnv): the plugin's public commands are its own.
+			root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+				top := c
+				for top.HasParent() && top.Parent().HasParent() {
+					top = top.Parent()
+				}
+				if hidden[top.Name()] && !(os.Getenv(pageLineEnv) != "" && pageLineCommands[top.Name()]) {
+					return InputError(fmt.Sprintf("%s is not a command of %s; run `%s --help` for its commands", top.Name(), root.DisplayName(), root.DisplayName()))
+				}
+				return nil
 			}
-			if hidden[top.Name()] && !(os.Getenv(pageLineEnv) != "" && pageLineCommands[top.Name()]) {
-				return InputError(fmt.Sprintf("%s is not a command of %s; run `%s --help` for its commands", top.Name(), root.DisplayName(), root.DisplayName()))
-			}
-			return nil
 		}
 	}
 	root.SetHelpCommand(&cobra.Command{Use: "help [command]", Short: "Help about any command", RunE: func(c *cobra.Command, args []string) error {

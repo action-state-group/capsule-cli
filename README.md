@@ -411,7 +411,7 @@ plugin trust, profile presence, signing-key-file permissions, and (only with
 checkpoint endpoint. Under `plugins.doctors` it lists the command of each
 trusted plugin whose metadata declares a `doctor` subcommand (for example
 `capsulectl book doctor`), which checks what that plugin owns; the core runs
-none of them. `result open` validates and prints a Result v0
+none of them. `book result open`, the book plugin's command, validates and prints a Result v0
 document's aggregate/coverage statement as text (or `--format json`); the
 Result v0 schema is still DRAFT, so this is a structural check, not schema
 validation, and it stands in for the `capsule-viewer` build. `result build`
@@ -1550,7 +1550,7 @@ with `--out`; `permalink` prints a URL; `contract validate`, `contract diff`,
 `discover` and `map` print text by default; and a plugin's command prints
 whatever the plugin prints.
 Diagnostics never expose raw driver/config/service errors. Exit codes: 0 success,
-1 operational failure or a failing verdict (an invalid document or bundle, a breaking contract diff, a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification, 4 durable delivery pending (also a `record action` command that ran but whose record is not sealed yet; do not run it again),
+1 operational failure or a failing verdict (an invalid document or bundle, a breaking contract diff, a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification (also a `plugin install` that put the plugin in place but could not confirm it is durable), 4 durable delivery pending (also a `record action` command that ran but whose record is not sealed yet; do not run it again),
 5 frozen input/target conflict, 6 alarm (a monitor such as `deal canary watch`), 7 paused for the user (a step that needs the user's approval first), 8 refused by the check
 (`record action` ran nothing). A plugin's command that exits on its own keeps the
 plugin's exit status; one that is killed or cannot start exits 1. Inspect the exit code, not only a result object.

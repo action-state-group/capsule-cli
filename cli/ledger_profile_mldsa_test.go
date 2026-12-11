@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
@@ -374,24 +375,66 @@ func TestLedgerChecksAnMLDSADisclosureLine(t *testing.T) {
 	assert.Contains(t, findings(substituted, "failed"), ledgerWords("finding.ledger.key", nil))
 }
 
-// Once a profile pins ML-DSA keys, a disclosure line signed with an Ed25519
-// key it does not list is not accepted either.
-func TestLedgerPinnedToMLDSAKeysDoesNotTrustAnotherEd25519Disclosure(t *testing.T) {
-	line := ledgerLines(t, "mixed")[3]
-	record := artifact.Record{CapsuleID: lineField(t, line, "capsule_id"), Class: artifact.ClassEntry, Capsule: []byte(line)}
-	_, listed := mldsaIdentity(t)
-	verify := func(ed []string, cose ...string) string {
-		newLedger(t, record)
-		p, err := LoadProfile("led")
-		require.NoError(t, err)
-		p.TrustedKeys, p.TrustedCOSEKeys = ed, cose
-		require.NoError(t, SaveProfile(p, true))
-		out, _ := invoke(t, "", "verify", "--profile", "led")
-		return out
+// Once a profile pins any key, a disclosure line signed by a key it does not
+// list is not checked; with no pins an Ed25519 line passes as before
+// (capsule-cli#816).
+func TestLedgerHoldsDisclosureSignersToThePins(t *testing.T) {
+	edLine := ledgerLines(t, "mixed")[3]
+	edRecord := artifact.Record{CapsuleID: lineField(t, edLine, "capsule_id"), Class: artifact.ClassEntry, Capsule: []byte(edLine)}
+	edListed := lineField(t, edLine, "key_id")
+	edOtherPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	edOther := hex.EncodeToString(edOtherPublic)
+
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	identity, err := emit.NewMLDSA65SigningIdentity(key)
+	require.NoError(t, err)
+	pqRecord := mldsaDisclosure(t, key, identity.KeyID(), identity.KeyID())
+	pqListed := coseKey(t, "mldsa65", hex.EncodeToString(identity.PublicKey()))
+	_, pqOther := mldsaIdentity(t)
+
+	untrusted := ledgerWords("finding.ledger.untrusted", nil)
+	unverified := ledgerWords("finding.ledger.signature", nil)
+	for name, tc := range map[string]struct {
+		record   artifact.Record
+		ed, cose []string
+		want     string // the not-checked finding, "" when the line passes
+	}{
+		"ed pins, listed":               {edRecord, []string{edListed}, nil, ""},
+		"ed pins, unlisted":             {edRecord, []string{edOther}, nil, untrusted},
+		"ed pins, unlisted ML-DSA":      {pqRecord, []string{edOther}, nil, unverified},
+		"ML-DSA pins, listed":           {pqRecord, nil, []string{pqListed}, ""},
+		"ML-DSA pins, unlisted":         {pqRecord, nil, []string{pqOther}, unverified},
+		"ML-DSA pins, unlisted Ed25519": {edRecord, nil, []string{pqOther}, untrusted},
+		"both, listed Ed25519":          {edRecord, []string{edListed}, []string{pqListed}, ""},
+		"both, unlisted Ed25519":        {edRecord, []string{edOther}, []string{pqListed}, untrusted},
+		"both, listed ML-DSA":           {pqRecord, []string{edListed}, []string{pqListed}, ""},
+		"both, unlisted ML-DSA":         {pqRecord, []string{edListed}, []string{pqOther}, unverified},
+		"no pins, Ed25519":              {edRecord, nil, nil, ""},
+		"no pins, ML-DSA":               {pqRecord, nil, nil, unverified},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newLedger(t, tc.record)
+			p, err := LoadProfile("led")
+			require.NoError(t, err)
+			p.TrustedKeys, p.TrustedCOSEKeys = tc.ed, tc.cose
+			require.NoError(t, SaveProfile(p, true))
+			out, _ := invoke(t, "", "verify", "--profile", "led")
+			var report map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out[:strings.LastIndex(out, "}")+1]), &report), out)
+			unchecked, err := json.Marshal(report["could_not_check"])
+			require.NoError(t, err)
+			failed, err := json.Marshal(report["failed"])
+			require.NoError(t, err)
+			for _, finding := range []string{untrusted, unverified} {
+				if finding == tc.want {
+					assert.Contains(t, string(unchecked), finding)
+				} else {
+					assert.NotContains(t, string(unchecked), finding)
+				}
+				assert.NotContains(t, string(failed), finding)
+			}
+		})
 	}
-	signer := lineField(t, line, "key_id")
-	assert.Contains(t, verify(nil, listed), ledgerWords("finding.ledger.untrusted", nil))
-	assert.NotContains(t, verify([]string{signer}, listed), ledgerWords("finding.ledger.untrusted", nil))
-	// No ML-DSA key listed: as before.
-	assert.NotContains(t, verify(nil), ledgerWords("finding.ledger.untrusted", nil))
 }

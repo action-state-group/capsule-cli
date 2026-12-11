@@ -510,7 +510,7 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 			return err
 		case r.Class == artifact.ClassEntry:
 			v = gradeEntry(r.Capsule, at.CapsuleID, cose...)
-			if v.failed == "" && v.unchecked == "" && len(cose) > 0 && unlistedDisclosureSigner(r.Capsule, keys) {
+			if v.failed == "" && v.unchecked == "" && len(keys)+len(cose) > 0 && unlistedDisclosureSigner(r.Capsule, keys) {
 				v.unchecked = ledgerWords("finding.ledger.untrusted", nil)
 			}
 			if v.checkpoint != nil && bytes.Equal(v.checkpoint, latest) {

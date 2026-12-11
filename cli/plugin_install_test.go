@@ -933,11 +933,14 @@ func TestPluginInstallReportsAnUnsyncedCommit(t *testing.T) {
 	t.Cleanup(func() { syncPluginDir = old })
 	_, err := invoke(t, "", "plugin", "install", launcherFile(t, "acme", "1", ""))
 	require.ErrorIs(t, err, errPluginDurability)
-	assert.Contains(t, SafeError(err), "was installed at")
-	assert.Equal(t, 1, ExitCode(err))
+	assert.True(t, strings.HasPrefix(SafeError(err), "installed, durability not confirmed: capsulectl-acme 1 was installed at "), SafeError(err))
+	assert.Equal(t, 3, ExitCode(err), "not the status of an install that did not happen")
 	_, statErr := os.Stat(filepath.Join(root, "capsulectl-acme"))
 	assert.NoError(t, statErr, "the rename committed")
 	noLeftovers(t, root)
+
+	// A removal that cannot be synced keeps its own status.
+	assert.Equal(t, 1, ExitCode(Hint(errPluginDurability, "removed")))
 }
 
 // Install works on the canonical root it checked: repointing a symlinked

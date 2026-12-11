@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -563,8 +564,7 @@ func TestDeriveWitnessLabel(t *testing.T) {
 }
 
 // nodeStub answers a POSTed history_card/1 request the way a node does: the
-// Goose card (its real checkpoints) as a fresh answer to the checkpoints
-// subject, in an envelope bound to the request and signed by key.
+// Goose card (its real checkpoints) as a fresh answer to the subject asked, in an envelope bound to the request and signed by key.
 func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]any)) http.HandlerFunc {
 	t.Helper()
 	var doc struct {
@@ -581,6 +581,7 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 	return func(w http.ResponseWriter, r *http.Request) {
 		request, _ := io.ReadAll(r.Body)
 		var req struct {
+			Subject  map[string]any `json:"subject"`
 			Coverage struct {
 				MinFreshness uint64 `json:"min_freshness"`
 			} `json:"coverage"`
@@ -590,7 +591,7 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 		for k, v := range card {
 			fresh[k] = v
 		}
-		fresh["subject"] = map[string]any{"checkpoints": nil}
+		fresh["subject"] = req.Subject
 		if mutate != nil {
 			mutate(fresh)
 		}
@@ -599,7 +600,7 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 		requestSum, artifactSum := sha256.Sum256(request), sha256.Sum256(artifact)
 		env := map[string]any{
 			"profile": evidencerequest.ProfileIDv1, "request_digest": hex.EncodeToString(requestSum[:]),
-			"subject": map[string]any{"checkpoints": nil}, "derivation": "history_card/1",
+			"subject": req.Subject, "derivation": "history_card/1",
 			"anchor":          map[string]any{"digest": fresh["anchor"], "freshness": req.Coverage.MinFreshness},
 			"artifact_digest": hex.EncodeToString(artifactSum[:]),
 			"responder":       hex.EncodeToString(key.Public().(ed25519.PublicKey)), "issued_at": Clock().Format("2006-01-02T15:04:05Z"),
@@ -1016,4 +1017,63 @@ func TestAKilledRunsLockIsNotLeftBehind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Less(t, time.Since(start), time.Second)
 	second.release()
+}
+
+// The live request asks a subject the commitment lists, checkpoints first; a
+// commitment that lists none a card answers is not asked (capsule-cli#818).
+func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	var asked []string
+	var handler http.HandlerFunc
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Subject map[string]any `json:"subject"`
+		}
+		require.NoError(t, json.Unmarshal(body, &req))
+		for kind := range req.Subject {
+			asked = append(asked, kind)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	old := commitmentClient
+	commitmentClient = srv.Client()
+	t.Cleanup(func() { commitmentClient = old })
+	handler = nodeStub(t, key, nil)
+	nodeKey := hex.EncodeToString(key.Public().(ed25519.PublicKey))
+
+	for name, tc := range map[string]struct {
+		subjects []any // nil: the commitment has no answers member
+		ask      []string
+	}{
+		"only full_history":       {[]any{"full_history"}, []string{"full_history"}},
+		"both, checkpoints first": {[]any{"full_history", "checkpoints"}, []string{"checkpoints"}},
+		"only record":             {[]any{"record"}, nil},
+		"no answers":              {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked = nil
+			octets := resignWith(t, key, func(doc map[string]any) {
+				doc["ask"] = map[string]any{"bindings": []any{"http"}, "endpoint": srv.URL + "/evidence"}
+				if tc.subjects == nil {
+					delete(doc, "answers")
+				} else {
+					doc["answers"] = map[string]any{"subjects": tc.subjects, "derivations": []any{"history_card/1"}}
+				}
+			})
+			path := filepath.Join(t.TempDir(), "c.json")
+			require.NoError(t, os.WriteFile(path, octets, 0o600))
+			rep, err := find(t, "--file", path, "--no-pin", "--node-key", nodeKey)
+			require.NoError(t, err)
+			assert.Equal(t, tc.ask, asked)
+			if tc.ask == nil {
+				assert.Equal(t, "NOT_CHECKED: the commitment lists no subject a history card answers; only the stapled chains were checked", rep.Nodes[0].Live)
+			} else {
+				assert.True(t, strings.HasPrefix(rep.Nodes[0].Live, "PASS"), rep.Nodes[0].Live)
+			}
+		})
+	}
 }

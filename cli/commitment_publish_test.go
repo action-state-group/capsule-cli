@@ -339,6 +339,7 @@ func TestPublishRefusesInputsTheLoopCheckerRefuses(t *testing.T) {
 		"a predicate class that is not <class>:<name>": {"--predicate-class", "performed"},
 		"an endpoint that is a number":                 {"--endpoint", "12345"},
 		"a subject that is a number":                   {"--subject", "2026"},
+		"no subject the stapled card is asked over":    {"--subject", "record"},
 		"a checkpoint key that is not the card's":      {"--checkpoint-key", strings.Repeat("ab", 32)},
 		"a relay IPv6 literal not in compressed form":  {"--mailbox-key", f.mailboxKey(t), "--nostr-relay", "wss://[0:0:0:0:0:0:0:1]"},
 		"a relay on the default port":                  {"--mailbox-key", f.mailboxKey(t), "--nostr-relay", "wss://relay.example:443"},
@@ -494,6 +495,22 @@ func TestPublishRefusesAStapleLabelledForAnotherCard(t *testing.T) {
 			assert.Contains(t, err.Error(), "labelled")
 			_, statErr := os.Stat(filepath.Join(f.dir, "out"))
 			assert.True(t, os.IsNotExist(statErr), "nothing is written")
+		})
+	}
+}
+
+// The stapled card is asked over checkpoints or full_history, so publish needs
+// one of them listed, and the refusal names both (capsule-cli#818).
+func TestPublishNeedsASubjectTheCardIsAskedOver(t *testing.T) {
+	f := newPublishFixture(t)
+	_, err := f.publish(t, "--subject", "record")
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, "--subject must include checkpoints or full_history: the stapled history card is asked over one of them", SafeError(err))
+	for _, subject := range []string{"checkpoints", "full_history"} {
+		t.Run(subject, func(t *testing.T) {
+			g := newPublishFixture(t)
+			out, err := g.publish(t, "--subject", "record", "--subject", subject)
+			require.NoError(t, err, out)
 		})
 	}
 }

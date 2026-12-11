@@ -125,7 +125,16 @@ func errLogNeedsPlugin(p Profile) error {
 // write, list or bundle a profile's log call it first, before they read any
 // input or open anything.
 func delegateLog(c *cobra.Command, p Profile, args []string) (bool, error) {
-	if !p.HasPluginLog() || backendFor(p) != nil {
+	if !p.HasPluginLog() {
+		return false, nil
+	}
+	return runInLogOwner(c, p, args)
+}
+
+// runInLogOwner runs c's command line in the plugin that owns p, unless this
+// process has its backend, and reports whether it did.
+func runInLogOwner(c *cobra.Command, p Profile, args []string) (bool, error) {
+	if backendFor(p) != nil {
 		return false, nil
 	}
 	if p.LogOwner() == runningPlugin {
@@ -326,16 +335,16 @@ type PluginMetadata struct {
 	// Presentations are the modules the plugin ships beside its launcher
 	// (plugin_presentations.go); none for most plugins.
 	Presentations []PluginPresentation
-	// OwnCommandsOnly lists only the plugin's own commands in its help: the
-	// embedded core commands still run (a plugin that renders what a core
-	// command writes needs them) but are hidden, so `capsulectl <name> --help`
-	// is not the core's.
+	// OwnCommandsOnly also refuses the embedded core commands, so the
+	// plugin's public commands are its own; only a page line the core
+	// forwards still runs. Every plugin's help lists only its own commands.
 	OwnCommandsOnly bool
 }
 
-// hideCoreInHelp is set by NewPluginCommand for a plugin that asks for
-// OwnCommandsOnly, before it builds its tree.
-var hideCoreInHelp bool
+// pluginTree is set by NewPluginCommand before it builds its tree: the core
+// commands are left out of its help, and refused for a plugin that asks for
+// OwnCommandsOnly.
+var pluginTree struct{ building, ownOnly bool }
 
 // NewCommandWith is the capsulectl tree with cmds added at the top level, in
 // the same process. Each replaces any core command of the same name: a
@@ -349,10 +358,13 @@ func NewCommandWith(cmds ...*cobra.Command) *cobra.Command {
 // named capsulectl-<name>, answering the cli-plugin-metadata handshake.
 func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Command {
 	runningPlugin = meta.Name
-	hideCoreInHelp = meta.OwnCommandsOnly
+	pluginTree.building, pluginTree.ownOnly = true, meta.OwnCommandsOnly
 	root := newCommand(false, cmds)
-	hideCoreInHelp = false
+	pluginTree.building, pluginTree.ownOnly = false, false
 	root.Use = pluginLauncherPrefix + meta.Name
+	root.Short = "The capsulectl " + meta.Name + " plugin"
+	root.Long = pluginHelp(root, meta)
+	root.CompletionOptions.HiddenDefaultCmd = true
 	// It is reached as `capsulectl <name>`, so its help and its messages
 	// name its commands that way: `capsulectl ledger history`.
 	root.Annotations = map[string]string{cobra.CommandDisplayNameAnnotation: "capsulectl " + meta.Name}
@@ -363,6 +375,30 @@ func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Comman
 	}}
 	root.AddCommand(handshake)
 	return root
+}
+
+// pluginHelp is the heading of a plugin's --help: whose it is, that the core
+// commands left out of the list still run, and what the plugin adds to them
+// (capsule-cli#722). It reads the tree as built, so call it on that tree.
+func pluginHelp(root *cobra.Command, meta PluginMetadata) string {
+	text := "The capsulectl " + meta.Name + " plugin. The commands listed here are the plugin's own."
+	if meta.OwnCommandsOnly {
+		return text
+	}
+	text += "\nCore commands run here too; `capsulectl --help` lists them."
+	var added []string
+	for _, g := range grafts {
+		added = append(added, "capsulectl "+strings.Join(g.path, " ")+" "+g.build().Name())
+	}
+	for _, command := range root.Commands() {
+		for _, flag := range strings.Fields(command.Annotations[pluginFlagsAnnotation]) {
+			added = append(added, "capsulectl "+command.Name()+" --"+flag)
+		}
+	}
+	if len(added) > 0 {
+		text += "\n\nAdded to core commands, for a profile whose log this plugin keeps:\n  " + strings.Join(added, "\n  ")
+	}
+	return text
 }
 
 // replaceCommands adds cmds to root, removing any command already there

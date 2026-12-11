@@ -166,6 +166,10 @@ type BundleExtension struct {
 
 var bundleExtensions []BundleExtension
 
+// pluginFlagsAnnotation lists, on a bundle command, the flags the registered
+// extensions added to it.
+const pluginFlagsAnnotation = "capsulectl/plugin-flags"
+
 // ExtendBundle registers ext. A plugin calls it before building its tree.
 func ExtendBundle(ext BundleExtension) { bundleExtensions = append(bundleExtensions, ext) }
 

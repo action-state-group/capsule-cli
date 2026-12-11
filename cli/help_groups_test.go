@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/spf13/pflag"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -199,12 +201,10 @@ func TestAPluginGroupsItsSubcommandsThroughNewPluginCommand(t *testing.T) {
 		{"Expert:", []string{"help", "open"}},
 	}, sections)
 
-	// The plugin's root help keeps the core grouping, with its own command under Expert.
-	rootSections := helpSections(t, runHelp(t, ledgerPlugin()))
-	require.NotEmpty(t, rootSections)
-	assert.Equal(t, "Expert:", rootSections[len(rootSections)-1].Title)
-	assert.Contains(t, rootSections[len(rootSections)-1].Commands, "ledger")
-	assertEachOnce(t, rootSections)
+	// The plugin's root help lists its own command, and no core command.
+	rootHelp := runHelp(t, ledgerPlugin())
+	rootSections := helpSections(t, rootHelp)
+	assert.Equal(t, []helpSection{{"Expert:", []string{"help", "ledger"}}}, rootSections, rootHelp)
 
 	// A grouped plugin still answers the handshake, so discovery finds it.
 	root := ledgerPlugin()
@@ -252,4 +252,37 @@ func TestCallerGroupsWinOverTheCoreMap(t *testing.T) {
 	parent.AddCommand(leaf("history", "mine", false), leaf("open", "", false))
 	out = runHelp(t, NewCommandWith(parent), "ledger")
 	assert.Equal(t, []helpSection{{"Mine:", []string{"history"}}, {"Additional Commands:", []string{"open"}}}, helpSections(t, out), out)
+}
+
+// A plugin's --help is headed by the plugin, lists its own commands, and says
+// what it leaves out and what it adds to the core's (capsule-cli#722).
+func TestAPluginsHelpIsThePlugins(t *testing.T) {
+	oldRunning, oldGrafts, oldExtensions := runningPlugin, grafts, bundleExtensions
+	t.Cleanup(func() { runningPlugin, grafts, bundleExtensions = oldRunning, oldGrafts, oldExtensions })
+	GraftCommand([]string{"cll", "checkpoint"}, func() *cobra.Command { return leaf("cadence", "", false) })
+	ExtendBundle(BundleExtension{Flags: func(f *pflag.FlagSet, use string) {
+		if use == "bundle" {
+			f.String("deal", "", "a deal")
+		}
+	}})
+	plugin := func() *cobra.Command {
+		return NewPluginCommand(PluginMetadata{Name: "deal", Vendor: "t"}, leaf("offer", "", false))
+	}
+	out := runHelp(t, plugin())
+	assert.True(t, strings.HasPrefix(out, "The capsulectl deal plugin. The commands listed here are the plugin's own.\n"), out)
+	assert.Contains(t, out, "Core commands run here too; `capsulectl --help` lists them.")
+	assert.Contains(t, out, "  capsulectl cll checkpoint cadence\n  capsulectl bundle --deal\n")
+	assert.NotContains(t, out, "Seal, store and publish AAC Capsules")
+	listed := out[strings.Index(out, "Expert:"):strings.Index(out, "Flags:")]
+	assert.Contains(t, listed, "\n  offer ")
+	for _, core := range []string{"publish", "bundle", "cll", "profile", "plugin", "store"} {
+		assert.NotContains(t, listed, "\n  "+core+" ")
+	}
+	// A core command left out of the help still runs (capsule-cli#236).
+	assert.Contains(t, runHelp(t, plugin(), "profile"), "capsulectl deal profile")
+	root := plugin()
+	root.SetOut(io.Discard)
+	root.SetArgs([]string{"plugin", "ls"})
+	t.Setenv("HOME", t.TempDir())
+	assert.NoError(t, root.ExecuteContext(t.Context()))
 }

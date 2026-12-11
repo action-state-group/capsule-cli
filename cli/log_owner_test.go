@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -353,4 +354,68 @@ func TestVerifyCheckpointAcceptsABackendsDeclaredLogID(t *testing.T) {
 	p, _ = profileFixture(t)
 	_, e = VerifyCheckpoint(p, raw)
 	require.ErrorIs(t, e, ErrConflict, "the core's own profile has no declared logs")
+}
+
+// `cll verify` asks the plugin that owns the profile about a checkpoint of a
+// log under its log_id, such as a window; the profile's own log verifies
+// without the plugin (capsule-cli#709).
+func TestCllVerifySendsAWindowCheckpointToTheOwner(t *testing.T) {
+	for _, kind := range []string{"jsonl", "sqlite"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			root := pluginRoot(t)
+			p, key := profileFixture(t)
+			p.Type, p.Log = kind, "ledger"
+			if kind == "sqlite" {
+				p.Namespace = "ns"
+			}
+			p.Connection.Database = filepath.Join(t.TempDir(), "store")
+			require.NoError(t, SaveProfile(p, false))
+			proof := func(logID string) string {
+				raw, err := json.Marshal(Proof{Checkpoint: mintCheckpoint(t, key, logID)})
+				require.NoError(t, err)
+				path := filepath.Join(t.TempDir(), "proof.json")
+				require.NoError(t, os.WriteFile(path, raw, 0o600))
+				return path
+			}
+			window, own := proof(p.LogID+"/2026-12"), proof(p.LogID)
+
+			out, err := invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", own)
+			require.ErrorIs(t, err, ErrPartial, out)
+
+			_, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", window)
+			require.ErrorIs(t, err, ErrInput)
+			assert.Contains(t, SafeError(err), "needs the capsulectl-ledger plugin, which is not installed")
+
+			writeLauncher(t, root, "capsulectl-ledger", firstPartyLauncher("ledger"), 0o755)
+			out, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", window)
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "ran capsulectl-ledger: cll verify")
+			assert.Contains(t, out, "--proof="+window)
+
+			// In the owner's process without a backend it does not start itself.
+			previous := runningPlugin
+			runningPlugin = "ledger"
+			t.Cleanup(func() { runningPlugin = previous })
+			_, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", window)
+			require.ErrorIs(t, err, ErrInput)
+			assert.Contains(t, SafeError(err), "registers no backend")
+
+			// A backend that does not declare the window: the conflict says why.
+			RegisterLogBackend("ledger", ownerBackend{owned: p.LogID + "/2026-11"})
+			t.Cleanup(func() { delete(logBackends, "ledger") })
+			_, err = invoke(t, "", "cll", "verify", "--profile", p.Name, "--proof", window)
+			require.ErrorIs(t, err, ErrConflict)
+			assert.Contains(t, SafeError(err), "nor a log under it")
+		})
+	}
+}
+
+// Only cll verify's window case reaches the owner of a sqlite store: the core
+// still reads it and refuses to write it itself.
+func TestAnOwnedSqliteStoreIsStillTheCoresToRead(t *testing.T) {
+	pluginRoot(t) // no launcher: a forward would say "not installed"
+	done, err := delegateLog(nil, Profile{Name: "p", Type: "sqlite", Namespace: "ns", LogID: "l", Log: "ledger"}, nil)
+	require.NoError(t, err)
+	assert.False(t, done)
 }

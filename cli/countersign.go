@@ -17,6 +17,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -847,17 +848,29 @@ func decodeCountersignerDirectory(raw []byte) (countersignerDirectory, error) {
 	return dir, nil
 }
 
-// resolveSigner looks up a signer's key_id in the directory, matching against
-// every row's key_ids (a countersigner may rotate through several).
+// resolveSigner looks up a signer's key_id in the directory, as AAC's
+// indexCountersigners does (ts/src/countersignature-stamp.ts): only a row
+// with a name counts, a key id matches only as the wire spells it (64
+// lowercase hex), and a key listed under two names resolves to neither rather
+// than to an arbitrary one.
 func resolveSigner(dir countersignerDirectory, keyHex string) (countersignerDirectoryRow, bool) {
+	var match countersignerDirectoryRow
+	if len(keyHex) != 2*ed25519.PublicKeySize || !IsLowerHex(keyHex) {
+		return match, false
+	}
+	found := false
 	for _, row := range dir.Countersigners {
-		for _, key := range row.KeyIDs {
-			if strings.EqualFold(key, keyHex) {
-				return row, true
-			}
+		if row.Name == "" || !slices.Contains(row.KeyIDs, keyHex) {
+			continue
+		}
+		if found && row.Name != match.Name {
+			return countersignerDirectoryRow{}, false
+		}
+		if !found {
+			match, found = row, true
 		}
 	}
-	return countersignerDirectoryRow{}, false
+	return match, found
 }
 
 // countersignatureReport is one countersignatures[] entry's verify outcome:
@@ -1094,7 +1107,7 @@ func countersignCommands() *cobra.Command {
 			return err
 		}
 		if _, present := bundle["disclosures"]; present {
-			return InputError("countersign request refuses a bundle carrying disclosures; only a withheld (payloads none) bundle may be submitted")
+			return InputError("countersign request refuses a bundle carrying disclosures; submit a bundle with no disclosures member")
 		}
 
 		key, err := PrivateKey(profile.Signing)

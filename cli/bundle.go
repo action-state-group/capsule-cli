@@ -25,6 +25,7 @@ import (
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 const DefaultBundleURL = "https://verify.agentactioncapsule.org/bundle"
@@ -786,10 +787,21 @@ func bundleCommands() []*cobra.Command {
 		} else {
 			command.Flags().String("base-url", DefaultBundleURL, "Bundle viewer base URL")
 		}
+		core := map[string]bool{}
+		command.Flags().VisitAll(func(f *pflag.Flag) { core[f.Name] = true })
 		for _, ext := range bundleExtensions {
 			if ext.Flags != nil {
 				ext.Flags(command.Flags(), use)
 			}
+		}
+		var added []string
+		command.Flags().VisitAll(func(f *pflag.Flag) {
+			if !core[f.Name] && !f.Hidden {
+				added = append(added, f.Name)
+			}
+		})
+		if len(added) > 0 {
+			command.Annotations = map[string]string{pluginFlagsAnnotation: strings.Join(added, " ")}
 		}
 		if permalink {
 			return ownerRouted(command)
