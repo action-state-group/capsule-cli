@@ -39,6 +39,11 @@ const pluginInstallPrefix = ".install-"
 
 var errPluginDurability = errors.New("durability not confirmed")
 
+// errInstalledNotDurable is an install that replaced the launcher but could
+// not sync the plugin directory. It has its own exit status (3), so a script
+// can tell it from an install that did not happen (capsule-cli#729).
+var errInstalledNotDurable = fmt.Errorf("installed, %w", errPluginDurability)
+
 // requireOwnInstall refuses a run on another user's behalf: through sudo,
 // or by a process that does not own $HOME. Root installing into its own
 // home (a container) is allowed. It returns $HOME.
@@ -401,7 +406,7 @@ func finishInstall(r *os.Root, root, staged string, allowMismatch bool) (pluginI
 	}
 	// The rename is the commit point: from here the destination has changed.
 	if err := syncPluginDir(r); err != nil {
-		return result, Hint(errPluginDurability, fmt.Sprintf("capsulectl-%s %s was installed at %s (replacing %s; checks: %s; version: %s), but its directory could not be synced (%v)", name, FirstNonEmpty(result.Version, "unversioned"), result.Path, FirstNonEmpty(result.ReplacedVersion, "nothing"), strings.Join(result.Checks, ", "), result.VersionCheck, err))
+		return result, Hint(errInstalledNotDurable, fmt.Sprintf("capsulectl-%s %s was installed at %s (replacing %s; checks: %s; version: %s), but its directory could not be synced (%v); run the install again to confirm it", name, FirstNonEmpty(result.Version, "unversioned"), result.Path, FirstNonEmpty(result.ReplacedVersion, "nothing"), strings.Join(result.Checks, ", "), result.VersionCheck, err))
 	}
 	return result, nil
 }

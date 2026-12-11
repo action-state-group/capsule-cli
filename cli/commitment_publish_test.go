@@ -497,3 +497,19 @@ func TestPublishRefusesAStapleLabelledForAnotherCard(t *testing.T) {
 		})
 	}
 }
+
+// The stapled card is asked over checkpoints or full_history, so publish needs
+// one of them listed, and the refusal names both (capsule-cli#818).
+func TestPublishNeedsASubjectTheCardIsAskedOver(t *testing.T) {
+	f := newPublishFixture(t)
+	_, err := f.publish(t, "--subject", "record")
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, "--subject must include checkpoints or full_history: the stapled history card is asked over one of them", SafeError(err))
+	for _, subject := range []string{"checkpoints", "full_history"} {
+		t.Run(subject, func(t *testing.T) {
+			g := newPublishFixture(t)
+			out, err := g.publish(t, "--subject", "record", "--subject", subject)
+			require.NoError(t, err, out)
+		})
+	}
+}

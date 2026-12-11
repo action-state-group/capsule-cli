@@ -682,6 +682,32 @@ func pinChecks(pins *commitmentPins, chains []cardChain, now time.Time, create b
 	return notes
 }
 
+// cardSubject is the subject to ask the commitment's history card over: one
+// its answers.subjects lists, checkpoints first.
+func cardSubject(d *commitmentDoc) (evidencerequest.SubjectKind, bool) {
+	answers, _ := d.doc["answers"].(map[string]any)
+	listed, _ := answers["subjects"].([]any)
+	for _, kind := range []evidencerequest.SubjectKind{evidencerequest.SubjectCheckpoints, evidencerequest.SubjectFullHistory} {
+		if slices.Contains(listed, any(string(kind))) {
+			return kind, true
+		}
+	}
+	return "", false
+}
+
+// cardDerivationToAsk is the derivation of the first stapled card that the
+// commitment's answers.derivations lists.
+func cardDerivationToAsk(d *commitmentDoc, chains []cardChain) (string, bool) {
+	answers, _ := d.doc["answers"].(map[string]any)
+	listed, _ := answers["derivations"].([]any)
+	for _, c := range chains {
+		if slices.Contains(listed, any(c.Derivation)) {
+			return c.Derivation, true
+		}
+	}
+	return "", false
+}
+
 // liveCheck asks the node, where the commitment says it can be asked over
 // HTTP, for a fresh history card, and checks that the answer is signed by
 // key_id, binds the request and extends the chain the commitment staples for
@@ -703,16 +729,24 @@ func liveCheck(in findInput, d *commitmentDoc, chains []cardChain, fail func(rea
 	case len(chains) == 0:
 		return "NOT_CHECKED: no readable stapled card to extend"
 	}
+	subject, ok := cardSubject(d)
+	if !ok {
+		return "NOT_CHECKED: the commitment lists no subject a history card answers; only the stapled chains were checked"
+	}
 	floor := chains[0].Parsed[len(chains[0].Parsed)-1].MMRSize
 	for _, c := range chains {
 		floor = min(floor, c.Parsed[len(c.Parsed)-1].MMRSize)
 	}
+	derivation, ok := cardDerivationToAsk(d, chains)
+	if !ok {
+		return "NOT_CHECKED: the commitment lists no derivation of a card it staples; only the stapled chains were checked"
+	}
 	var nonce [16]byte
 	_, _ = rand.Read(nonce[:])
 	req := evidencerequest.Request{
-		Subject:    evidencerequest.Subject{Kind: evidencerequest.SubjectCheckpoints},
+		Subject:    evidencerequest.Subject{Kind: subject},
 		Coverage:   evidencerequest.Coverage{MinFreshness: &evidencerequest.Freshness{Size: &floor}},
-		Derivation: chains[0].Derivation,
+		Derivation: derivation,
 		Nonce:      hex.EncodeToString(nonce[:]),
 		Profile:    evidencerequest.ProfileIDv1,
 	}

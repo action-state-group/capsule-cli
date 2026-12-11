@@ -166,6 +166,8 @@ func checkPublishInput(in publishInput) error {
 		return InputError("--predicate-class is needed at least once: lcap.predicate_classes is a non-empty list")
 	case !slices.Contains(in.Derivs, in.stapled):
 		return InputError("--derivation must include " + in.stapled + ": the commitment staples that card")
+	case !slices.ContainsFunc(in.Subjects, func(s string) bool { return subjectInScope(evidencerequest.SubjectKind(s)) }):
+		return InputError("--subject must include checkpoints or full_history: the stapled history card is asked over one of them")
 	case countLike(in.Endpoint):
 		return InputError("--endpoint is not a number: a commitment carries no counts")
 	}

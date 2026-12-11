@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,8 +43,8 @@ func VerifyCheckpoint(p Profile, raw []byte) (checkpoint.Record, error) {
 		return r, e
 	}
 	if r.LogID != p.LogID && !backendOwnsLogID(p, r.LogID) {
-		if p.HasPluginLog() {
-			return r, fmt.Errorf("%w: checkpoint log id %q is neither the profile's log_id %q nor a log under it (\"%s/<suffix>\") that the profile's backend plugin declares", ErrConflict, r.LogID, p.LogID, p.LogID)
+		if p.LogOwner() != "" {
+			return r, Hint(ErrConflict, fmt.Sprintf("checkpoint log id %q is neither the profile's log_id %q nor a log under it (\"%s/<suffix>\") that the profile's backend plugin declares", r.LogID, p.LogID, p.LogID))
 		}
 		return r, ErrConflict
 	}
@@ -720,6 +721,26 @@ func VerifyWitness(p Profile, state cll.WitnessState) error {
 	return v.Verify(state.Checkpoint, witness.Receipt{Bytes: r.Bytes, EntryHash: r.EntryHash, EntryHashScheme: r.EntryHashScheme, LeafIndex: *r.LeafIndex, TreeSize: *r.TreeSize})
 }
 
+// verifyInLogOwner runs c, a `cll verify`, in the plugin that owns p. The
+// plugin is handed a private copy of the proof already read, so it checks those
+// bytes even if the file changed since, or was a pipe that reads once.
+func verifyInLogOwner(c *cobra.Command, p Profile, proof []byte) (err error) {
+	f, err := os.CreateTemp("", "capsulectl-proof-*.json")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(f.Name())) }()
+	_, err = f.Write(proof)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if err := c.Flags().Set("proof", f.Name()); err != nil {
+		return err
+	}
+	_, err = runInLogOwner(c, p, nil)
+	return err
+}
+
 func addCheckpointCommands(logs *cobra.Command) {
 	verify := &cobra.Command{Use: "verify", Short: "Verify a signed checkpoint and optional Capsule inclusion proof offline", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		p, e := Selected(c)
@@ -734,6 +755,14 @@ func addCheckpointCommands(logs *cobra.Command) {
 		var proof Proof
 		if e = DecodeJSONAs("--proof "+path, raw, &proof); e != nil {
 			return e
+		}
+		// Only the plugin that owns the profile can say whether a log under
+		// its log_id, such as a month's window, is the profile's
+		// (capsule-cli#709). The profile's own log verifies here without it.
+		if p.LogOwner() != "" && backendFor(p) == nil {
+			if parsed, e := checkpoint.ParseRecord(proof.Checkpoint); e == nil && underLogID(p, parsed.LogID) {
+				return verifyInLogOwner(c, p, raw)
+			}
 		}
 		r, e := VerifyCheckpoint(p, proof.Checkpoint)
 		if e != nil {

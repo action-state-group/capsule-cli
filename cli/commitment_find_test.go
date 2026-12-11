@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -563,8 +564,7 @@ func TestDeriveWitnessLabel(t *testing.T) {
 }
 
 // nodeStub answers a POSTed history_card/1 request the way a node does: the
-// Goose card (its real checkpoints) as a fresh answer to the checkpoints
-// subject, in an envelope bound to the request and signed by key.
+// Goose card (its real checkpoints) as a fresh answer to the subject asked, in an envelope bound to the request and signed by key.
 func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]any)) http.HandlerFunc {
 	t.Helper()
 	var doc struct {
@@ -581,6 +581,7 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 	return func(w http.ResponseWriter, r *http.Request) {
 		request, _ := io.ReadAll(r.Body)
 		var req struct {
+			Subject  map[string]any `json:"subject"`
 			Coverage struct {
 				MinFreshness uint64 `json:"min_freshness"`
 			} `json:"coverage"`
@@ -590,26 +591,35 @@ func nodeStub(t *testing.T, key ed25519.PrivateKey, mutate func(card map[string]
 		for k, v := range card {
 			fresh[k] = v
 		}
-		fresh["subject"] = map[string]any{"checkpoints": nil}
+		fresh["subject"] = req.Subject
 		if mutate != nil {
 			mutate(fresh)
 		}
 		artifact, err := evidencerequest.EncodeJCS(fresh)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		requestSum, artifactSum := sha256.Sum256(request), sha256.Sum256(artifact)
 		env := map[string]any{
 			"profile": evidencerequest.ProfileIDv1, "request_digest": hex.EncodeToString(requestSum[:]),
-			"subject": map[string]any{"checkpoints": nil}, "derivation": "history_card/1",
+			"subject": req.Subject, "derivation": "history_card/1",
 			"anchor":          map[string]any{"digest": fresh["anchor"], "freshness": req.Coverage.MinFreshness},
 			"artifact_digest": hex.EncodeToString(artifactSum[:]),
 			"responder":       hex.EncodeToString(key.Public().(ed25519.PublicKey)), "issued_at": Clock().Format("2006-01-02T15:04:05Z"),
 		}
 		body, err := evidencerequest.EncodeJCS(env)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		env["sig"] = hex.EncodeToString(ed25519.Sign(key, body))
 		env["artifact"] = base64.RawURLEncoding.EncodeToString(artifact)
 		out, err := evidencerequest.EncodeJCS(env)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		_, _ = w.Write(out)
 	}
 }
@@ -1016,4 +1026,138 @@ func TestAKilledRunsLockIsNotLeftBehind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Less(t, time.Since(start), time.Second)
 	second.release()
+}
+
+// The live request asks a subject the commitment lists, checkpoints first; a
+// commitment that lists none a card answers is not asked (capsule-cli#818).
+func TestFindAsksTheSubjectTheCommitmentLists(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	asked := make(chan string, 4)
+	handler := nodeStub(t, key, nil)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Subject map[string]any `json:"subject"`
+		}
+		assert.NoError(t, json.Unmarshal(body, &req))
+		for kind := range req.Subject {
+			asked <- kind
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	old := commitmentClient
+	commitmentClient = srv.Client()
+	t.Cleanup(func() { commitmentClient = old })
+	nodeKey := hex.EncodeToString(key.Public().(ed25519.PublicKey))
+
+	for name, tc := range map[string]struct {
+		subjects []any // nil: the commitment has no answers member
+		ask      []string
+	}{
+		"only full_history":       {[]any{"full_history"}, []string{"full_history"}},
+		"both, checkpoints first": {[]any{"full_history", "checkpoints"}, []string{"checkpoints"}},
+		"only record":             {[]any{"record"}, nil},
+		"no answers":              {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			octets := resignWith(t, key, func(doc map[string]any) {
+				doc["ask"] = map[string]any{"bindings": []any{"http"}, "endpoint": srv.URL + "/evidence"}
+				if tc.subjects == nil {
+					delete(doc, "answers")
+				} else {
+					doc["answers"] = map[string]any{"subjects": tc.subjects, "derivations": []any{"history_card/1"}}
+				}
+			})
+			path := filepath.Join(t.TempDir(), "c.json")
+			require.NoError(t, os.WriteFile(path, octets, 0o600))
+			rep, err := find(t, "--file", path, "--no-pin", "--node-key", nodeKey)
+			require.NoError(t, err)
+			var got []string
+			for len(asked) > 0 {
+				got = append(got, <-asked)
+			}
+			assert.Equal(t, tc.ask, got)
+			if tc.ask == nil {
+				assert.Equal(t, "NOT_CHECKED: the commitment lists no subject a history card answers; only the stapled chains were checked", rep.Nodes[0].Live)
+			} else {
+				assert.True(t, strings.HasPrefix(rep.Nodes[0].Live, "PASS"), rep.Nodes[0].Live)
+			}
+		})
+	}
+}
+
+// The live request names a derivation the node says it answers, not merely the
+// first card's.
+func TestCardDerivationToAskIsOneTheCommitmentLists(t *testing.T) {
+	chains := []cardChain{{Derivation: "history_card/1"}, {Derivation: "history_card/2"}}
+	doc := func(listed ...any) *commitmentDoc {
+		return &commitmentDoc{doc: map[string]any{"answers": map[string]any{"derivations": listed}}}
+	}
+	got, ok := cardDerivationToAsk(doc("history_card/2"), chains)
+	assert.True(t, ok)
+	assert.Equal(t, "history_card/2", got)
+	got, ok = cardDerivationToAsk(doc("history_card/2", "history_card/1"), chains)
+	assert.True(t, ok)
+	assert.Equal(t, "history_card/1", got)
+	_, ok = cardDerivationToAsk(doc("history_card/2"), chains[:1])
+	assert.False(t, ok)
+	_, ok = cardDerivationToAsk(&commitmentDoc{doc: map[string]any{}}, chains)
+	assert.False(t, ok)
+}
+
+// A node that lists no derivation of a stapled card is not asked at all.
+func TestFindDoesNotAskForADerivationTheNodeDoesNotList(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	asked := make(chan struct{}, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked <- struct{}{} }))
+	t.Cleanup(srv.Close)
+	old := commitmentClient
+	commitmentClient = srv.Client()
+	t.Cleanup(func() { commitmentClient = old })
+	octets := resignWith(t, key, func(doc map[string]any) {
+		doc["ask"] = map[string]any{"bindings": []any{"http"}, "endpoint": srv.URL + "/evidence"}
+		doc["answers"] = map[string]any{"subjects": []any{"checkpoints"}, "derivations": []any{"history_card/2"}}
+	})
+	path := filepath.Join(t.TempDir(), "c.json")
+	require.NoError(t, os.WriteFile(path, octets, 0o600))
+	rep, err := find(t, "--file", path, "--no-pin", "--node-key", hex.EncodeToString(key.Public().(ed25519.PublicKey)))
+	require.NoError(t, err)
+	assert.Equal(t, "NOT_CHECKED: the commitment lists no derivation of a card it staples; only the stapled chains were checked", rep.Nodes[0].Live)
+	assert.Empty(t, asked)
+}
+
+// A node that offers only history_card/2 is sent a history_card/2 request.
+func TestFindAsksForTheCard2ItsNodeOffers(t *testing.T) {
+	asked := make(chan string, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Derivation string `json:"derivation"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		asked <- req.Derivation
+	}))
+	t.Cleanup(srv.Close)
+	old := commitmentClient
+	commitmentClient = srv.Client()
+	t.Cleanup(func() { commitmentClient = old })
+	f := newCard2PublishFixture(t)
+	out, err := f.publish(t, "--derivation", "history_card/2", "--endpoint", srv.URL+"/evidence", "--binding", "http")
+	require.NoError(t, err, out)
+	var published publishReport
+	require.NoError(t, json.Unmarshal([]byte(out), &published))
+	path := filepath.Join(f.dir, "out", published.NodeID+".json")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var doc struct {
+		KeyID string `json:"key_id"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	rep, err := find(t, "--file", path, "--no-pin", "--node-key", doc.KeyID)
+	require.NoError(t, err)
+	require.Len(t, asked, 1, rep.Nodes[0].Live)
+	assert.Equal(t, "history_card/2", <-asked)
 }

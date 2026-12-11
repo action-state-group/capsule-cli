@@ -411,10 +411,11 @@ plugin trust, profile presence, signing-key-file permissions, and (only with
 checkpoint endpoint. Under `plugins.doctors` it lists the command of each
 trusted plugin whose metadata declares a `doctor` subcommand (for example
 `capsulectl book doctor`), which checks what that plugin owns; the core runs
-none of them. `result open` validates and prints a Result v0
-document's aggregate/coverage statement as text (or `--format json`); the
-Result v0 schema is still DRAFT, so this is a structural check, not schema
-validation, and it stands in for the `capsule-viewer` build. `result build`
+none of them. `book result open`, the book plugin's command, validates a Result v0
+document against the Result v0 schema and prints its aggregate/coverage statement
+as text (or `--format json`). A claim that is checked against the records it cites
+is only checked against the schema there, since a file does not hold them;
+`book result build` checks it against the book. `result build`
 needs no plugin: it seals a caller-supplied Result v0 into the profile's log
 as one Capsule whose payload is the document and whose `references` cite,
 `acted_on`, every record the claims cite. It checks the document with
@@ -1083,8 +1084,12 @@ the submitter suppress service bodies, URLs and credentials.
 The latest CLL checkpoint and the statement returned by `checkpoint create`
 are available without a configured witness.
 
-`cll verify` takes JSON with `checkpoint` (base64 signed bytes), optional
-`capsule_id`, zero-based `leaf_index`, and `path` (array of base64 nodes). It verifies
+`cll verify` takes JSON with `checkpoint` (base64 signed bytes) and, to check
+inclusion, `capsule_id` with `inclusion_proof`, the structured MMR proof (`V`,
+`Kind`, `Size`, zero-based `LeafIndex`, and `Witness`, `PeaksLeft` and `PeaksRight`
+as arrays of base64 nodes). A checkpoint of a log under a plugin profile's
+`log_id`, such as a book's monthly window, is checked by that plugin, which must
+be installed. It verifies
 the profile's expected log, trusted signer, embedded consistency proof and optional
 inclusion through cll-go. It does not prove producer signatures or business truth.
 No trusted external prefix/time is inferred merely from a self-consistent checkpoint.
@@ -1104,10 +1109,15 @@ no profile or key unless a record is signed with ML-DSA
 - interval coverage and each record's inclusion under that checkpoint;
 - disclosures.
 
-The verdict also applies parts of AAC's strict reading, which goes beyond Disclosure Bundle -01: the record and producer-signature checks; for a `producer-selected` bundle (a selection the draft does not define), the strict interval coverage and per-record membership; and the strict `category_coverage` check. A bundle whose `category_coverage` member fails `category_coverage_form` or `category_coverage_signature` prints `INVALID`, as AAC's strict verifier does, and the report lists the member's five properties. `verify --bundle` supplies no category sets, Evidence Request or record categories, so `category_coverage_set_registered`, `category_coverage_request` and `category_coverage_consistency` are not decided here (they print `NOT_PRESENT`, `INCONCLUSIVE` or `NOT_CHECKED`) and never change the verdict.
+The verdict also applies parts of AAC's strict reading, which goes beyond Disclosure Bundle -01: the record and producer-signature checks; for a `producer-selected` bundle (a selection -01 does not define; -03 §6.2 does), the strict interval coverage and per-record membership; and the strict `category_coverage` check. A bundle whose `category_coverage` member fails `category_coverage_form` or `category_coverage_signature` prints `INVALID`, as AAC's strict verifier does, and the report lists the member's five properties. `verify --bundle` supplies no category sets, Evidence Request or record categories, so `category_coverage_set_registered`, `category_coverage_request` and `category_coverage_consistency` are not decided here (they print `NOT_PRESENT`, `INCONCLUSIVE` or `NOT_CHECKED`) and never change the verdict.
 The output names the reading in `checked_against`:
 `{"checks": "aac-strict", "bundle_draft": "draft-mih-zhang-agent-disclosure-bundle-01"}`.
 These are the only values today, and the set is closed; a new value is a new release note.
+The posted revision of the draft is -03. `verify --bundle` does not yet meet it: it
+reports an empty-history Bundle (-03 §3.1) as `INVALID`
+([agent-action-capsule#925](https://github.com/action-state-group/agent-action-capsule/issues/925)),
+so it still names -01. `composed/v1` (below) is already checked as -03 §8.2
+describes, apart from an empty-history member.
 Each member bundle of a `composed/v1` block carries the same `checked_against`.
 
 It prints each claim's status and the bundle digest. A `composed/v1` extension is verified
@@ -1157,7 +1167,7 @@ a page for such a bundle shows the uninterpreted content unchecked;
 `presentation list` reads a bundle with capsule-viewer's own check, not this verdict.
 
 **composed/v1.** A bundle carrying the `composed/v1` extension
-(draft-mih-zhang-agent-disclosure-bundle-01 §7.2: one evidence set built from
+(draft-mih-zhang-agent-disclosure-bundle-03 §8.2: one evidence set built from
 several responders' answers to Evidence Requests) is checked too, through the
 agent-action-capsule Go library (v0.7.0). Its `extensions` entry has `status`
 (`pass`, `withheld` or `fail`) and a `composed` object reporting, separately:
@@ -1550,7 +1560,7 @@ with `--out`; `permalink` prints a URL; `contract validate`, `contract diff`,
 `discover` and `map` print text by default; and a plugin's command prints
 whatever the plugin prints.
 Diagnostics never expose raw driver/config/service errors. Exit codes: 0 success,
-1 operational failure or a failing verdict (an invalid document or bundle, a breaking contract diff, a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification, 4 durable delivery pending (also a `record action` command that ran but whose record is not sealed yet; do not run it again),
+1 operational failure or a failing verdict (an invalid document or bundle, a breaking contract diff, a command that `record action` ran and that failed), 2 invalid input/profile, 3 partial verification (also a `plugin install` that put the plugin in place but could not confirm it is durable), 4 durable delivery pending (also a `record action` command that ran but whose record is not sealed yet; do not run it again),
 5 frozen input/target conflict, 6 alarm (a monitor such as `deal canary watch`), 7 paused for the user (a step that needs the user's approval first), 8 refused by the check
 (`record action` ran nothing). A plugin's command that exits on its own keeps the
 plugin's exit status; one that is killed or cannot start exits 1. Inspect the exit code, not only a result object.

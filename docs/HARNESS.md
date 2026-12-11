@@ -54,9 +54,13 @@ place. Per-deal logs (`deal/<id>`) are never published.
 
 **Liveness, from the witness.** `capsulectl deal canary watch` per account, against
 the account's cadence log id (`cll checkpoint cadence` prints it as `cadence_log`). A
-scheduled GitHub Actions job (the deal plugin's `deal-harness-watch.yml` example, no secrets)
-runs it for every account, prints one verdict per account in the run summary,
-and fails the run when any log stopped advancing or was rewritten. It catches
+scheduled GitHub Actions job (the deal plugin's `deal-harness-watch.yml` example)
+runs it for every account, signing each read with that account's checkpoint key,
+which the witness requires before it shows a log's checkpoint: store each test
+account's checkpoint seed (32 bytes, hex) as the repository secret the workflow's
+`seed` entry names (it passes it with `--read-key-env`). The seed can sign that
+log's checkpoints, so never store a real account's. The job prints one verdict
+per account in the run summary, and fails the run when any log stopped advancing or was rewritten. It catches
 whatever stops an install from ticking or publishing: a missing timer, a
 profile that cannot sign or reach its witness, network consent withdrawn from
 the tick.
@@ -105,6 +109,7 @@ The six failures seen on 2026-10-03/04:
 - **Test accounts never share a mailbox or a card with a real account.** The
   receipt's email evidence and any bank-feed leg would otherwise mix two
   people's records.
-- The witness half needs nothing from the accounts. The receipt half needs the
+- The witness half needs, once, each test account's checkpoint seed (never a
+  real account's) as a repository secret; the daily check reads it from there. The receipt half needs the
   operator to save each day's receipt; an unsaved receipt reads as a missing
   one.

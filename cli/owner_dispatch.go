@@ -166,12 +166,17 @@ type BundleExtension struct {
 
 var bundleExtensions []BundleExtension
 
+// pluginFlagsAnnotation lists, on a bundle command, the flags the registered
+// extensions added to it.
+const pluginFlagsAnnotation = "capsulectl/plugin-flags"
+
 // ExtendBundle registers ext. A plugin calls it before building its tree.
 func ExtendBundle(ext BundleExtension) { bundleExtensions = append(bundleExtensions, ext) }
 
 type graft struct {
 	path  []string
 	build func() *cobra.Command
+	name  string // of the command build returned, once applied
 }
 
 var grafts []graft
@@ -185,12 +190,12 @@ func GraftCommand(path []string, build func() *cobra.Command) {
 	if len(path) == 0 {
 		panic("GraftCommand: a path names the core command to graft under")
 	}
-	grafts = append(grafts, graft{append([]string(nil), path...), build})
+	grafts = append(grafts, graft{path: append([]string(nil), path...), build: build})
 }
 
 // applyGrafts mounts the registered grafts on root.
 func applyGrafts(root *cobra.Command) {
-	for _, g := range grafts {
+	for i, g := range grafts {
 		parent := root
 		for _, name := range g.path {
 			var next *cobra.Command
@@ -204,7 +209,9 @@ func applyGrafts(root *cobra.Command) {
 			}
 			parent = next
 		}
-		replaceCommands(parent, []*cobra.Command{g.build()})
+		built := g.build()
+		grafts[i].name = built.Name()
+		replaceCommands(parent, []*cobra.Command{built})
 	}
 }
 
