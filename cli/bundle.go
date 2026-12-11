@@ -19,6 +19,7 @@ import (
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/action-state-group/agent-action-capsule/go/disclosure"
 	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	"github.com/action-state-group/capsule-emit/go/artifact"
@@ -46,6 +47,11 @@ type BundleOptions struct {
 	// ProducerKey, when set, is declared in the bundle's producer-key/v1
 	// extension (ProducerKeyExtensionKind). Nil emits no extension.
 	ProducerKey ed25519.PublicKey
+	// CandidateKeys are the ML-DSA public keys that resolve a record
+	// envelope's kid; a record signed with ML-DSA under no key here is
+	// refused. Pass the profile's trusted_cose_keys: trust comes from the
+	// profile's lists, never from a key a record or a bundle carries.
+	CandidateKeys []cosekey.Key
 }
 
 // producerKeyExtensionKind is the Evidence Bundle extension the AAC viewer
@@ -168,7 +174,7 @@ func AssembleBundle(ctx context.Context, artifacts BundleArtifacts, log cll.Back
 	bundle, err := aacbundle.BuildEvidenceBundle(ctx, source, aacbundle.BuildOptions{
 		Root: options.Root, IntervalFrom: 1, ClosureDepth: &depth,
 		Disclosures: overlay, SuppressedFields: suppressed, PayloadsMode: payloads,
-		ProducerKey:  options.ProducerKey,
+		ProducerKey: options.ProducerKey, CandidateKeys: options.CandidateKeys,
 		Verification: map[string]interface{}{"producer": "capsulectl", "checks": []interface{}{"graph_closure", "interval_coverage", "per_record_membership"}},
 	})
 	if err != nil {
@@ -177,7 +183,7 @@ func AssembleBundle(ctx context.Context, artifacts BundleArtifacts, log cll.Back
 	if certificate, _ := bundle["completeness_certificate"].(map[string]interface{}); certificate["log_id"] != logID {
 		return nil, fmt.Errorf("the log's checkpoint names log %v, not %s", certificate["log_id"], logID)
 	}
-	if err := VerifyProducedBundle(bundle, options.WithDisclosure); err != nil {
+	if err := verifyProducedBundle(bundle, options.WithDisclosure, options.CandidateKeys); err != nil {
 		return nil, err
 	}
 	return bundle, nil
@@ -191,7 +197,7 @@ func disclosures(ctx context.Context, artifacts BundleArtifacts, leaves [][]byte
 	records := make(map[string]map[string]interface{}, len(leaves))
 	for i, leaf := range leaves {
 		ids[i] = hex.EncodeToString(leaf)
-		record, err := GetCapsule(ctx, artifacts, ids[i])
+		record, err := getCapsule(ctx, artifacts, ids[i], options.CandidateKeys)
 		if errors.Is(err, artifact.ErrNotFound) {
 			return "", nil, unheldEntry(uint64(i + 1))
 		}
@@ -331,6 +337,16 @@ func committedEligibleMembers(capsule map[string]interface{}) []string {
 }
 
 func GetCapsule(ctx context.Context, artifacts BundleArtifacts, id string) (map[string]interface{}, error) {
+	return getCapsule(ctx, artifacts, id, nil)
+}
+
+// GetCapsuleWithKeys is GetCapsule for a record that may be signed with
+// ML-DSA: keys resolve the envelope's kid (see BundleOptions.CandidateKeys).
+func GetCapsuleWithKeys(ctx context.Context, artifacts BundleArtifacts, id string, keys []cosekey.Key) (map[string]interface{}, error) {
+	return getCapsule(ctx, artifacts, id, keys)
+}
+
+func getCapsule(ctx context.Context, artifacts BundleArtifacts, id string, keys []cosekey.Key) (map[string]interface{}, error) {
 	record, err := artifacts.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -348,12 +364,12 @@ func GetCapsule(ctx context.Context, artifacts BundleArtifacts, id string) (map[
 	// COSE_Sign1 producer envelope; key_id: the signer's raw public key), the
 	// form bundle verifiers check. Both sit outside the capsule_id preimage.
 	if len(record.ProducerEnvelope) != 0 {
-		signed := envelope.Verify(id, record.ProducerEnvelope)
+		signed := envelope.VerifyWithKeys(id, record.ProducerEnvelope, keys)
 		if !signed.OK {
 			return nil, fmt.Errorf("stored producer envelope for %s does not verify", id)
 		}
 		capsule["signature"] = hex.EncodeToString(record.ProducerEnvelope)
-		capsule["key_id"] = hex.EncodeToString(signed.PublicKey)
+		capsule["key_id"] = hex.EncodeToString(envelope.ProtectedKID(record.ProducerEnvelope))
 	}
 	return capsule, nil
 }
@@ -398,7 +414,11 @@ func DisclosureOverlay(ctx context.Context, artifacts BundleArtifacts, ids []str
 }
 
 func VerifyProducedBundle(value map[string]interface{}, disclosuresRequired bool) error {
-	result := aacbundle.VerifyBundle(value)
+	return verifyProducedBundle(value, disclosuresRequired, nil)
+}
+
+func verifyProducedBundle(value map[string]interface{}, disclosuresRequired bool, keys []cosekey.Key) error {
+	result := aacbundle.VerifyBundleWithOptions(value, aacbundle.Options{CandidateKeys: keys})
 	if result.GraphClosure.Status == "fail" || result.IntervalCoverage.Status != "pass" || result.PerRecordMembership.Status != "pass" {
 		return fmt.Errorf("authoritative bundle verification rejected produced evidence: graph=%s interval=%s membership=%s", result.GraphClosure.Status, result.IntervalCoverage.Status, result.PerRecordMembership.Status)
 	}
@@ -626,6 +646,10 @@ func bundleCommands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
+			_, cose, err := profileTrust(profile)
+			if err != nil {
+				return err
+			}
 			target, err := OpenTarget(c.Context(), profile, UsePublication)
 			if err != nil {
 				return err
@@ -648,7 +672,7 @@ func bundleCommands() []*cobra.Command {
 					return err
 				}
 				encoded = bundle
-			} else if value, err = AssembleBundle(c.Context(), target.Artifacts, target.Log, profile.LogID, BundleOptions{Root: root, ClosureDepth: closureDepth, Payloads: payloads, Suppress: suppressSet, WithDisclosure: disclosure || permalink, ProducerKey: producerKey}); err != nil {
+			} else if value, err = AssembleBundle(c.Context(), target.Artifacts, target.Log, profile.LogID, BundleOptions{Root: root, ClosureDepth: closureDepth, Payloads: payloads, Suppress: suppressSet, WithDisclosure: disclosure || permalink, ProducerKey: producerKey, CandidateKeys: cose}); err != nil {
 				return err
 			}
 			// The page's verdict (PageGate), before anything is put on record. A
@@ -661,6 +685,12 @@ func bundleCommands() []*cobra.Command {
 					pageErr = errJSONLPage
 				} else {
 					pageErr = bundlePageGate(value)
+					// A bundle that passes only with ML-DSA keys is sound,
+					// but the page cannot check those signatures and would
+					// call them failed (capsule-viewer#1066).
+					if pageErr != nil && len(cose) > 0 && PageGateWithKeys(value, cose, nil) == nil {
+						pageErr = errMLDSAPage
+					}
 				}
 				if pageErr != nil && use == "disclose" {
 					return pageErr
@@ -672,6 +702,10 @@ func bundleCommands() []*cobra.Command {
 						return err
 					}
 				}
+			}
+			// A permalink opens the same page, hosted.
+			if permalink && hasMLDSARecord(value, cose) {
+				return errMLDSAPage
 			}
 			// A disclose, and any bundle a plugin's log builds, is on record
 			// before its files are written.

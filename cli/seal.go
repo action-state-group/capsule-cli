@@ -263,6 +263,16 @@ func ParseRequest(raw []byte) (Request, error) {
 	return r, nil
 }
 func Seal(r Request, key ed25519.PrivateKey) (artifact.Record, error) {
+	identity, e := emit.NewEd25519SigningIdentity(key)
+	if e != nil {
+		return artifact.Record{}, e
+	}
+	return SealWith(r, identity)
+}
+
+// SealWith is Seal under any signing identity: Ed25519, ML-DSA-65 or
+// ML-DSA-87.
+func SealWith(r Request, identity emit.SigningIdentity) (artifact.Record, error) {
 	// opening.* names an evidence book's field openings (salted
 	// commitments' nonce and text), which a book refuses as a caller's
 	// original and get never prints: reserved on every profile, so no
@@ -271,10 +281,6 @@ func Seal(r Request, key ed25519.PrivateKey) (artifact.Record, error) {
 		if isOpening(a) {
 			return artifact.Record{}, InputError("artifact name " + a.Name + " is reserved: " + openingOriginalPrefix + "* names an evidence book's field openings; rename the artifact in the capsule-seal-request/v1 request (--request)")
 		}
-	}
-	identity, e := emit.NewEd25519SigningIdentity(key)
-	if e != nil {
-		return artifact.Record{}, e
 	}
 	input := emit.SealInput{Capsule: r.Capsule, Model: r.Model, Runtime: r.Runtime, Identity: identity}
 	if r.Payload != nil {

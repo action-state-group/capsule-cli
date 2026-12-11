@@ -140,7 +140,11 @@ func logRecords(ctx context.Context, t *Target) ([]evidenceresult.Record, error)
 			after, leaves = entry.Seq, append(leaves, entry.Value)
 		}
 	}
-	_, overlay, err := disclosures(ctx, t.Artifacts, leaves, "selected", BundleOptions{})
+	_, cose, err := profileTrust(t.Profile)
+	if err != nil {
+		return nil, err
+	}
+	_, overlay, err := disclosures(ctx, t.Artifacts, leaves, "selected", BundleOptions{CandidateKeys: cose})
 	if err != nil {
 		return nil, err
 	}

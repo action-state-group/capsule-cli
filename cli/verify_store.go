@@ -48,7 +48,7 @@ func verifyStore(c *cobra.Command, p Profile) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, t.Close()) }()
-	keys, err := ParseKeys(p.TrustedKeys)
+	keys, cose, err := profileTrust(p)
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func verifyStore(c *cobra.Command, p Profile) (err error) {
 			}
 			// Verify again for its per-original results, which Get does not
 			// return; it fails only if the store did not verify on read.
-			checks, err := artifact.Verify(r, keys)
+			checks, err := artifact.Verify(r, keys, trustMLDSA(cose))
 			if err != nil {
 				fail("record", err.Error())
 				continue

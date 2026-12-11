@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -187,11 +188,7 @@ func verifyBareCapsule(c *cobra.Command, p Profile, path string, raw []byte) err
 // verifyRecordCapsule checks an artifact.Record file: its capsule, artifacts
 // and producer envelope under the profile's trusted keys.
 func verifyRecordCapsule(c *cobra.Command, p Profile, r artifact.Record) error {
-	keys, err := ParseKeys(p.TrustedKeys)
-	if err != nil {
-		return err
-	}
-	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	keys, cose, err := profileTrust(p)
 	if err != nil {
 		return err
 	}
@@ -235,6 +232,21 @@ func verifyRecordCapsule(c *cobra.Command, p Profile, r artifact.Record) error {
 		}
 	}
 	return nil
+}
+
+// profileTrust reads the producer keys p trusts: its Ed25519 trusted_keys and
+// its ML-DSA trusted_cose_keys. A store or a verification of a record takes
+// both; no key a record carries is ever added to them.
+func profileTrust(p Profile) ([]ed25519.PublicKey, []cosekey.Key, error) {
+	keys, err := ParseKeys(p.TrustedKeys)
+	if err != nil {
+		return nil, nil, err
+	}
+	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return nil, nil, err
+	}
+	return keys, cose, nil
 }
 
 // trustMLDSA authorizes the profile's ML-DSA keys in the artifact library.

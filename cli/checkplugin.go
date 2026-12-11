@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/spf13/cobra"
@@ -373,11 +374,11 @@ type checkSealer struct {
 }
 
 func (s checkSealer) checker() (Checker, error) {
-	trusted, err := ParseKeys(s.t.Profile.TrustedKeys)
+	trusted, cose, err := profileTrust(s.t.Profile)
 	if err != nil {
 		return Checker{}, err
 	}
-	return Checker{Log: targetCheckLog{s.t}, Key: s.key, Trusted: trusted, Pin: s.pin, Operator: s.operator, Developer: s.developer}, nil
+	return Checker{Log: targetCheckLog{s.t}, Key: s.key, Trusted: trusted, TrustedCOSE: cose, Pin: s.pin, Operator: s.operator, Developer: s.developer}, nil
 }
 
 func (s checkSealer) claim(ctx context.Context, answer artifact.Record) (string, error) {
@@ -406,8 +407,8 @@ func checkPayloadOf(r artifact.Record) (map[string]any, error) {
 // verifiedPayload verifies the record against the trusted keys and returns
 // its payload only when that payload is the original the signed capsule
 // commits to, so an unbound attachment named payload never passes for it.
-func verifiedPayload(r artifact.Record, trusted []ed25519.PublicKey) (map[string]any, error) {
-	checks, err := artifact.Verify(r, trusted)
+func verifiedPayload(r artifact.Record, trusted []ed25519.PublicKey, cose ...cosekey.Key) (map[string]any, error) {
+	checks, err := artifact.Verify(r, trusted, trustMLDSA(cose))
 	if err != nil {
 		return nil, err
 	}
@@ -727,11 +728,11 @@ func newRecordAnswerCommand() *cobra.Command {
 			if e != nil {
 				return e
 			}
-			trusted, e := ParseKeys(p.TrustedKeys)
+			trusted, cose, e := profileTrust(p)
 			if e != nil {
 				return e
 			}
-			m, e := verifiedPayload(rec, trusted)
+			m, e := verifiedPayload(rec, trusted, cose...)
 			if e != nil {
 				return InputError(fmt.Sprintf("the --check file is not a verified answer of a key this profile trusts: %v", e))
 			}
