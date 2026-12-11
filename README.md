@@ -1104,10 +1104,14 @@ no profile or key unless a record is signed with ML-DSA
 - interval coverage and each record's inclusion under that checkpoint;
 - disclosures.
 
-The verdict also applies parts of AAC's strict reading, which goes beyond Disclosure Bundle -01: the record and producer-signature checks; for a `producer-selected` bundle (a selection the draft does not define), the strict interval coverage and per-record membership; and the strict `category_coverage` check. A bundle whose `category_coverage` member fails `category_coverage_form` or `category_coverage_signature` prints `INVALID`, as AAC's strict verifier does, and the report lists the member's five properties. `verify --bundle` supplies no category sets, Evidence Request or record categories, so `category_coverage_set_registered`, `category_coverage_request` and `category_coverage_consistency` are not decided here (they print `NOT_PRESENT`, `INCONCLUSIVE` or `NOT_CHECKED`) and never change the verdict.
+The verdict also applies parts of AAC's strict reading, which goes beyond Disclosure Bundle -01: the record and producer-signature checks; for a `producer-selected` bundle (a selection -01 does not define; -03 §6.2 does), the strict interval coverage and per-record membership; and the strict `category_coverage` check. A bundle whose `category_coverage` member fails `category_coverage_form` or `category_coverage_signature` prints `INVALID`, as AAC's strict verifier does, and the report lists the member's five properties. `verify --bundle` supplies no category sets, Evidence Request or record categories, so `category_coverage_set_registered`, `category_coverage_request` and `category_coverage_consistency` are not decided here (they print `NOT_PRESENT`, `INCONCLUSIVE` or `NOT_CHECKED`) and never change the verdict.
 The output names the reading in `checked_against`:
 `{"checks": "aac-strict", "bundle_draft": "draft-mih-zhang-agent-disclosure-bundle-01"}`.
 These are the only values today, and the set is closed; a new value is a new release note.
+The posted revision of the draft is -03. `verify --bundle` does not yet meet it: it
+reports an empty-history Bundle (-03 §3.1) as `INVALID`
+([agent-action-capsule#925](https://github.com/action-state-group/agent-action-capsule/issues/925)),
+so it still names -01.
 Each member bundle of a `composed/v1` block carries the same `checked_against`.
 
 It prints each claim's status and the bundle digest. A `composed/v1` extension is verified
@@ -1157,7 +1161,7 @@ a page for such a bundle shows the uninterpreted content unchecked;
 `presentation list` reads a bundle with capsule-viewer's own check, not this verdict.
 
 **composed/v1.** A bundle carrying the `composed/v1` extension
-(draft-mih-zhang-agent-disclosure-bundle-01 §7.2: one evidence set built from
+(draft-mih-zhang-agent-disclosure-bundle-03 §8.2: one evidence set built from
 several responders' answers to Evidence Requests) is checked too, through the
 agent-action-capsule Go library (v0.7.0). Its `extensions` entry has `status`
 (`pass`, `withheld` or `fail`) and a `composed` object reporting, separately:
