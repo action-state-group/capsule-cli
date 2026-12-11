@@ -300,7 +300,7 @@ func assessBundle(value map[string]interface{}, result aacbundle.VerificationRes
 	}
 
 	signatures, signatureStates := signaturesClaim(strict)
-	env.noteUnchecked(signatureStates)
+	env.noteUnchecked(value, signatureStates)
 	signedCheckpoint, statement := CheckpointClaim(value)
 	witnesses, witnessReceipts := witnessClaim(value, statement, directory)
 	categoryCoverage, coverageClaim := categoryCoverageClaim(strict)

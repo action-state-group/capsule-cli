@@ -87,7 +87,7 @@ type assessEnv struct {
 	keys        []cosekey.Key
 	newReader   ExtensionReaderFactory
 	readerError error
-	unchecked   map[string]bool
+	unchecked   map[[2]string]bool
 }
 
 // options are the AAC verifier options of this assessment. The only ML-DSA
@@ -100,16 +100,22 @@ func (e *assessEnv) options() aacbundle.Options {
 	return options
 }
 
-// noteUnchecked records the signatures AAC could not check for want of a key.
-func (e *assessEnv) noteUnchecked(states map[string]string) {
-	for id, state := range states {
-		if state != envelope.Unchecked {
+// noteUnchecked records the signatures of a bundle's records that AAC could
+// not check for want of a key. Composed members may carry one record twice,
+// counted once, or one capsule under two signatures, counted as two.
+func (e *assessEnv) noteUnchecked(value map[string]interface{}, states map[string]string) {
+	records, _ := value["records"].([]interface{})
+	for _, raw := range records {
+		record, _ := raw.(map[string]interface{})
+		id, _ := record["capsule_id"].(string)
+		if states[id] != envelope.Unchecked {
 			continue
 		}
 		if e.unchecked == nil {
-			e.unchecked = map[string]bool{}
+			e.unchecked = map[[2]string]bool{}
 		}
-		e.unchecked[id] = true
+		signature, _ := record["signature"].(string)
+		e.unchecked[[2]string{id, signature}] = true
 	}
 }
 
@@ -155,7 +161,8 @@ func AssessBundle(value map[string]interface{}, directory *witness.Directory, ne
 // AssessBundleWithKeys is AssessBundle with the verifier's own ML-DSA public
 // keys (see ParseCOSEKeys), for the bundle's records and those of its composed
 // members. A record signed with ML-DSA whose key is not among them is not
-// checked. With a nil factory the verdict and report are BundleVerdict's.
+// checked. With no keys and a nil factory the verdict and report are
+// BundleVerdict's.
 func AssessBundleWithKeys(value map[string]interface{}, directory *witness.Directory, keys []cosekey.Key, newReader ExtensionReaderFactory) (verdict, pageVerdict string, report map[string]any, err error) {
 	env := &assessEnv{directory: directory, keys: keys, newReader: newReader}
 	verdict, pageVerdict, report = bundleAssessment(value, env)

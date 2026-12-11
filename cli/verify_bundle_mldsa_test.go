@@ -175,16 +175,35 @@ func TestVerifyBundleChecksMLDSARecordsUnderTheGivenKeys(t *testing.T) {
 // A signature that fails under the key that resolves it is a bad signature,
 // not an unchecked one.
 func TestVerifyBundleRejectsAnAlteredMLDSASignature(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	value, c := mldsaBundle(t, vector65)
-	altered, err := DecodeBundleJSON(mldsaVector(t, "mldsa65-signature-altered").Record)
-	require.NoError(t, err)
-	value["records"].([]interface{})[0].(map[string]interface{})["signature"] = altered["signature"]
-	result, message, err := verifyBundleWith(t, writeBundle(t, value), "--trusted-cose-key", c.Keys[0])
-	require.ErrorIs(t, err, ErrBundleInvalid)
-	assert.Equal(t, 1, ExitCode(err))
-	assert.Equal(t, "INVALID", result["verdict"])
-	assert.NotContains(t, message, "not checked")
+	for _, name := range []string{vector65, vector87} {
+		for _, shape := range []string{"plain", "composed member"} {
+			t.Run(name+", "+shape, func(t *testing.T) {
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				value, c := mldsaBundle(t, name)
+				record := value["records"].([]interface{})[0].(map[string]interface{})
+				signature, err := hex.DecodeString(record["signature"].(string))
+				require.NoError(t, err)
+				signature[len(signature)-1] ^= 1
+				record["signature"] = hex.EncodeToString(signature)
+				if shape == "composed member" {
+					value = composedAround(t, []interface{}{}, value)
+				}
+				result, message, err := verifyBundleWith(t, writeBundle(t, value), "--trusted-cose-key", c.Keys[0])
+				require.ErrorIs(t, err, ErrBundleInvalid)
+				assert.Equal(t, 1, ExitCode(err))
+				assert.Equal(t, "INVALID", result["verdict"])
+				assert.NotContains(t, message, "not checked")
+				if shape == "composed member" {
+					_, composed := composedOf(t, result)
+					result = composed["members"].([]interface{})[0].(map[string]interface{})["bundle"].(map[string]interface{})
+				}
+				assert.Equal(t, "fail", status(result, "producer_signatures"))
+				for _, state := range result["record_signatures"].(map[string]interface{}) {
+					assert.Equal(t, "invalid", state)
+				}
+			})
+		}
+	}
 }
 
 // A key the bundle carries is not one the verifier trusts.
@@ -219,6 +238,20 @@ func TestVerifyBundleAddsTheFlagKeysToTheProfileKeys(t *testing.T) {
 	_, message, err = verifyBundleWith(t, path, "--trusted-cose-key", c87.Keys[0])
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Contains(t, message, "was not checked")
+}
+
+// The hint counts signatures: two signers of one capsule are two, and one
+// record carried by two members is one.
+func TestVerifyBundleCountsTheUncheckedSignatures(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	a, _ := mldsaBundle(t, vector65)
+	b, _ := mldsaBundle(t, vector87)
+	_, message, err := verifyBundleWith(t, writeBundle(t, composedAround(t, []interface{}{}, a, b)))
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, "2 record signatures were not checked: no trusted COSE_Key matches their keys; give the producer's key with --trusted-cose-key <hex COSE_Key>", message)
+	_, message, err = verifyBundleWith(t, writeBundle(t, composedAround(t, []interface{}{}, a, a)))
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, oneUnchecked, message)
 }
 
 // The keys reach the plain reading, which the composed block's same_key join

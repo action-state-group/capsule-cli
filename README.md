@@ -1122,10 +1122,11 @@ and does not gate; any other extension, and any countersignature, is listed as c
 
 <a id="mldsa-records-in-a-bundle"></a>
 **ML-DSA records in a bundle.** A record signed with ML-DSA-65 or ML-DSA-87 is checked only under the public
-keys you give, never under a key the bundle carries:
+keys you give, never under a key the bundle carries. Put the producer's public
+key, a COSE_Key in hex, in `PRODUCER_COSE_KEY_HEX`:
 
 ```bash
-capsulectl verify --bundle BUNDLE.json --trusted-cose-key <hex COSE_Key>
+capsulectl verify --bundle BUNDLE.json --trusted-cose-key "$PRODUCER_COSE_KEY_HEX"
 capsulectl verify --bundle BUNDLE.json --profile NAME   # the profile's trusted_cose_keys
 ```
 
@@ -1133,9 +1134,9 @@ capsulectl verify --bundle BUNDLE.json --profile NAME   # the profile's trusted_
 `trusted_cose_keys` (on `profile update` the same flag sets the whole list).
 With `--profile` only the profile file is read; no store is opened. The keys
 cover the bundle's composed members too. A record whose key you did not give is
-not checked: the verdict is `INCOMPLETE` (exit 3), and the error says how many
-signatures were not checked. A signature that fails under its key is `INVALID`
-(exit 1).
+not checked: if nothing else failed, the verdict is `INCOMPLETE` (exit 3) and
+the error says how many signatures were not checked. A signature that fails
+under its key is `INVALID` (exit 1).
 
 **An extension this verifier does not read.** An extension kind that `verify --bundle`
 does not interpret, such as a plugin's profile for its own records, is covered
