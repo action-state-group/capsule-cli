@@ -199,6 +199,11 @@ plugin failure are sealed too. Run the action only when `SealAnswer` succeeded a
 whose signatures the log's own answer capsules may carry. `approver_keys` (in the
 pin) are the people who may answer.
 
+To sign with ML-DSA, set `Identity` (an `emit.SigningIdentity`) instead of `Key`,
+list the trusted ML-DSA keys of the log's answers in `TrustedCOSE`, and make the
+log a `CheckIdentityLog`: `PublishWith(ctx, req, identity)` does what `Publish`
+does, sealing with that identity and only that one. Approver keys stay Ed25519.
+
 `CheckLog` has four methods, all on the plugin's one log:
 
 | Method | What it must do |

@@ -1,18 +1,24 @@
 package cli
 
 import (
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
+	"github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/veraison/go-cose"
@@ -288,4 +294,82 @@ func TestVerifyCapsuleReportsAnUnlistedMLDSAPaddingRecordAsNotChecked(t *testing
 	result, err := verifyCapsuleOutput(t, path)
 	require.ErrorIs(t, err, ErrPartial, result)
 	assert.Contains(t, result["producer_signature"], "not_performed")
+}
+
+// disclosureSigner signs with a local ML-DSA-65 key.
+type disclosureSigner struct{ key *mldsa.PrivateKey }
+
+func (s disclosureSigner) Algorithm() cose.Algorithm { return emit.AlgorithmMLDSA65 }
+
+func (s disclosureSigner) Sign(random io.Reader, content []byte) ([]byte, error) {
+	return s.key.Sign(random, content, &mldsa.Options{})
+}
+
+// mldsaDisclosure is a signed disclosure line as capsule-emit's writer makes
+// one: the Producer Envelope signs the line's id, and key_id is its kid, the
+// key's thumbprint. emit.Sign signs only Capsules, so the envelope is built
+// here.
+func mldsaDisclosure(t *testing.T, key *mldsa.PrivateKey, kid, keyID []byte) artifact.Record {
+	t.Helper()
+	body := map[string]any{"kind": "disclosure_record", "what": "x"}
+	raw, err := canonical.JCS(body)
+	require.NoError(t, err)
+	sum := sha256.Sum256(raw)
+	id := hex.EncodeToString(sum[:])
+	protected := []byte{0xa3}
+	for _, item := range []any{3, emit.ContentType, 4, kid, 1, int64(emit.AlgorithmMLDSA65)} {
+		encoded, err := cbor.Marshal(item)
+		require.NoError(t, err)
+		protected = append(protected, encoded...)
+	}
+	wrapped, err := cbor.Marshal(protected)
+	require.NoError(t, err)
+	message := cose.NewSign1Message()
+	message.Headers.RawProtected = wrapped
+	message.Headers.Protected.SetAlgorithm(emit.AlgorithmMLDSA65)
+	message.Payload = sum[:]
+	require.NoError(t, message.Sign(rand.Reader, nil, disclosureSigner{key}))
+	signature, err := message.MarshalCBOR()
+	require.NoError(t, err)
+	body["capsule_id"], body["signature"], body["key_id"] = id, hex.EncodeToString(signature), hex.EncodeToString(keyID)
+	line, err := json.Marshal(body)
+	require.NoError(t, err)
+	return artifact.Record{CapsuleID: id, Class: artifact.ClassEntry, Capsule: line}
+}
+
+func TestLedgerChecksAnMLDSADisclosureLine(t *testing.T) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	identity, err := emit.NewMLDSA65SigningIdentity(key)
+	require.NoError(t, err)
+	listed := coseKey(t, "mldsa65", hex.EncodeToString(identity.PublicKey()))
+	_, other := mldsaIdentity(t)
+	verify := func(keyID []byte, trusted ...string) map[string]any {
+		record := mldsaDisclosure(t, key, identity.KeyID(), keyID)
+		newLedger(t, record)
+		p, err := LoadProfile("led")
+		require.NoError(t, err)
+		p.TrustedKeys, p.TrustedCOSEKeys = nil, trusted
+		require.NoError(t, SaveProfile(p, true))
+		out, _ := invoke(t, "", "verify", "--profile", "led")
+		var report map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out[:strings.LastIndex(out, "}")+1]), &report), out)
+		return report
+	}
+	findings := func(report map[string]any, list string) string {
+		raw, err := json.Marshal(report[list])
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	matched := verify(identity.KeyID(), listed)
+	assert.NotContains(t, findings(matched, "could_not_check"), ledgerWords("finding.ledger.signature", nil))
+	assert.NotContains(t, findings(matched, "failed"), ledgerWords("finding.ledger.key", nil))
+
+	for _, trusted := range [][]string{nil, {other}} {
+		assert.Contains(t, findings(verify(identity.KeyID(), trusted...), "could_not_check"), ledgerWords("finding.ledger.signature", nil))
+	}
+
+	substituted := verify(identity.PublicKey()[:32], listed)
+	assert.Contains(t, findings(substituted, "failed"), ledgerWords("finding.ledger.key", nil))
 }

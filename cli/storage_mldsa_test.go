@@ -253,5 +253,79 @@ func TestPublishWithRefusesAnUnlistedIdentity(t *testing.T) {
 	identity, _ := mldsaIdentity(t)
 	target := initialized(t, p)
 	_, err := target.PublishWith(t.Context(), fixtureRequest(t), identity)
-	assert.ErrorIs(t, err, artifact.ErrInvalid)
+	assert.ErrorIs(t, err, artifact.ErrUntrustedSigner)
+}
+
+// ownedRecorder is a plugin log that notes whether it was asked to publish.
+type ownedRecorder struct {
+	OwnedLog
+	called bool
+}
+
+func (o *ownedRecorder) PublishWith(context.Context, Request, emit.SigningIdentity) (Publication, error) {
+	o.called = true
+	return Publication{}, nil
+}
+
+func TestPublishWithOnAPluginLogChecksTheProfilesTrust(t *testing.T) {
+	identity, listed := mldsaIdentity(t)
+	p, _ := profileFixture(t)
+	owned := &ownedRecorder{}
+	target := &Target{Profile: p, Owned: owned}
+	_, err := target.PublishWith(t.Context(), fixtureRequest(t), identity)
+	require.ErrorIs(t, err, artifact.ErrUntrustedSigner)
+	assert.False(t, owned.called)
+
+	target.Profile.TrustedCOSEKeys = []string{listed}
+	_, err = target.PublishWith(t.Context(), fixtureRequest(t), identity)
+	require.NoError(t, err)
+	assert.True(t, owned.called)
+}
+
+func TestGetCapsuleWithKeys(t *testing.T) {
+	p := sqliteProfile(t)
+	identity, listed := mldsaIdentity(t)
+	p.TrustedCOSEKeys = []string{listed}
+	target := initialized(t, p)
+	pub, err := target.PublishWith(t.Context(), fixtureRequest(t), identity)
+	require.NoError(t, err)
+	keys, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	require.NoError(t, err)
+	capsule, err := GetCapsuleWithKeys(t.Context(), target.Artifacts, pub.CapsuleID, keys)
+	require.NoError(t, err)
+	assert.Equal(t, hex.EncodeToString(identity.KeyID()), capsule["key_id"])
+	_, err = GetCapsule(t.Context(), target.Artifacts, pub.CapsuleID)
+	assert.Error(t, err)
+}
+
+// The profile's Ed25519 key signed no ML-DSA record, so a bundle built around
+// one does not declare it unless the caller names a key.
+func TestMLDSABundleLeavesOutTheInferredProducerKey(t *testing.T) {
+	p := sqliteProfile(t)
+	identity, listed := mldsaIdentity(t)
+	p.TrustedCOSEKeys = []string{listed}
+	require.NoError(t, SaveProfile(p, false))
+	_, err := invoke(t, "", "store", "init", "--profile", p.Name)
+	require.NoError(t, err)
+	target, err := OpenTarget(t.Context(), p, UsePublication)
+	require.NoError(t, err)
+	pub, err := target.PublishWith(t.Context(), fixtureRequest(t), identity)
+	require.NoError(t, err)
+	require.NoError(t, target.Close())
+	out, err := invoke(t, "", "cll", "checkpoint", "create", "--profile", p.Name)
+	require.NoError(t, err, out)
+
+	declared := func(extra ...string) bool {
+		path := filepath.Join(t.TempDir(), "bundle.json")
+		out, err := invoke(t, "", append([]string{"bundle", "--root", pub.CapsuleID, "--out", path, "--profile", p.Name}, extra...)...)
+		require.NoError(t, err, out)
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		bundle, err := DecodeBundleJSON(raw)
+		require.NoError(t, err)
+		_, ok := DeclaredProducerKey(bundle)
+		return ok
+	}
+	assert.False(t, declared())
+	assert.True(t, declared("--producer-key", p.TrustedKeys[0]))
 }

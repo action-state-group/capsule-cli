@@ -134,6 +134,10 @@ func ReportRowsShown(value map[string]interface{}) (shown, total int, ok bool) {
 	return shown, len(rows), true
 }
 
+// errMLDSAPage refuses a page of a bundle whose records are signed with
+// ML-DSA: the page's own check reads Ed25519 only.
+var errMLDSAPage = Hint(ErrPartial, "no page written: a page cannot check ML-DSA signatures yet and would show them as failed; write the bundle with --out and check it with `capsulectl verify --bundle FILE --profile NAME`")
+
 // errJSONLPage refuses a page on a profile whose log a plugin keeps: its
 // bundles carry the plugin's own records (closes, disclosures, index roots)
 // beside the capsules, and discloses headers, none of which a page shows.

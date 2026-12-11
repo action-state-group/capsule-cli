@@ -84,6 +84,27 @@ func DeclaredProducerKey(bundle map[string]interface{}) (ed25519.PublicKey, bool
 	return ed25519.PublicKey(key), true
 }
 
+// declarableProducerKey drops the producer key inferred from the profile when
+// the root record is signed with ML-DSA: that Ed25519 key did not sign it,
+// and producer-key/v1 holds no other kind. A key given with --producer-key
+// stays. A root that cannot be read is left for AssembleBundle to report.
+func declarableProducerKey(c *cobra.Command, artifacts BundleArtifacts, root string, cose []cosekey.Key, key ed25519.PublicKey) (ed25519.PublicKey, error) {
+	if c.Flags().Lookup("producer-key") != nil {
+		if given, err := c.Flags().GetString("producer-key"); err != nil || given != "" {
+			return key, err
+		}
+	}
+	record, err := artifacts.Get(c.Context(), root)
+	if err != nil {
+		return key, nil
+	}
+	switch envelope.VerifyWithKeys(root, record.ProducerEnvelope, cose).Alg {
+	case envelope.COSEAlgorithmMLDSA65, envelope.COSEAlgorithmMLDSA87:
+		return nil, nil
+	}
+	return key, nil
+}
+
 // bundleProducerKey chooses the key a bundle declares as the producer's:
 // --producer-key when given (an operator whose countersigning key differs
 // from its ledger key declares the one a self-countersignature would carry),
@@ -340,7 +361,12 @@ func GetCapsule(ctx context.Context, artifacts BundleArtifacts, id string) (map[
 	return getCapsule(ctx, artifacts, id, nil)
 }
 
-// getCapsule is GetCapsule with the ML-DSA keys that resolve an envelope.
+// GetCapsuleWithKeys is GetCapsule for a record that may be signed with
+// ML-DSA: keys resolve the envelope's kid (see BundleOptions.CandidateKeys).
+func GetCapsuleWithKeys(ctx context.Context, artifacts BundleArtifacts, id string, keys []cosekey.Key) (map[string]interface{}, error) {
+	return getCapsule(ctx, artifacts, id, keys)
+}
+
 func getCapsule(ctx context.Context, artifacts BundleArtifacts, id string, keys []cosekey.Key) (map[string]interface{}, error) {
 	record, err := artifacts.Get(ctx, id)
 	if err != nil {
@@ -667,6 +693,8 @@ func bundleCommands() []*cobra.Command {
 					return err
 				}
 				encoded = bundle
+			} else if producerKey, err = declarableProducerKey(c, target.Artifacts, root, cose, producerKey); err != nil {
+				return err
 			} else if value, err = AssembleBundle(c.Context(), target.Artifacts, target.Log, profile.LogID, BundleOptions{Root: root, ClosureDepth: closureDepth, Payloads: payloads, Suppress: suppressSet, WithDisclosure: disclosure || permalink, ProducerKey: producerKey, CandidateKeys: cose}); err != nil {
 				return err
 			}
@@ -679,10 +707,12 @@ func bundleCommands() []*cobra.Command {
 				if profile.HasPluginLog() {
 					pageErr = errJSONLPage
 				} else {
-					if len(cose) > 0 {
-						pageErr = PageGateWithKeys(value, cose, nil)
-					} else {
-						pageErr = bundlePageGate(value)
+					pageErr = bundlePageGate(value)
+					// A bundle that passes only with ML-DSA keys is sound,
+					// but the page cannot check those signatures and would
+					// call them failed (capsule-viewer#1066).
+					if pageErr != nil && len(cose) > 0 && PageGateWithKeys(value, cose, nil) == nil {
+						pageErr = errMLDSAPage
 					}
 				}
 				if pageErr != nil && use == "disclose" {

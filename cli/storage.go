@@ -11,10 +11,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
@@ -673,6 +675,21 @@ func RequirePublisherKey(p Profile, private ed25519.PrivateKey) error {
 	return errors.Join(ErrInput, artifact.ErrUntrustedSigner)
 }
 
+// requirePublisherIdentity refuses an identity whose public key p does not
+// list.
+func requirePublisherIdentity(p Profile, identity emit.SigningIdentity) error {
+	keys, cose, err := profileTrust(p)
+	if err != nil {
+		return err
+	}
+	public := identity.PublicKey()
+	if slices.ContainsFunc(keys, func(k ed25519.PublicKey) bool { return bytes.Equal(k, public) }) ||
+		slices.ContainsFunc(cose, func(k cosekey.Key) bool { return bytes.Equal(k.Pub, public) }) {
+		return nil
+	}
+	return errors.Join(ErrInput, artifact.ErrUntrustedSigner)
+}
+
 // preparePublication persists the deterministic record through the artifact SDK.
 // Retries reuse the frozen request and signer.
 func (t *Target) preparePublication(ctx context.Context, r Request, private ed25519.PrivateKey) (Publication, error) {
@@ -715,6 +732,11 @@ type OwnedIdentityLog interface {
 // keeps the envelope already stored, since an ML-DSA signature differs on
 // every signing.
 func (t *Target) PublishWith(ctx context.Context, r Request, identity emit.SigningIdentity) (Publication, error) {
+	// Checked here because a plugin's log does not go through the artifact
+	// store's own check.
+	if err := requirePublisherIdentity(t.Profile, identity); err != nil {
+		return Publication{}, err
+	}
 	if t.Owned != nil {
 		owned, ok := t.Owned.(OwnedIdentityLog)
 		if !ok {

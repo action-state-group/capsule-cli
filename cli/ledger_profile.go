@@ -29,6 +29,8 @@ import (
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	aacenvelope "github.com/action-state-group/agent-action-capsule/go/envelope"
 	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	artifactmysql "github.com/action-state-group/capsule-emit/go/artifact/mysql"
@@ -460,6 +462,10 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 		return err
 	}
 	ledgerBoundTaken()
+	cose, err := ParseCOSEKeys(p.TrustedCOSEKeys)
+	if err != nil {
+		return err
+	}
 	var latest []byte
 	var covered uint64
 	if state.Checkpoint != nil {
@@ -503,7 +509,7 @@ func verifyLedger(c *cobra.Command, p Profile) (err error) {
 		case err != nil:
 			return err
 		case r.Class == artifact.ClassEntry:
-			v = gradeEntry(r.Capsule, at.CapsuleID)
+			v = gradeEntry(r.Capsule, at.CapsuleID, cose...)
 			if v.checkpoint != nil && bytes.Equal(v.checkpoint, latest) {
 				stamped = true
 			}
@@ -604,7 +610,7 @@ type lineVerdict struct {
 
 // gradeEntry grades an `entry` record, which makes no claim of its own: its
 // content is judged by what it says it is.
-func gradeEntry(line []byte, id string) lineVerdict {
+func gradeEntry(line []byte, id string, cose ...cosekey.Key) lineVerdict {
 	record, err := aacbundle.Decode(line)
 	if err == nil {
 		_, err = emit.DecodePayload(line) // refuses a repeated member name
@@ -613,7 +619,7 @@ func gradeEntry(line []byte, id string) lineVerdict {
 	if err == nil {
 		switch record["kind"] {
 		case "disclosure_record":
-			grade = func() lineVerdict { return gradeDisclosure(record, id) }
+			grade = func() lineVerdict { return gradeDisclosure(record, id, cose) }
 		case "checkpoint_stamp":
 			grade = func() lineVerdict { return gradeStamp(line, id) }
 		case "checkpoint_witness_backfill":
@@ -632,7 +638,7 @@ func gradeEntry(line []byte, id string) lineVerdict {
 }
 
 // A disclosure record's id is the digest of its body without the signature.
-func gradeDisclosure(record map[string]any, id string) lineVerdict {
+func gradeDisclosure(record map[string]any, id string, cose []cosekey.Key) lineVerdict {
 	body := make(map[string]any, len(record))
 	for k, v := range record {
 		if k != "capsule_id" && k != "signature" && k != "key_id" {
@@ -654,13 +660,18 @@ func gradeDisclosure(record map[string]any, id string) lineVerdict {
 	if err != nil {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.signature", nil)}
 	}
-	result, err := emit.VerifyEnvelope(id, signed)
-	if err != nil {
+	// cose resolves an ML-DSA envelope, which names its key by thumbprint.
+	public := make([][]byte, len(cose))
+	for i, key := range cose {
+		public[i] = key.Pub
+	}
+	if _, err := emit.VerifyEnvelopeWithKeys(id, signed, public...); err != nil {
 		return lineVerdict{unchecked: ledgerWords("finding.ledger.signature", nil)}
 	}
-	// The digest does not cover key_id, so it is held to the envelope's key.
+	// The digest does not cover key_id, so it is held to the envelope's kid:
+	// the key itself for Ed25519, its thumbprint for ML-DSA.
 	carried, _ := record["key_id"].(string)
-	if key, err := hex.DecodeString(carried); err != nil || !bytes.Equal(key, result.PublicKey) {
+	if key, err := hex.DecodeString(carried); err != nil || !bytes.Equal(key, aacenvelope.ProtectedKID(signed)) {
 		return lineVerdict{failed: ledgerWords("finding.ledger.key", nil)}
 	}
 	return lineVerdict{}
