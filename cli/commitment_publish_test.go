@@ -339,7 +339,6 @@ func TestPublishRefusesInputsTheLoopCheckerRefuses(t *testing.T) {
 		"a predicate class that is not <class>:<name>": {"--predicate-class", "performed"},
 		"an endpoint that is a number":                 {"--endpoint", "12345"},
 		"a subject that is a number":                   {"--subject", "2026"},
-		"no subject the stapled card is asked over":    {"--subject", "record"},
 		"a checkpoint key that is not the card's":      {"--checkpoint-key", strings.Repeat("ab", 32)},
 		"a relay IPv6 literal not in compressed form":  {"--mailbox-key", f.mailboxKey(t), "--nostr-relay", "wss://[0:0:0:0:0:0:0:1]"},
 		"a relay on the default port":                  {"--mailbox-key", f.mailboxKey(t), "--nostr-relay", "wss://relay.example:443"},

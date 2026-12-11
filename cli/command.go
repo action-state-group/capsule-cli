@@ -819,7 +819,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}
 	replaceCommands(root, extra)
 	applyGrafts(root)
-	if pluginTree.building {
+	if buildingPlugin != nil {
 		own := map[string]bool{}
 		for _, c := range extra {
 			own[c.Name()] = true
@@ -830,7 +830,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 				c.Hidden, hidden[c.Name()] = true, true
 			}
 		}
-		if pluginTree.ownOnly {
+		if buildingPlugin.OwnCommandsOnly {
 			// A hidden core command runs only on a line the core forwarded for
 			// a page (pageLineEnv): the plugin's public commands are its own.
 			root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {

@@ -858,19 +858,17 @@ func resolveSigner(dir countersignerDirectory, keyHex string) (countersignerDire
 	if len(keyHex) != 2*ed25519.PublicKeySize || !IsLowerHex(keyHex) {
 		return match, false
 	}
-	found := false
 	for _, row := range dir.Countersigners {
 		if row.Name == "" || !slices.Contains(row.KeyIDs, keyHex) {
 			continue
 		}
-		if found && row.Name != match.Name {
+		if match.Name == "" {
+			match = row
+		} else if row.Name != match.Name {
 			return countersignerDirectoryRow{}, false
 		}
-		if !found {
-			match, found = row, true
-		}
 	}
-	return match, found
+	return match, match.Name != ""
 }
 
 // countersignatureReport is one countersignatures[] entry's verify outcome:

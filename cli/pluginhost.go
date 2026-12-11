@@ -59,9 +59,16 @@ type LogIDOwner interface {
 	OwnsLogID(p Profile, logID string) bool
 }
 
+// underLogID reports whether logID has the form "<log_id>/<suffix>" of a log
+// under the profile's.
+func underLogID(p Profile, logID string) bool {
+	suffix, ok := strings.CutPrefix(logID, p.LogID+"/")
+	return ok && suffix != ""
+}
+
 // backendOwnsLogID is whether p's in-process backend declares logID.
 func backendOwnsLogID(p Profile, logID string) bool {
-	if !strings.HasPrefix(logID, p.LogID+"/") || len(logID) == len(p.LogID)+1 {
+	if !underLogID(p, logID) {
 		return false
 	}
 	b, ok := backendFor(p).(LogIDOwner)
@@ -341,10 +348,10 @@ type PluginMetadata struct {
 	OwnCommandsOnly bool
 }
 
-// pluginTree is set by NewPluginCommand before it builds its tree: the core
+// buildingPlugin is set while NewPluginCommand builds its tree: the core
 // commands are left out of its help, and refused for a plugin that asks for
 // OwnCommandsOnly.
-var pluginTree struct{ building, ownOnly bool }
+var buildingPlugin *PluginMetadata
 
 // NewCommandWith is the capsulectl tree with cmds added at the top level, in
 // the same process. Each replaces any core command of the same name: a
@@ -358,9 +365,9 @@ func NewCommandWith(cmds ...*cobra.Command) *cobra.Command {
 // named capsulectl-<name>, answering the cli-plugin-metadata handshake.
 func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Command {
 	runningPlugin = meta.Name
-	pluginTree.building, pluginTree.ownOnly = true, meta.OwnCommandsOnly
+	buildingPlugin = &meta
 	root := newCommand(false, cmds)
-	pluginTree.building, pluginTree.ownOnly = false, false
+	buildingPlugin = nil
 	root.Use = pluginLauncherPrefix + meta.Name
 	root.Short = "The capsulectl " + meta.Name + " plugin"
 	root.Long = pluginHelp(root, meta)
@@ -388,7 +395,7 @@ func pluginHelp(root *cobra.Command, meta PluginMetadata) string {
 	text += "\nCore commands run here too; `capsulectl --help` lists them."
 	var added []string
 	for _, g := range grafts {
-		added = append(added, "capsulectl "+strings.Join(g.path, " ")+" "+g.build().Name())
+		added = append(added, "capsulectl "+strings.Join(g.path, " ")+" "+g.name)
 	}
 	for _, command := range root.Commands() {
 		for _, flag := range strings.Fields(command.Annotations[pluginFlagsAnnotation]) {
