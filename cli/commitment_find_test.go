@@ -1129,3 +1129,35 @@ func TestFindDoesNotAskForADerivationTheNodeDoesNotList(t *testing.T) {
 	assert.Equal(t, "NOT_CHECKED: the commitment lists no derivation of a card it staples; only the stapled chains were checked", rep.Nodes[0].Live)
 	assert.Empty(t, asked)
 }
+
+// A node that offers only history_card/2 is sent a history_card/2 request.
+func TestFindAsksForTheCard2ItsNodeOffers(t *testing.T) {
+	asked := make(chan string, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Derivation string `json:"derivation"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		asked <- req.Derivation
+	}))
+	t.Cleanup(srv.Close)
+	old := commitmentClient
+	commitmentClient = srv.Client()
+	t.Cleanup(func() { commitmentClient = old })
+	f := newCard2PublishFixture(t)
+	out, err := f.publish(t, "--derivation", "history_card/2", "--endpoint", srv.URL+"/evidence", "--binding", "http")
+	require.NoError(t, err, out)
+	var published publishReport
+	require.NoError(t, json.Unmarshal([]byte(out), &published))
+	path := filepath.Join(f.dir, "out", published.NodeID+".json")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var doc struct {
+		KeyID string `json:"key_id"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	rep, err := find(t, "--file", path, "--no-pin", "--node-key", doc.KeyID)
+	require.NoError(t, err)
+	require.Len(t, asked, 1, rep.Nodes[0].Live)
+	assert.Equal(t, "history_card/2", <-asked)
+}
