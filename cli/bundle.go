@@ -703,6 +703,10 @@ func bundleCommands() []*cobra.Command {
 					}
 				}
 			}
+			// A permalink opens the same page, hosted.
+			if permalink && hasMLDSARecord(value, cose) {
+				return errMLDSAPage
+			}
 			// A disclose, and any bundle a plugin's log builds, is on record
 			// before its files are written.
 			recorded := use == "disclose" || target.Owned != nil

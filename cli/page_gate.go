@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
 )
 
 // A page that checks itself (`bundle --html`, `disclose --html`, a plugin's
@@ -134,9 +135,22 @@ func ReportRowsShown(value map[string]interface{}) (shown, total int, ok bool) {
 	return shown, len(rows), true
 }
 
-// errMLDSAPage refuses a page of a bundle whose records are signed with
-// ML-DSA: the page's own check reads Ed25519 only.
-var errMLDSAPage = Hint(ErrPartial, "no page written: a page cannot check ML-DSA signatures yet and would show them as failed; write the bundle with --out and check it with `capsulectl verify --bundle FILE --profile NAME`")
+// errMLDSAPage refuses a page, or a link to one, of a bundle whose records
+// are signed with ML-DSA: the page's own check reads Ed25519 only.
+var errMLDSAPage = Hint(ErrPartial, "no page written: a page cannot check ML-DSA signatures yet and would show them as failed; run `bundle` or `disclose` with --out FILE and without --html, then check it with `capsulectl verify --bundle FILE --profile NAME`")
+
+// hasMLDSARecord reports that a record of the bundle is signed with ML-DSA
+// under one of keys.
+func hasMLDSARecord(bundle map[string]interface{}, keys []cosekey.Key) bool {
+	records, _ := bundle["records"].([]interface{})
+	for _, record := range records {
+		signer, ok := envelope.RecordSigner(record, keys)
+		if ok && (signer.Alg == envelope.COSEAlgorithmMLDSA65 || signer.Alg == envelope.COSEAlgorithmMLDSA87) {
+			return true
+		}
+	}
+	return false
+}
 
 // errJSONLPage refuses a page on a profile whose log a plugin keeps: its
 // bundles carry the plugin's own records (closes, disclosures, index roots)

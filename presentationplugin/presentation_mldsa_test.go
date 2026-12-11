@@ -67,8 +67,13 @@ func TestNoPageIsWrittenForAnMLDSABundle(t *testing.T) {
 		assert.NoFileExists(t, page)
 	}
 
+	out, err := invoke(t, "", "permalink", "--root", root, "--profile", "pq")
+	require.Error(t, err, out)
+	assert.Contains(t, cli.SafeError(err), "a page cannot check ML-DSA signatures yet")
+	assert.NotContains(t, out, "#")
+
 	bundle := filepath.Join(dir, "bundle.json")
-	out, err := invoke(t, "", "disclose", "--root", root, "--out", bundle, "--profile", "pq")
+	out, err = invoke(t, "", "disclose", "--root", root, "--out", bundle, "--profile", "pq")
 	require.NoError(t, err, out)
 	out, err = invoke(t, "", "verify", "--bundle", bundle, "--profile", "pq")
 	require.NoError(t, err, out)
