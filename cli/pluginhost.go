@@ -366,11 +366,11 @@ func NewCommandWith(cmds ...*cobra.Command) *cobra.Command {
 func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Command {
 	runningPlugin = meta.Name
 	buildingPlugin = &meta
-	root := newCommand(false, cmds)
+	root, grafted := buildTree(false, cmds)
 	buildingPlugin = nil
 	root.Use = pluginLauncherPrefix + meta.Name
 	root.Short = "The capsulectl " + meta.Name + " plugin"
-	root.Long = pluginHelp(root, meta)
+	root.Long = pluginHelp(root, meta, grafted)
 	root.CompletionOptions.HiddenDefaultCmd = true
 	// It is reached as `capsulectl <name>`, so its help and its messages
 	// name its commands that way: `capsulectl ledger history`.
@@ -386,16 +386,16 @@ func NewPluginCommand(meta PluginMetadata, cmds ...*cobra.Command) *cobra.Comman
 
 // pluginHelp is the heading of a plugin's --help: whose it is, that the core
 // commands left out of the list still run, and what the plugin adds to them
-// (capsule-cli#722). It reads the tree as built, so call it on that tree.
-func pluginHelp(root *cobra.Command, meta PluginMetadata) string {
+// (capsule-cli#722). It reads the tree as built, so call it on that tree, with the lines buildTree returned for it.
+func pluginHelp(root *cobra.Command, meta PluginMetadata, grafted []string) string {
 	text := "The capsulectl " + meta.Name + " plugin. The commands listed here are the plugin's own."
 	if meta.OwnCommandsOnly {
 		return text
 	}
 	text += "\nCore commands run here too; `capsulectl --help` lists them."
 	var added []string
-	for _, g := range grafts {
-		added = append(added, "capsulectl "+meta.Name+" "+strings.Join(g.path, " ")+" "+g.name)
+	for _, line := range grafted {
+		added = append(added, "capsulectl "+meta.Name+" "+line)
 	}
 	for _, command := range root.Commands() {
 		if flags := strings.Fields(command.Annotations[pluginFlagsAnnotation]); len(flags) > 0 {

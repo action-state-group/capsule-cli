@@ -457,6 +457,14 @@ func NewCommand() *cobra.Command {
 // extra commands are added in process, each replacing a command of the same
 // name.
 func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
+	root, _ := buildTree(discover, extra)
+	return root
+}
+
+// buildTree builds the command tree and returns it with the lines for the
+// grafts it mounted (see applyGrafts), which a plugin's help lists. It
+// writes no package state for grafts, so trees may be built concurrently.
+func buildTree(discover bool, extra []*cobra.Command) (*cobra.Command, []string) {
 	root := &cobra.Command{Use: "capsulectl", Short: "Seal, store and publish AAC Capsules using named profiles", Version: CLIVersion, SilenceUsage: true, SilenceErrors: true}
 	root.SetVersionTemplate("capsulectl {{.Version}} (commit " + CLICommit + ")\n")
 	root.PersistentFlags().String("profile", "", "Named target for commands that operate on a profile")
@@ -818,7 +826,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 		addPluginCommands(root)
 	}
 	replaceCommands(root, extra)
-	applyGrafts(root)
+	grafted := applyGrafts(root)
 	if buildingPlugin != nil {
 		own := map[string]bool{}
 		for _, c := range extra {
@@ -854,7 +862,7 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 	}})
 	guardLedger(root)
 	applyHelpGroups(root)
-	return root
+	return root, grafted
 }
 
 // ownedStoreMissHint explains a `get` miss on a profile whose sqlite store a
