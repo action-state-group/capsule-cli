@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -118,6 +119,28 @@ func TestGraftCommandReplacesAChildAndRefusesAnUnknownPath(t *testing.T) {
 	grafts = nil
 	GraftCommand([]string{"cll", "nowhere"}, func() *cobra.Command { return &cobra.Command{Use: "x"} })
 	assert.PanicsWithValue(t, `GraftCommand: no core command "nowhere" on the path cll nowhere`, func() { NewCommandWith() })
+}
+
+// Building trees writes no graft state, so two trees can be built at once
+// (capsule-cli#829); run under -race, it fails when a build writes `grafts`.
+func TestBuildingTreesAtOnceSharesNoGraftState(t *testing.T) {
+	previous := grafts
+	t.Cleanup(func() { grafts = previous })
+	grafts = nil
+	GraftCommand([]string{"cll", "checkpoint"}, func() *cobra.Command { return &cobra.Command{Use: "cadence", Short: "grafted"} })
+	GraftCommand([]string{"cll", "checkpoint"}, func() *cobra.Command { return &cobra.Command{Use: "other", Short: "grafted"} })
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			root := NewCommandWith()
+			for _, name := range []string{"cadence", "other"} {
+				found, _, err := root.Find([]string{"cll", "checkpoint", name})
+				assert.NoError(t, err)
+				assert.Equal(t, "grafted", found.Short)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // --help in any form shows help and runs nothing: a disclose that parsed

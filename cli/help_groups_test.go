@@ -260,6 +260,7 @@ func TestAPluginsHelpIsThePlugins(t *testing.T) {
 	oldRunning, oldGrafts, oldExtensions := runningPlugin, grafts, bundleExtensions
 	t.Cleanup(func() { runningPlugin, grafts, bundleExtensions = oldRunning, oldGrafts, oldExtensions })
 	GraftCommand([]string{"cll", "checkpoint"}, func() *cobra.Command { return leaf("cadence", "", false) })
+	GraftCommand([]string{"cll", "checkpoint"}, func() *cobra.Command { return leaf("other", "", false) })
 	ExtendBundle(BundleExtension{Flags: func(f *pflag.FlagSet, use string) {
 		if use == "bundle" {
 			f.String("deal", "", "a deal")
@@ -271,7 +272,8 @@ func TestAPluginsHelpIsThePlugins(t *testing.T) {
 	out := runHelp(t, plugin())
 	assert.True(t, strings.HasPrefix(out, "The capsulectl deal plugin. The commands listed here are the plugin's own.\n"), out)
 	assert.Contains(t, out, "Core commands run here too; `capsulectl --help` lists them.")
-	assert.Contains(t, out, "  capsulectl deal cll checkpoint cadence\n  capsulectl deal bundle --deal\n")
+	assert.Contains(t, out, "  capsulectl deal cll checkpoint cadence\n  capsulectl deal cll checkpoint other\n  capsulectl deal bundle --deal\n")
+	assert.Equal(t, 1, strings.Count(out, "capsulectl deal cll checkpoint cadence"), out)
 	assert.NotContains(t, out, "Seal, store and publish AAC Capsules")
 	listed := out[strings.Index(out, "Expert:"):strings.Index(out, "Flags:")]
 	assert.Contains(t, listed, "\n  offer ")

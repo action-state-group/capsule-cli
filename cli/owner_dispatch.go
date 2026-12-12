@@ -176,7 +176,6 @@ func ExtendBundle(ext BundleExtension) { bundleExtensions = append(bundleExtensi
 type graft struct {
 	path  []string
 	build func() *cobra.Command
-	name  string // of the command build returned, once applied
 }
 
 var grafts []graft
@@ -185,7 +184,9 @@ var grafts []graft
 // (such as "cll", "checkpoint"), replacing a child of the same name. A plugin
 // calls it before building its tree. build runs once for each tree the
 // process builds, since a command keeps the flag values of its last run. A path
-// that names no core command is a programming error.
+// that names no core command is a programming error. Register every graft
+// before the first tree is built. Building a tree only reads the registered
+// grafts, so trees may be built at once if build is safe to call at once.
 func GraftCommand(path []string, build func() *cobra.Command) {
 	if len(path) == 0 {
 		panic("GraftCommand: a path names the core command to graft under")
@@ -193,9 +194,12 @@ func GraftCommand(path []string, build func() *cobra.Command) {
 	grafts = append(grafts, graft{path: append([]string(nil), path...), build: build})
 }
 
-// applyGrafts mounts the registered grafts on root.
-func applyGrafts(root *cobra.Command) {
-	for i, g := range grafts {
+// applyGrafts mounts the registered grafts on root and returns, for each, its
+// path and the name of the command build returned. The names belong to this
+// tree: the registered grafts are only read, so trees can be built at once.
+func applyGrafts(root *cobra.Command) []string {
+	var mounted []string
+	for _, g := range grafts {
 		parent := root
 		for _, name := range g.path {
 			var next *cobra.Command
@@ -210,9 +214,10 @@ func applyGrafts(root *cobra.Command) {
 			parent = next
 		}
 		built := g.build()
-		grafts[i].name = built.Name()
+		mounted = append(mounted, strings.Join(g.path, " ")+" "+built.Name())
 		replaceCommands(parent, []*cobra.Command{built})
 	}
+	return mounted
 }
 
 // pageBuilder is the page builder this process registered, or nil.
