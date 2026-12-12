@@ -4,12 +4,12 @@
 
 ## v0.1.12
 
-- A `ledger` profile that pins any key now holds disclosure lines to its pins. On
+- **Changed:** a `ledger` profile that pins any key now holds disclosure lines to its pins. On
   a profile with only Ed25519 `trusted_keys`, a disclosure line signed by a key it
   does not list reads as not checked, so a ledger that verified clean before can
   now report it; add the signer's key to the profile if you trust it. A profile
   with no pinned keys behaves as before. (#816)
-- A ledger's ML-DSA disclosure line is checked under those keys. On a ledger
+- A ledger's ML-DSA disclosure line is checked under the profile's `trusted_cose_keys`. On a ledger
   profile that lists `trusted_cose_keys`, a disclosure line signed by an Ed25519
   key it does not list now reads as not checked. (#815)
 - A profile's `trusted_cose_keys` (ML-DSA) are now trusted by its artifact store,
@@ -19,8 +19,8 @@
   setting. A profile that lists none behaves as before. No HTML page or
   permalink is made for a bundle of ML-DSA records, since the page cannot check
   them yet. (#815)
-- `verify --bundle` checks ML-DSA-65 and ML-DSA-87 record signatures, in the bundle and its composed members, under the keys you give: the new repeatable `--trusted-cose-key <hex COSE_Key>` and the `trusted_cose_keys` of `--profile`, added together. Without a matching key a record stays not checked, and if nothing else failed the command exits 3 with an error that says how to give the key. A `verify --bundle --profile NAME` run whose profile already lists the key can now pass, or fail, where it exited 3; a `--profile`, or a plugin's inherited profile, that cannot be loaded now exits 2. Go callers pass the same keys to `AssessBundleWithKeys` and `PageGateWithKeys` ([#811](https://github.com/action-state-group/capsule-cli/issues/811)).
-- `capsulectl commitment publish` signs the disclosure policy as a `disclosure-pack/0` member:
+- `verify --bundle` checks ML-DSA-65 and ML-DSA-87 record signatures, in the bundle and its composed members, under the keys you give: the new repeatable `--trusted-cose-key <hex COSE_Key>` and the `trusted_cose_keys` of `--profile`, added together. Without a matching key a record stays not checked, and if nothing else failed the command exits 3 with an error that says how to give the key. A `verify --bundle --profile NAME` run whose profile already lists the key can now pass, or fail, where it exited 3; a `--profile`, or a plugin's inherited profile, that cannot be loaded now exits 2. Go callers pass the same keys to `AssessBundleWithKeys` and `PageGateWithKeys` (#811).
+- `commitment publish` signs the disclosure policy as a `disclosure-pack/0` member:
   strangers are answered the stapled History card, and `--share-deal-half counterparty` (the
   default) lists the deal half for a counterparty. What is shared is unchanged. A reader that
   predates the member still checks the signature and digest, but can no longer tell that refusing a
@@ -51,13 +51,13 @@
   `BundleOptions.CandidateKeys` and `GetCapsuleWithKeys` resolve ML-DSA envelopes. A plugin log takes an
   identity through `OwnedIdentityLog` or `CheckIdentityLog`. (#815)
 - **Changed:** requires capsule-emit `go` at `401871d56b4e` (was `go/v0.7.0`), for the
-  disclosure pack `commitment publish` now signs. Built with release set 3.
+  disclosure pack `commitment publish` now signs. Built with release set 3 (`release-set.pin`).
 
 Pull requests: #812, #817, #819, #820, #823.
 
 ### Known issue
 
-- As in v0.1.11: on a `ledger` profile, a record signed by an ML-DSA key that `trusted_cose_keys` does not hold is graded `failed` and reported as changed. That result can mean only that the signer is not listed, not that the record was changed (capsule-cli#809).
+- As in v0.1.11: on a `ledger` profile, a record signed by an ML-DSA key that `trusted_cose_keys` does not hold is graded `failed` and reported as changed. That result may only mean the signer is not listed; it does not show the record was changed (capsule-cli#809).
 
 ## v0.1.11
 
