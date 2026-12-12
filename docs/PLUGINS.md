@@ -110,6 +110,7 @@ and expects exactly one line of JSON on stdout:
 | `core_version` | no      | Free text. The capsulectl release a plugin that embeds the core's code was built against, which the version check below compares. A plugin without it is not checked, and its `version` is never read as one. |
 | `plugin_api`  | yes      | Must be exactly `"cli-plugin/v1"`. Any other value (including a newer or older version string) is a handshake failure -- there is no negotiation. |
 | `subcommands` | no       | Free text list, shown in the command's `--help` as a hint; `capsulectl` does not parse or validate it. |
+| `history_checkers` | no  | The History card tokens the plugin checks for `verify --history`: `[{"token": "standard_history/1"}]` (see [History checkers](#history-checkers)). An older capsulectl ignores it. A plugin built on the host package sets `PluginMetadata.HistoryCheckers`. |
 | `wording`     | no       | The plugin's own built-in wording pack, an `aac.wording-pack/v0` object in the core's locale that holds no key of the core's pack. `profile update --wording` and `doctor` read it for a profile whose log the plugin keeps (see below); discovery and dispatch ignore it. A plugin built on the host package gets it from `cli.RegisterWording`. |
 
 A launcher that does not exit zero, does not answer within the timeout,
@@ -446,7 +447,51 @@ something` -- a third-party plugin is always exactly one new top-level verb,
 dispatched whole to the launcher, which owns everything under it. (A plugin that keeps a profile's log also receives the core verbs of its
 profiles.)
 
+## History checkers
+
+One exception to the rule below: `capsulectl verify --history` on a served
+`standard_history/1`, `/3`, `/4` or `/5` answer hands the card to a checker a
+plugin declares, so the donated core names no company property and holds no
+company acceptance rule. The core keeps its own signature, binding, derivation
+and anchor checks; the checker decides only whether the card is acceptable.
+
+- **Declaring.** The handshake's `history_checkers` lists `{"token": ...}`
+  entries, each with that one member. Only the four routed tokens count;
+  `standard_history/2` is not routed, and any other token is ignored. An absent
+  or `null` member declares nothing.
+- **Where it loads from.** Only the built-in plugin roots, never roots
+  `CAPSULECTL_PLUGIN_ROOTS` names, because the answer decides ACCEPTED. The core
+  scans every launcher there before it deduplicates names, runs the trust check
+  again at dispatch, and executes the resolved path that made the declaration.
+- **Invoking.** `<launcher> history-check <token>`, the card's octets (the
+  envelope's artifact, byte for byte) on stdin, `PATH` and `HOME` only, a 10
+  second limit, at most 1 MiB of output. The launcher's own `history-check`
+  command is its to implement.
+- **Answering.** One JSON object on stdout with exactly these members:
+
+  ```json
+  {"schema": "history-checker-result/v0", "decision": "accept", "properties": {"row": "PASS"}}
+  ```
+
+  `decision` is `accept`, `refuse` or `not_checked`. `properties` is an object of
+  strings, possibly empty; the core prints it as `history_properties` and
+  names no row. Only `accept` passes. `refuse` is NOT_ACCEPTED with a finding.
+- **Not checked.** A `not_checked` answer, a failed or hung or oversize or
+  invalid answer, a launcher that lost its trust, a token two launchers
+  declare, and a declaration the core cannot read (a malformed entry makes its
+  own token unusable; a member or entry that names no token makes all four) all
+  leave the card not checked: NOT_ACCEPTED with nothing failed, exit 3, and a
+  message that names only the token. It is never accepted, and never handed to
+  a built-in check. A core failure (signature, binding, derivation) stays a
+  failure, exit 1, whatever the checker answers.
+- **No declaration.** Until the built-in check is removed
+  ([capsule-cli#833](https://github.com/action-state-group/capsule-cli/issues/833)
+  part 2), a token no plugin declares is checked by the built-in check, so
+  output is unchanged. After it, such a card is not checked.
+
 ## The rule that matters most: a plugin may never change what `verify` says
+
+(The one exception is a [History checker](#history-checkers), which decides a served History card and nothing else.)
 
 **`capsulectl verify` and `capsulectl countersign verify` are core verbs.
 No plugin mechanism can intercept, wrap, override, or post-process their

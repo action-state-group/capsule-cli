@@ -424,6 +424,11 @@ type pluginInfo struct {
 	// Presentations are the modules the plugin offers a page builder
 	// (plugin_presentations.go). An older capsulectl ignores the member.
 	Presentations []PluginPresentation `json:"presentations,omitempty"`
+	// HistoryCheckers are the History card tokens the plugin checks
+	// (history_checker.go), kept raw so a malformed member is attributed
+	// to this plugin rather than losing its whole handshake. An older
+	// capsulectl ignores the member.
+	HistoryCheckers json.RawMessage `json:"history_checkers,omitempty"`
 	// Wording is the plugin's own built-in wording pack (RegisterWording),
 	// an aac.wording-pack/v0 document, so a pinned pack is checked against
 	// the plugin's keys in the core's process too (narration.go
