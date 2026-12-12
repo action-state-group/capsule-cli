@@ -512,7 +512,9 @@ caller invokes explicitly and which is visibly separate from the neutral
 core's verdict -- never folded into it. A relying party who runs
 `capsulectl verify` or `capsulectl countersign verify` is reading this
 repository's code and nothing else, regardless of which plugins happen to
-be installed on the machine that ran it.
+be installed on the machine that ran it. (The one exception is the
+[History checker](#history-checkers) above: an installed checker in a
+built-in root decides a served History card.)
 
 **A plugin that defines an extension reads it in its own verb.** `capsulectl
 verify --bundle` lists an extension it does not read as uninterpreted ("Not

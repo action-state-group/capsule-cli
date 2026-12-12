@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -51,8 +53,13 @@ func servedCardFor(t *testing.T, token, vectors, caseID string) servedCard {
 		key := ed25519.NewKeyFromSeed(seed[:])
 		octets, err := evidencerequest.EncodeJCS(mustDecode(t, tc.Inputs.Card))
 		require.NoError(t, err)
-		return servedCard{token: token, holder: hex.EncodeToString(key.Public().(ed25519.PublicKey)), octets: octets,
-			file: writeHistory(t, signedAnswerNaming(t, key, token, token, tc.Inputs.Card, head.Anchor))}
+		// The artifact is carried indented, not canonical, so a core that
+		// re-encoded the card on its way to the checker would change it.
+		var indented bytes.Buffer
+		require.NoError(t, json.Indent(&indented, tc.Inputs.Card, "", "  "))
+		require.NotEqual(t, octets, indented.Bytes())
+		return servedCard{token: token, holder: hex.EncodeToString(key.Public().(ed25519.PublicKey)), octets: indented.Bytes(),
+			file: writeHistory(t, signedAnswerCarrying(t, key, token, token, indented.Bytes(), head.Anchor))}
 	}
 	t.Fatalf("no case %s in %s", caseID, vectors)
 	return servedCard{}
@@ -279,7 +286,7 @@ func TestHistoryCheckerNoDeclarationUsesTheBuiltInCheckOnly(t *testing.T) {
 func TestHistoryCheckerTwoLaunchersDeclaringOneTokenIsAConflict(t *testing.T) {
 	s1, s3 := servedCases["standard_history/1"](t), servedCases["standard_history/3"](t)
 	root := builtinRoot(t)
-	accept := answerWith(checkerAnswer(HistoryCheckAccept, nil))
+	accept := answerWith(checkerAnswer(HistoryCheckAccept, map[string]string{"checker_row": "PASS"}))
 	checkerPlugin(t, root, "one", declares(s1.token, s3.token), filepath.Join(t.TempDir(), "a"), accept)
 	checkerPlugin(t, root, "two", declares(s1.token), filepath.Join(t.TempDir(), "b"), accept)
 	got, err := verifyServed(t, s1)
@@ -288,6 +295,7 @@ func TestHistoryCheckerTwoLaunchersDeclaringOneTokenIsAConflict(t *testing.T) {
 	got, err = verifyServed(t, s3)
 	require.NoError(t, err, got)
 	assert.Equal(t, "ACCEPTED", got["verdict"])
+	assert.Contains(t, got["history_properties"], "checker_row", "the /3 checker decided, not the built-in check")
 }
 
 // One launcher seen twice (a root linked to another) is not a conflict, and a
@@ -331,7 +339,7 @@ func TestHistoryCheckerIgnoresCAPSULECTLPluginRoots(t *testing.T) {
 // checker usable, and a member with no attributable token makes all four so.
 func TestHistoryCheckerMalformedDeclarations(t *testing.T) {
 	s1, s3 := servedCases["standard_history/1"](t), servedCases["standard_history/3"](t)
-	accept := answerWith(checkerAnswer(HistoryCheckAccept, nil))
+	accept := answerWith(checkerAnswer(HistoryCheckAccept, map[string]string{"checker_row": "PASS"}))
 
 	t.Run("a malformed entry naming /1 spares /3", func(t *testing.T) {
 		root := builtinRoot(t)
@@ -342,6 +350,7 @@ func TestHistoryCheckerMalformedDeclarations(t *testing.T) {
 		got, err := verifyServed(t, s3)
 		require.NoError(t, err, got)
 		assert.Equal(t, "ACCEPTED", got["verdict"])
+		assert.Contains(t, got["history_properties"], "checker_row", "the /3 checker decided, not the built-in check")
 	})
 	for name, declared := range map[string]any{
 		"a member that is not an array":  map[string]any{"token": s1.token},
@@ -381,7 +390,7 @@ func TestHistoryCheckerLauncherThatLostTrustIsNotRun(t *testing.T) {
 	root := builtinRoot(t)
 	capture := filepath.Join(t.TempDir(), "seen")
 	path := checkerPlugin(t, root, "cards", declares(s.token), capture, answerWith(checkerAnswer(HistoryCheckAccept, nil)))
-	found := discoverHistoryCheckers()[s.token]
+	found := discoverHistoryCheckers(t.Context())[s.token]
 	require.NotNil(t, found.checker)
 	require.NoError(t, os.Chmod(path, 0o757))
 	d := runHistoryChecker(t.Context(), found.checker, s.token, s.octets)
@@ -495,7 +504,7 @@ func TestHistoryCheckerAmbiguousDeclarationsAndLaunchers(t *testing.T) {
 		root := builtinRoot(t)
 		capture := filepath.Join(t.TempDir(), "seen")
 		path := checkerPlugin(t, root, "cards", declares(s.token), capture, refuse)
-		found := discoverHistoryCheckers()[s.token]
+		found := discoverHistoryCheckers(t.Context())[s.token]
 		require.NotNil(t, found.checker)
 		replacement := checkerPlugin(t, root, "other", declares(s.token), capture, refuse)
 		require.NoError(t, os.Rename(replacement, path))
@@ -531,5 +540,95 @@ func TestHistoryCheckerCorruptSignatureStaysAFailure(t *testing.T) {
 	got, err := invoke(t, "", "verify", "--history", writeHistory(t, out), "--holder-key", s.holder)
 	assert.ErrorIs(t, err, ErrHistoryNotAccepted)
 	assert.NotErrorIs(t, err, ErrPartial)
-	assert.Contains(t, got, "envelope_signature")
+	var parsed struct {
+		Envelope map[string]string `json:"envelope_properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(got), &parsed), got)
+	assert.Equal(t, "FAIL", parsed.Envelope["envelope_signature"])
+}
+
+// A tampered artifact is a binding failure, exit 1, whatever the checker says.
+func TestHistoryCheckerTamperedArtifactStaysAFailure(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	root := builtinRoot(t)
+	checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "seen"), answerWith(checkerAnswer(HistoryCheckAccept, nil)))
+	raw, err := os.ReadFile(s.file)
+	require.NoError(t, err)
+	var file struct {
+		History string         `json:"history"`
+		Request map[string]any `json:"request"`
+		Reply   map[string]any `json:"reply"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &file))
+	var env map[string]any
+	require.NoError(t, json.Unmarshal([]byte(file.Reply["octets_text"].(string)), &env))
+	env["artifact"] = base64.RawURLEncoding.EncodeToString([]byte(`{"tampered":true}`))
+	bad, err := json.Marshal(env)
+	require.NoError(t, err)
+	file.Reply["octets_text"] = string(bad)
+	out, err := json.Marshal(file)
+	require.NoError(t, err)
+	got, err := invoke(t, "", "verify", "--history", writeHistory(t, out), "--holder-key", s.holder)
+	assert.ErrorIs(t, err, ErrHistoryNotAccepted)
+	assert.NotErrorIs(t, err, ErrPartial)
+	var parsed struct {
+		Envelope map[string]string `json:"envelope_properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(got), &parsed), got)
+	assert.Equal(t, "FAIL", parsed.Envelope["artifact_digest"])
+}
+
+// A U+FFFD a checker really writes passes through; invalid UTF-8 and a lone
+// surrogate escape, which decoding would turn into one, are refused.
+func TestHistoryCheckerAnswerTextIsExact(t *testing.T) {
+	prefix := `{"schema":"` + historyCheckerSchema + `","decision":"accept","properties":`
+	d, err := parseHistoryCheckerAnswer([]byte(prefix + `{"r\ufffd":"\ufffd","x":"\ud83d\ude00"}}`))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"r\ufffd": "\ufffd", "x": "\U0001F600"}, d.Properties)
+	for name, raw := range map[string]string{
+		"lone low surrogate":  prefix + `{"a":"\udc00"}}`,
+		"lone high surrogate": prefix + `{"a":"\ud800x"}}`,
+		"surrogate in a name": prefix + `{"\ud800":"a"}}`,
+		"invalid UTF-8":       prefix + "{\"a\":\"\xff\"}}",
+	} {
+		_, err := parseHistoryCheckerAnswer([]byte(raw))
+		assert.Error(t, err, name)
+	}
+}
+
+// The declaration is read by exact name: a look-alike member or a repeat
+// cannot erase it.
+func TestHistoryCheckerHandshakeMemberIsReadExactly(t *testing.T) {
+	decl := `[{"token":"standard_history/1"}]`
+	assert.JSONEq(t, decl, string(exactHistoryCheckers([]byte(`{"name":"x","history_checkers":`+decl+`}`))))
+	assert.Nil(t, exactHistoryCheckers([]byte(`{"name":"x"}`)))
+	for _, raw := range []string{
+		`{"history_checkers":` + decl + `,"HISTORY_CHECKERS":[]}`,
+		`{"history_checkers":` + decl + `,"history_checkers":[]}`,
+		`{"History_Checkers":` + decl + `}`,
+	} {
+		declared, invalid := parseHistoryCheckers(exactHistoryCheckers([]byte(raw)))
+		assert.Empty(t, declared, raw)
+		assert.ElementsMatch(t, historyCheckerTokens, invalid, raw)
+	}
+}
+
+// A launcher replaced while it answers its handshake cannot be tied to what
+// it declared: every routed token is not checked.
+func TestHistoryCheckerLauncherReplacedDuringTheHandshake(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	root := builtinRoot(t)
+	accept := answerWith(checkerAnswer(HistoryCheckAccept, nil))
+	path := checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "seen"), accept)
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	staging := filepath.Join(t.TempDir(), "capsulectl-cards")
+	require.NoError(t, os.WriteFile(staging, body, 0o755))
+	require.NoError(t, os.Chmod(staging, 0o755))
+	// The handshake swaps in another file at its own path before answering.
+	swapping := strings.Replace(string(body), "if [ \"$1\" = cli-plugin-metadata ]; then", "if [ \"$1\" = cli-plugin-metadata ]; then mv '"+staging+"' '"+path+"' 2>/dev/null;", 1)
+	require.NoError(t, os.WriteFile(path, []byte(swapping), 0o755))
+	require.NoError(t, os.Chmod(path, 0o755))
+	got, err := verifyServed(t, s)
+	assert.ErrorIs(t, err, ErrPartial, got)
 }

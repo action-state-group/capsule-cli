@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -149,7 +150,7 @@ func historyCheckersMember(tokens []string) json.RawMessage {
 // looks at every launcher before any name is deduplicated, so a launcher that
 // shadows another's name cannot hide its declaration; one launcher seen twice
 // (a root linked into another) counts once.
-func discoverHistoryCheckers() map[string]historyCheckerResolution {
+func discoverHistoryCheckers(ctx context.Context) map[string]historyCheckerResolution {
 	found := map[string]historyCheckerResolution{}
 	roots := PresentationRoots()
 	seen := map[string]bool{}
@@ -167,6 +168,9 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 			continue
 		}
 		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return found
+			}
 			base := entry.Name()
 			name := strings.TrimPrefix(base, pluginLauncherPrefix)
 			// A name `plugin install` would refuse, or a core command's, is
@@ -179,6 +183,10 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 			if err != nil || seen[checked] {
 				continue
 			}
+			before, err := os.Stat(checked)
+			if err != nil {
+				continue
+			}
 			info, err := pluginMetadataAs(checked, path, name)
 			if err != nil {
 				continue
@@ -186,10 +194,15 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 			// Marked only once the handshake held, so an alias that fails
 			// the name check cannot hide the launcher it links to.
 			seen[checked] = true
-			stat, err := os.Stat(checked)
-			if err != nil {
+			// A launcher replaced while it answered cannot be tied to what it
+			// declared, so every routed token is unusable.
+			if after, err := os.Stat(checked); err != nil || !os.SameFile(before, after) {
+				for _, token := range historyCheckerTokens {
+					mark(token, nil)
+				}
 				continue
 			}
+			stat := before
 			declared, invalid := parseHistoryCheckers(info.HistoryCheckers)
 			for _, token := range invalid {
 				mark(token, nil)
@@ -207,7 +220,15 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 // capsule-cli#833 removes); with none, or when anything goes wrong, the card
 // is not checked.
 func checkHistoryCard(ctx context.Context, token string, card []byte, fallback func(string, []byte) (historyCardDecision, error)) (historyCardDecision, error) {
-	switch r := discoverHistoryCheckers()[token]; {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	found := discoverHistoryCheckers(ctx)
+	if ctx.Err() != nil {
+		// A cancelled run is neither accepted nor handed to the built-in check.
+		return notCheckedCard(), nil
+	}
+	switch r := found[token]; {
 	case r.checker != nil:
 		return runHistoryChecker(ctx, r.checker, token, card), nil
 	case r.unusable:
@@ -221,6 +242,9 @@ func checkHistoryCard(ctx context.Context, token string, card []byte, fallback f
 // runHistoryChecker runs the checker on card. It never errors: a checker
 // that cannot answer leaves the card not checked.
 func runHistoryChecker(ctx context.Context, c *historyChecker, token string, card []byte) historyCardDecision {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// The launcher is judged again now, and must still be the one that made
 	// the declaration, so a path that lost its trust or was swapped since
 	// discovery runs nothing.
@@ -230,9 +254,6 @@ func runHistoryChecker(ctx context.Context, c *historyChecker, token string, car
 	}
 	if now, err := os.Stat(checked); err != nil || !os.SameFile(now, c.file) {
 		return notCheckedCard()
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(ctx, historyCheckerTimeout)
 	defer cancel()
@@ -257,6 +278,9 @@ func runHistoryChecker(ctx context.Context, c *historyChecker, token string, car
 // object with exactly the members schema, decision and properties, no member
 // repeated, one of the three decisions, and properties an object of strings.
 func parseHistoryCheckerAnswer(raw []byte) (historyCardDecision, error) {
+	if !utf8.Valid(raw) || loneSurrogateEscape(raw) {
+		return historyCardDecision{}, errors.New("invalid UTF-8 or a lone surrogate escape")
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if err := checkNoDuplicateMembers(d); err != nil {
 		return historyCardDecision{}, err
@@ -282,8 +306,8 @@ func parseHistoryCheckerAnswer(raw []byte) (historyCardDecision, error) {
 		return out, errors.New("unknown decision")
 	}
 	// Every row must be a JSON string as written: null would decode to an
-	// empty string, and invalid UTF-8 or a lone surrogate escape would be
-	// replaced with U+FFFD, so the printed row would differ from the answer.
+	// empty string. (Invalid UTF-8 and lone surrogate escapes, which decoding
+	// would replace with U+FFFD, are refused above; a real U+FFFD is fine.)
 	var rows map[string]json.RawMessage
 	if !bytes.HasPrefix(bytes.TrimSpace(top["properties"]), []byte("{")) || json.Unmarshal(top["properties"], &rows) != nil {
 		return out, errors.New("properties is not an object")
@@ -291,11 +315,47 @@ func parseHistoryCheckerAnswer(raw []byte) (historyCardDecision, error) {
 	out.Properties = make(map[string]string, len(rows))
 	for name, value := range rows {
 		var s string
-		if !utf8.Valid([]byte(name)) || !utf8.Valid(value) || !bytes.HasPrefix(bytes.TrimSpace(value), []byte(`"`)) ||
-			json.Unmarshal(value, &s) != nil || strings.ContainsRune(s, utf8.RuneError) || strings.ContainsRune(name, utf8.RuneError) {
+		if !bytes.HasPrefix(bytes.TrimSpace(value), []byte(`"`)) || json.Unmarshal(value, &s) != nil {
 			return out, errors.New("a property is not a string")
 		}
 		out.Properties[name] = s
 	}
 	return out, nil
+}
+
+// loneSurrogateEscape reports a \u escape of a surrogate that is not half of
+// a pair. A backslash occurs only inside a JSON string, so the whole text can
+// be scanned.
+func loneSurrogateEscape(raw []byte) bool {
+	hex4 := func(i int) (rune, bool) {
+		if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+			return 0, false
+		}
+		v, err := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
+		return rune(v), err == nil
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		if i+1 < len(raw) && raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		r, ok := hex4(i)
+		switch {
+		case !ok:
+			return true
+		case r >= 0xD800 && r < 0xDC00:
+			if low, ok := hex4(i + 6); !ok || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 11
+		case r >= 0xDC00 && r <= 0xDFFF:
+			return true
+		default:
+			i += 5
+		}
+	}
+	return false
 }

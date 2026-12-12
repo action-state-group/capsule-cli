@@ -499,37 +499,45 @@ func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
 	if info.PluginAPI != PluginAPI {
 		return pluginInfo{}, fmt.Errorf("%s: plugin_api %q does not match %q", name, info.PluginAPI, PluginAPI)
 	}
-	// A repeated history_checkers member would silently keep the last, so
-	// it is read as a declaration that names no token.
-	if topLevelMemberCount(out, "history_checkers") > 1 {
-		info.HistoryCheckers = json.RawMessage(`"repeated"`)
-	}
+	// The declaration is read from the handshake's own bytes by exact name,
+	// never through the struct tag, which matches any case and keeps the
+	// last of a repeated member.
+	info.HistoryCheckers = exactHistoryCheckers(out)
 	info.path, info.checked = argv0, execPath
 	return info, nil
 }
 
-// topLevelMemberCount is how many times the JSON object raw holds name as a
-// member of its own.
-func topLevelMemberCount(raw []byte, name string) int {
+// exactHistoryCheckers is the handshake's history_checkers member, found by
+// its exact name: nil when absent, the value when it appears once, and a
+// value that names no token when it is repeated or spelled in another case,
+// so the declaration cannot be erased or replaced by a look-alike member.
+func exactHistoryCheckers(raw []byte) json.RawMessage {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
-		return 0
+		return nil
 	}
-	n := 0
+	var value json.RawMessage
+	seen := 0
+	ambiguous := false
 	for d.More() {
 		key, err := d.Token()
 		if err != nil {
-			return n
+			break
 		}
-		if key == name {
-			n++
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			break
 		}
-		var skip json.RawMessage
-		if d.Decode(&skip) != nil {
-			return n
+		if name, _ := key.(string); strings.EqualFold(name, "history_checkers") {
+			seen++
+			value = v
+			ambiguous = ambiguous || name != "history_checkers"
 		}
 	}
-	return n
+	if seen > 1 || ambiguous {
+		return json.RawMessage(`"ambiguous"`)
+	}
+	return value
 }
 
 // launcherCommand runs checked, the path the trust walk judged, with argv[0]
