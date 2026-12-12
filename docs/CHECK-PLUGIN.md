@@ -199,16 +199,33 @@ plugin failure are sealed too. Run the action only when `SealAnswer` succeeded a
 whose signatures the log's own answer capsules may carry. `approver_keys` (in the
 pin) are the people who may answer.
 
-To sign with ML-DSA, set `Identity` (an `emit.SigningIdentity`) instead of `Key`,
-list the trusted ML-DSA keys of the log's answers in `TrustedCOSE`, and make the
-log a `CheckIdentityLog`: `PublishWith(ctx, req, identity)` does what `Publish`
-does, sealing with that identity and only that one. Approver keys stay Ed25519.
+To sign with ML-DSA, set `Identity`, an `*emit.SigningIdentity` (a pointer, from
+`github.com/action-state-group/capsule-emit/go`):
+
+```go
+identity, err := emit.NewMLDSA65SigningIdentity(privateKey) // privateKey is an *mldsa.PrivateKey
+if err != nil {
+    return err
+}
+checker.Identity = &identity // signs every new capsule instead of Key
+```
+
+Also list the trusted ML-DSA keys of the log's answers in `TrustedCOSE`, and make
+the log a `CheckIdentityLog`: `PublishWith(ctx, req, identity)` does what
+`Publish` does, sealing with that identity and only that one. Approver keys stay
+Ed25519.
+
+`Key` may stay set during the move from Ed25519. It then signs nothing, but still
+counts as the checker's own: `FindActionRecord` keeps finding records the earlier
+Ed25519 signer sealed, and `approver_keys` must still not hold it. To approve an
+`ask_human` answer sealed before the move, keep that signer's public key in
+`Trusted`.
 
 `CheckLog` has four methods, all on the plugin's one log:
 
 | Method | What it must do |
 |---|---|
-| `Publish(ctx, req, key)` | Seal `req` with `key`, and only `key`, and append it. Signing with `key` only is the log's duty: the API does not read the capsule back. A log that signs with another key fails closed: `Approve` accepts only a check answer signed by a key in `Trusted` and an approval signed by a pinned approver key, and `FindActionRecord` counts only a record signed by the checker's own signer (`Key`, or `Identity` when set; see below). |
+| `Publish(ctx, req, key)` | Seal `req` with `key`, and only `key`, and append it. Signing with `key` only is the log's duty: the API does not read the capsule back. A log that signs with another key fails closed: `Approve` accepts only a check answer signed by a key in `Trusted` and an approval signed by a pinned approver key, and `FindActionRecord` counts only a record signed by the checker's own signer (`Identity` when set, and `Key` when set; see below). |
 | `Get(ctx, id)` | Return a capsule by the id `Publish` returned, or `artifact.ErrNotFound`. |
 | `Entries(ctx, fn)` | Call `fn` on every record of the log in order until it returns true. Skip an entry only when the log holds the id but no capsule; any other unreadable record is an error. |
 | `Claim(ctx, rec)` | Store `rec` and append its id only if it is not there yet, as one atomic insert-if-absent, and say whether this call inserted it. This is the one place the API relies on the log for atomicity, as the core's log append does: a `Claim` that is not atomic voids single use. |
