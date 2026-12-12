@@ -503,7 +503,13 @@ func readPluginMetadataCtx(parent context.Context, execPath, argv0, label string
 	// open after the timeout kills the direct process, so a misbehaving launcher
 	// cannot hang discovery indefinitely.
 	cmd.WaitDelay = 3 * time.Second
-	out, err := cmd.Output()
+	var out []byte
+	var err error
+	if parent.Done() == nil {
+		out, err = cmd.Output()
+	} else {
+		out, err = outputUntilDone(parent, cmd)
+	}
 	if err != nil {
 		return pluginInfo{}, fmt.Errorf("%s could not complete its start-up check (cli-plugin-metadata, %w)", name, err)
 	}
@@ -559,6 +565,30 @@ func exactHistoryCheckers(raw []byte) json.RawMessage {
 		return json.RawMessage(`"ambiguous"`)
 	}
 	return value
+}
+
+// outputUntilDone is cmd.Output that also stops when ctx does, even after the
+// launcher exited while a child it started still holds the output open:
+// Wait stops watching the context once it reaps the launcher, so the group is
+// killed here (cmd.Cancel, set by KillGroupOnCancel) and the pipe closes.
+func outputUntilDone(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return buf.Bytes(), err
+	case <-ctx.Done():
+		if cmd.Cancel != nil {
+			_ = cmd.Cancel()
+		}
+		<-done
+		return nil, ctx.Err()
+	}
 }
 
 // launcherCommand runs checked, the path the trust walk judged, with argv[0]

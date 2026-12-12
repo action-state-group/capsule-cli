@@ -672,3 +672,18 @@ func TestHistoryCheckerCancelStopsARunningHandshake(t *testing.T) {
 	assert.Equal(t, HistoryCheckNotChecked, d.Decision)
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
+
+// Cancelling also stops a handshake whose launcher already exited while a
+// child it started keeps the output open.
+func TestHistoryCheckerCancelStopsAnOrphanedHandshakePipe(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	root := builtinRoot(t)
+	writeLauncher(t, root, "capsulectl-orphan", "#!/bin/sh\nsleep 30 &\nexit 0\n", 0o755)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	d, err := checkHistoryCard(ctx, s.token, s.octets, historyCardFallback)
+	require.NoError(t, err)
+	assert.Equal(t, HistoryCheckNotChecked, d.Decision)
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
