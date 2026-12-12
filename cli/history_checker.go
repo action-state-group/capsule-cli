@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // A plugin may declare a checker for the card a served History answer
@@ -64,6 +65,9 @@ func notCheckedCard() historyCardDecision {
 type historyChecker struct {
 	path    string
 	checked string
+	// file is the executable that made the declaration; a launcher
+	// replaced since is another file and runs nothing.
+	file os.FileInfo
 }
 
 // historyCheckerResolution is what discovery found for one token: a checker,
@@ -91,12 +95,14 @@ func parseHistoryCheckers(raw json.RawMessage) (declared, invalid []string) {
 	}
 	seen := map[string]bool{}
 	for _, entry := range entries {
+		// An entry that repeats a member, or whose token is not a JSON
+		// string (null included), names no token.
 		var members map[string]json.RawMessage
-		if json.Unmarshal(entry, &members) != nil {
+		if checkNoDuplicateMembers(json.NewDecoder(bytes.NewReader(entry))) != nil || json.Unmarshal(entry, &members) != nil {
 			return nil, historyCheckerTokens
 		}
 		var token string
-		if json.Unmarshal(members["token"], &token) != nil {
+		if !bytes.HasPrefix(bytes.TrimSpace(members["token"]), []byte(`"`)) || json.Unmarshal(members["token"], &token) != nil {
 			return nil, historyCheckerTokens
 		}
 		if !isHistoryCheckerToken(token) {
@@ -163,7 +169,9 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 		for _, entry := range entries {
 			base := entry.Name()
 			name := strings.TrimPrefix(base, pluginLauncherPrefix)
-			if !strings.HasPrefix(base, pluginLauncherPrefix) || strings.HasSuffix(base, ".d") || name == "" {
+			// A name `plugin install` would refuse, or a core command's, is
+			// never a plugin and never decides a card.
+			if !strings.HasPrefix(base, pluginLauncherPrefix) || strings.HasSuffix(base, ".d") || !pluginNameGrammar.MatchString(name) || coreCommandNames()[name] {
 				continue
 			}
 			path := filepath.Join(root, base)
@@ -171,8 +179,14 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 			if err != nil || seen[checked] {
 				continue
 			}
-			seen[checked] = true
 			info, err := pluginMetadataAs(checked, path, name)
+			if err != nil {
+				continue
+			}
+			// Marked only once the handshake held, so an alias that fails
+			// the name check cannot hide the launcher it links to.
+			seen[checked] = true
+			stat, err := os.Stat(checked)
 			if err != nil {
 				continue
 			}
@@ -181,7 +195,7 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 				mark(token, nil)
 			}
 			for _, token := range declared {
-				mark(token, &historyChecker{path: path, checked: checked})
+				mark(token, &historyChecker{path: path, checked: checked, file: stat})
 			}
 		}
 	}
@@ -192,10 +206,10 @@ func discoverHistoryCheckers() map[string]historyCheckerResolution {
 // no declaration at all it uses fallback (the built-in check, which part 2 of
 // capsule-cli#833 removes); with none, or when anything goes wrong, the card
 // is not checked.
-func checkHistoryCard(token string, card []byte, fallback func(string, []byte) (historyCardDecision, error)) (historyCardDecision, error) {
+func checkHistoryCard(ctx context.Context, token string, card []byte, fallback func(string, []byte) (historyCardDecision, error)) (historyCardDecision, error) {
 	switch r := discoverHistoryCheckers()[token]; {
 	case r.checker != nil:
-		return runHistoryChecker(r.checker, token, card), nil
+		return runHistoryChecker(ctx, r.checker, token, card), nil
 	case r.unusable:
 		return notCheckedCard(), nil
 	case fallback != nil:
@@ -206,7 +220,7 @@ func checkHistoryCard(token string, card []byte, fallback func(string, []byte) (
 
 // runHistoryChecker runs the checker on card. It never errors: a checker
 // that cannot answer leaves the card not checked.
-func runHistoryChecker(c *historyChecker, token string, card []byte) historyCardDecision {
+func runHistoryChecker(ctx context.Context, c *historyChecker, token string, card []byte) historyCardDecision {
 	// The launcher is judged again now, and must still be the one that made
 	// the declaration, so a path that lost its trust or was swapped since
 	// discovery runs nothing.
@@ -214,7 +228,13 @@ func runHistoryChecker(c *historyChecker, token string, card []byte) historyCard
 	if err != nil || checked != c.checked {
 		return notCheckedCard()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyCheckerTimeout)
+	if now, err := os.Stat(checked); err != nil || !os.SameFile(now, c.file) {
+		return notCheckedCard()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, historyCheckerTimeout)
 	defer cancel()
 	cmd := launcherCommand(ctx, checked, c.path, historyCheckerCommand, token)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
@@ -261,8 +281,21 @@ func parseHistoryCheckerAnswer(raw []byte) (historyCardDecision, error) {
 	default:
 		return out, errors.New("unknown decision")
 	}
-	if !bytes.HasPrefix(bytes.TrimSpace(top["properties"]), []byte("{")) || json.Unmarshal(top["properties"], &out.Properties) != nil {
-		return out, errors.New("properties is not an object of strings")
+	// Every row must be a JSON string as written: null would decode to an
+	// empty string, and invalid UTF-8 or a lone surrogate escape would be
+	// replaced with U+FFFD, so the printed row would differ from the answer.
+	var rows map[string]json.RawMessage
+	if !bytes.HasPrefix(bytes.TrimSpace(top["properties"]), []byte("{")) || json.Unmarshal(top["properties"], &rows) != nil {
+		return out, errors.New("properties is not an object")
+	}
+	out.Properties = make(map[string]string, len(rows))
+	for name, value := range rows {
+		var s string
+		if !utf8.Valid([]byte(name)) || !utf8.Valid(value) || !bytes.HasPrefix(bytes.TrimSpace(value), []byte(`"`)) ||
+			json.Unmarshal(value, &s) != nil || strings.ContainsRune(s, utf8.RuneError) || strings.ContainsRune(name, utf8.RuneError) {
+			return out, errors.New("a property is not a string")
+		}
+		out.Properties[name] = s
 	}
 	return out, nil
 }

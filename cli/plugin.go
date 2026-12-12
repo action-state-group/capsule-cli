@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -498,8 +499,37 @@ func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
 	if info.PluginAPI != PluginAPI {
 		return pluginInfo{}, fmt.Errorf("%s: plugin_api %q does not match %q", name, info.PluginAPI, PluginAPI)
 	}
+	// A repeated history_checkers member would silently keep the last, so
+	// it is read as a declaration that names no token.
+	if topLevelMemberCount(out, "history_checkers") > 1 {
+		info.HistoryCheckers = json.RawMessage(`"repeated"`)
+	}
 	info.path, info.checked = argv0, execPath
 	return info, nil
+}
+
+// topLevelMemberCount is how many times the JSON object raw holds name as a
+// member of its own.
+func topLevelMemberCount(raw []byte, name string) int {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return 0
+	}
+	n := 0
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return n
+		}
+		if key == name {
+			n++
+		}
+		var skip json.RawMessage
+		if d.Decode(&skip) != nil {
+			return n
+		}
+	}
+	return n
 }
 
 // launcherCommand runs checked, the path the trust walk judged, with argv[0]

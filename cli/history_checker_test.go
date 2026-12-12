@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -186,7 +188,7 @@ func TestHistoryCheckerRefuseAndNotChecked(t *testing.T) {
 func TestHistoryCheckerThatFailsLeavesTheCardNotChecked(t *testing.T) {
 	s := servedCases["standard_history/1"](t)
 	accept := checkerAnswer(HistoryCheckAccept, map[string]string{})
-	huge := "head -c 1100000 /dev/zero | tr '\\0' ' '; echo '" + accept + "'; exit 0"
+	huge := "echo '" + accept + "'; head -c 1100000 /dev/zero | tr '\\0' ' '; exit 0"
 	for name, action := range map[string]string{
 		"crash":                    "exit 3",
 		"no output":                "exit 0",
@@ -198,6 +200,8 @@ func TestHistoryCheckerThatFailsLeavesTheCardNotChecked(t *testing.T) {
 		"two values":               answerWith(accept + "\n" + accept),
 		"properties not an object": answerWith(`{"schema":"` + historyCheckerSchema + `","decision":"accept","properties":null}`),
 		"property not string":      answerWith(`{"schema":"` + historyCheckerSchema + `","decision":"accept","properties":{"a":1}}`),
+		"property null":            answerWith(`{"schema":"` + historyCheckerSchema + `","decision":"accept","properties":{"row":null}}`),
+		"property lone surrogate":  answerWith(`{"schema":"` + historyCheckerSchema + `","decision":"accept","properties":{"row":"\ud800"}}`),
 		"over one MiB":             huge,
 		"exits after accepting":    answerWith(accept)[:len(answerWith(accept))-len("exit 0")] + "exit 5",
 	} {
@@ -221,10 +225,16 @@ func TestHistoryCheckerThatHangsIsKilled(t *testing.T) {
 	t.Cleanup(func() { historyCheckerTimeout = old })
 	s := servedCases["standard_history/1"](t)
 	root := builtinRoot(t)
-	checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "seen"), "sleep 30 &\nsleep 30")
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "seen"), "sleep 30 &\necho $! > '"+pidFile+"'\nsleep 30")
 	got, err := verifyServed(t, s)
 	assert.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, "NOT_ACCEPTED", got["verdict"])
+	raw, rerr := os.ReadFile(pidFile)
+	require.NoError(t, rerr)
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	require.NoError(t, perr)
+	assert.Eventually(t, func() bool { return syscall.Kill(pid, 0) != nil }, 3*time.Second, 50*time.Millisecond, "the checker's child outlived the timeout")
 }
 
 // The checker, not the core, decides: it may accept a card the built-in check
@@ -252,6 +262,7 @@ func TestHistoryCheckerNoDeclarationUsesTheBuiltInCheckOnly(t *testing.T) {
 	checkerPlugin(t, root, "cards", declares("standard_history/3"), filepath.Join(t.TempDir(), "seen"), "exit 0")
 	got, err := verifyServed(t, s)
 	require.NoError(t, err, got)
+	assert.NotContains(t, got["history_properties"], "checker_row")
 	assert.Equal(t, "ACCEPTED", got["verdict"])
 	assert.Equal(t, "PASS", got["history_properties"].(map[string]any)["card_form"])
 
@@ -286,12 +297,14 @@ func TestHistoryCheckerSameLauncherTwiceAndSameNameInTwoRoots(t *testing.T) {
 	root := builtinRoot(t)
 	accept := answerWith(checkerAnswer(HistoryCheckAccept, nil))
 	checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "a"), accept)
+	checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "a"), answerWith(checkerAnswer(HistoryCheckAccept, map[string]string{"checker_row": "PASS"})))
 	link := filepath.Join(t.TempDir(), "linked")
 	require.NoError(t, os.Symlink(root, link))
 	PresentationRoots = func() []string { return []string{root, link} }
 	got, err := verifyServed(t, s)
 	require.NoError(t, err, got)
 	assert.Equal(t, "ACCEPTED", got["verdict"])
+	assert.Equal(t, map[string]any{"checker_row": "PASS"}, got["history_properties"], "the checker decided, not the built-in check")
 
 	other := t.TempDir()
 	require.NoError(t, os.Chmod(other, 0o755))
@@ -371,7 +384,7 @@ func TestHistoryCheckerLauncherThatLostTrustIsNotRun(t *testing.T) {
 	found := discoverHistoryCheckers()[s.token]
 	require.NotNil(t, found.checker)
 	require.NoError(t, os.Chmod(path, 0o757))
-	d := runHistoryChecker(found.checker, s.token, s.octets)
+	d := runHistoryChecker(t.Context(), found.checker, s.token, s.octets)
 	assert.Equal(t, HistoryCheckNotChecked, d.Decision)
 	_, err := os.Stat(capture + ".stdin")
 	assert.True(t, os.IsNotExist(err), "a launcher that is no longer trusted ran")
@@ -380,6 +393,8 @@ func TestHistoryCheckerLauncherThatLostTrustIsNotRun(t *testing.T) {
 // A plugin built with NewPluginCommand declares its checkers in its own
 // handshake, which the core reads.
 func TestHistoryCheckerDeclaredThroughNewPluginCommand(t *testing.T) {
+	oldRunning := runningPlugin
+	t.Cleanup(func() { runningPlugin = oldRunning })
 	cmd := NewPluginCommand(PluginMetadata{Name: "cards", Vendor: "Example", HistoryCheckers: []string{"standard_history/1", "standard_history/5"}})
 	var out strings.Builder
 	cmd.SetOut(&out)
@@ -435,4 +450,86 @@ func TestHistoryCheckerCoreFailuresWinOverTheCheckersAnswer(t *testing.T) {
 			assert.NotErrorIs(t, err, ErrPartial)
 		})
 	}
+}
+
+// Declarations and launchers the core cannot attribute fail closed: a null or
+// repeated token, a repeated handshake member, a reserved or ill-formed
+// launcher name that the plugin rules refuse, an alias that sorts before the
+// real launcher, and a launcher replaced by another file after discovery.
+func TestHistoryCheckerAmbiguousDeclarationsAndLaunchers(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	refuse := answerWith(checkerAnswer(HistoryCheckRefuse, nil))
+
+	for name, raw := range map[string]string{
+		"a null token":                `[{"token":null}]`,
+		"a repeated token member":     `[{"token":"standard_history/3","token":"x"}]`,
+		"a repeated handshake member": `[{"token":"standard_history/3"}],"history_checkers":[]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := builtinRoot(t)
+			meta := `{"name":"cards","vendor":"Example","version":"1.0.0","plugin_api":"` + PluginAPI + `","history_checkers":` + raw + `}`
+			writeLauncher(t, root, "capsulectl-cards", "#!/bin/sh\nif [ \"$1\" = cli-plugin-metadata ]; then cat <<'JSON'\n"+meta+"\nJSON\nfi\n", 0o755)
+			_, err := verifyServed(t, s)
+			assert.ErrorIs(t, err, ErrPartial)
+		})
+	}
+
+	t.Run("a reserved or ill-formed name never decides", func(t *testing.T) {
+		root := builtinRoot(t)
+		checkerPlugin(t, root, "verify", declares(s.token), filepath.Join(t.TempDir(), "seen"), refuse)
+		checkerPlugin(t, root, "Bad_Name", declares(s.token), filepath.Join(t.TempDir(), "seen2"), refuse)
+		got, err := verifyServed(t, s)
+		require.NoError(t, err, got)
+		assert.Equal(t, "ACCEPTED", got["verdict"])
+	})
+
+	t.Run("an alias that fails the name check does not hide the launcher", func(t *testing.T) {
+		root := builtinRoot(t)
+		checkerPlugin(t, root, "zcards", declares(s.token), filepath.Join(t.TempDir(), "seen"), refuse)
+		require.NoError(t, os.Symlink(filepath.Join(root, "capsulectl-zcards"), filepath.Join(root, "capsulectl-acards")))
+		_, err := verifyServed(t, s)
+		assert.ErrorIs(t, err, ErrHistoryNotAccepted)
+	})
+
+	t.Run("a launcher replaced after discovery runs nothing", func(t *testing.T) {
+		root := builtinRoot(t)
+		capture := filepath.Join(t.TempDir(), "seen")
+		path := checkerPlugin(t, root, "cards", declares(s.token), capture, refuse)
+		found := discoverHistoryCheckers()[s.token]
+		require.NotNil(t, found.checker)
+		replacement := checkerPlugin(t, root, "other", declares(s.token), capture, refuse)
+		require.NoError(t, os.Rename(replacement, path))
+		d := runHistoryChecker(t.Context(), found.checker, s.token, s.octets)
+		assert.Equal(t, HistoryCheckNotChecked, d.Decision)
+		_, err := os.Stat(capture + ".stdin")
+		assert.True(t, os.IsNotExist(err))
+	})
+}
+
+// A core failure from a corrupted envelope signature stays exit 1 whatever
+// the checker answers.
+func TestHistoryCheckerCorruptSignatureStaysAFailure(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	root := builtinRoot(t)
+	checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "seen"), answerWith(checkerAnswer(HistoryCheckAccept, nil)))
+	raw, err := os.ReadFile(s.file)
+	require.NoError(t, err)
+	var file struct {
+		History string         `json:"history"`
+		Request map[string]any `json:"request"`
+		Reply   map[string]any `json:"reply"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &file))
+	var env map[string]any
+	require.NoError(t, json.Unmarshal([]byte(file.Reply["octets_text"].(string)), &env))
+	env["sig"] = strings.Repeat("0", 128)
+	bad, err := json.Marshal(env)
+	require.NoError(t, err)
+	file.Reply["octets_text"] = string(bad)
+	out, err := json.Marshal(file)
+	require.NoError(t, err)
+	got, err := invoke(t, "", "verify", "--history", writeHistory(t, out), "--holder-key", s.holder)
+	assert.ErrorIs(t, err, ErrHistoryNotAccepted)
+	assert.NotErrorIs(t, err, ErrPartial)
+	assert.Contains(t, got, "envelope_signature")
 }

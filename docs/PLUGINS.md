@@ -456,7 +456,7 @@ company acceptance rule. The core keeps its own signature, binding, derivation
 and anchor checks; the checker decides only whether the card is acceptable.
 
 - **Declaring.** The handshake's `history_checkers` lists `{"token": ...}`
-  entries, each with that one member. Only the four routed tokens count;
+  entries, each with that one member and no member repeated (as in the handshake itself). Only the four routed tokens count;
   `standard_history/2` is not routed, and any other token is ignored. An absent
   or `null` member declares nothing.
 - **Where it loads from.** Only the built-in plugin roots, never roots
@@ -474,7 +474,8 @@ and anchor checks; the checker decides only whether the card is acceptable.
   ```
 
   `decision` is `accept`, `refuse` or `not_checked`. `properties` is an object of
-  strings, possibly empty; the core prints it as `history_properties` and
+  strings (each value a JSON string, valid UTF-8; `null` is refused), possibly
+  empty; the core prints it as `history_properties` (left out when empty) and
   names no row. Only `accept` passes. `refuse` is NOT_ACCEPTED with a finding.
 - **Not checked.** A `not_checked` answer, a failed or hung or oversize or
   invalid answer, a launcher that lost its trust, a token two launchers
@@ -498,7 +499,7 @@ No plugin mechanism can intercept, wrap, override, or post-process their
 output.** There is no hook, filter, or middleware point in the dispatch path
 above -- a plugin is reachable only as its own separate top-level command
 name, and that name is refused outright if it collides with `verify` (or
-any other reserved name). A plugin cannot make `verify` print something a
+any other reserved name). Apart from that exception, a plugin cannot make `verify` print something a
 plugin computed, cannot suppress a `verify` finding, and cannot inject a
 finding of its own into `verify`'s output.
 

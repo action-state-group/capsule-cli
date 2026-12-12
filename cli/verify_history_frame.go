@@ -251,9 +251,10 @@ func printedOctets(v json.RawMessage) (string, bool) {
 // verifyStandardHistory evaluates a served standard_history/1, /3, /4 or /5 answer
 // (derivation is the file's history id): the
 // file holds the request and the reply octets as carried. The card is
-// checked with AAC's standardhistory.CheckAs; the policy, anchor and deal
-// entries are verifier inputs this file does not carry, so the properties
-// that need them stay NOT_CHECKED.
+// checked by the checker a plugin declares for its token, or, for a token no
+// plugin declares, by AAC's standardhistory.CheckAs (until capsule-cli#833
+// part 2); the policy, anchor and deal entries are verifier inputs this file
+// does not carry, so the properties that need them stay NOT_CHECKED.
 func verifyStandardHistory(c *cobra.Command, derivation string, raw []byte, holderKeys []string) (FrameReport, error) {
 	r := FrameReport{Kind: derivation, Findings: []string{}, NotRun: []string{
 		"anchor_inclusion: no verification material kind exists for a derivation's artifact",
@@ -317,12 +318,12 @@ func verifyStandardHistory(c *cobra.Command, derivation string, raw []byte, hold
 	// (history_checker.go), or by the built-in check when none is declared.
 	// Only an accept passes. A card that was not checked is not accepted
 	// and, when every check above passed, nothing failed: exit 3.
-	card, err := checkHistoryCard(derivation, reply.Artifact, historyCardFallback)
+	card, err := checkHistoryCard(c.Context(), derivation, reply.Artifact, historyCardFallback)
 	if err != nil {
 		return r, err
 	}
 	r.Properties = card.Properties
-	r.NotRun = append(r.NotRun, card.notRun...)
+	r.NotRun = append(append([]string{}, card.notRun...), r.NotRun...)
 	switch card.Decision {
 	case HistoryCheckAccept:
 	case HistoryCheckRefuse:
