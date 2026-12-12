@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 )
@@ -460,7 +461,12 @@ func pluginMetadata(path, name string) (pluginInfo, error) {
 // walk checked, with argv[0] and the plugin's recorded path set to argv0,
 // the name discovery found it by.
 func pluginMetadataAs(execPath, argv0, name string) (pluginInfo, error) {
-	info, err := readPluginMetadataAs(execPath, argv0, name)
+	return pluginMetadataCtx(context.Background(), execPath, argv0, name)
+}
+
+// pluginMetadataCtx is pluginMetadataAs bounded by ctx.
+func pluginMetadataCtx(ctx context.Context, execPath, argv0, name string) (pluginInfo, error) {
+	info, err := readPluginMetadataCtx(ctx, execPath, argv0, name)
 	if err != nil {
 		return pluginInfo{}, err
 	}
@@ -480,10 +486,19 @@ func readPluginMetadata(path, label string) (pluginInfo, error) {
 // readPluginMetadataAs is readPluginMetadata running execPath with argv[0]
 // set to argv0, which is also the path recorded on the result.
 func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
+	return readPluginMetadataCtx(context.Background(), execPath, argv0, label)
+}
+
+// readPluginMetadataCtx is readPluginMetadataAs that also stops, with the
+// launcher's process group, when ctx does.
+func readPluginMetadataCtx(parent context.Context, execPath, argv0, label string) (pluginInfo, error) {
 	name := label
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	cmd := launcherCommand(ctx, execPath, argv0, "cli-plugin-metadata")
+	if parent.Done() != nil {
+		KillGroupOnCancel(cmd)
+	}
 	// WaitDelay bounds the wait even if a forked descendant keeps the stdout pipe
 	// open after the timeout kills the direct process, so a misbehaving launcher
 	// cannot hang discovery indefinitely.
@@ -512,6 +527,12 @@ func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
 // value that names no token when it is repeated or spelled in another case,
 // so the declaration cannot be erased or replaced by a look-alike member.
 func exactHistoryCheckers(raw []byte) json.RawMessage {
+	// Text decoding would repair (invalid UTF-8, a lone surrogate escape)
+	// can hide a token behind a look-alike, so the whole answer is refused
+	// as a declaration.
+	if !utf8.Valid(raw) || loneSurrogateEscape(raw) {
+		return json.RawMessage(`"ambiguous"`)
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil

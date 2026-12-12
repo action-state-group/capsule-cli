@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -631,4 +632,43 @@ func TestHistoryCheckerLauncherReplacedDuringTheHandshake(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0o755))
 	got, err := verifyServed(t, s)
 	assert.ErrorIs(t, err, ErrPartial, got)
+
+	// The same swap, then the handshake fails: the replacement may have
+	// declared a checker, so the card is still not checked.
+	root = builtinRoot(t)
+	path = checkerPlugin(t, root, "cards", declares(s.token), filepath.Join(t.TempDir(), "seen"), accept)
+	staging = filepath.Join(t.TempDir(), "capsulectl-cards")
+	require.NoError(t, os.WriteFile(staging, body, 0o755))
+	require.NoError(t, os.Chmod(staging, 0o755))
+	failing := strings.Replace(string(body), "if [ \"$1\" = cli-plugin-metadata ]; then", "if [ \"$1\" = cli-plugin-metadata ]; then mv '"+staging+"' '"+path+"' 2>/dev/null; exit 9;", 1)
+	require.NoError(t, os.WriteFile(path, []byte(failing), 0o755))
+	require.NoError(t, os.Chmod(path, 0o755))
+	got, err = verifyServed(t, s)
+	assert.ErrorIs(t, err, ErrPartial, got)
+}
+
+// A declaration whose text decoding would repair is refused, not repaired
+// into an unsupported token that lets the built-in check decide.
+func TestHistoryCheckerDeclarationTextIsExact(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	root := builtinRoot(t)
+	meta := `{"name":"cards","vendor":"Example","version":"1.0.0","plugin_api":"` + PluginAPI + `","history_checkers":[{"token":"standard_history/1\ud800"}]}`
+	writeLauncher(t, root, "capsulectl-cards", "#!/bin/sh\nif [ \"$1\" = cli-plugin-metadata ]; then cat <<'JSON'\n"+meta+"\nJSON\nfi\n", 0o755)
+	_, err := verifyServed(t, s)
+	assert.ErrorIs(t, err, ErrPartial)
+}
+
+// Cancelling the command stops a handshake that is running, with a child
+// that keeps its output open, and the card is not checked.
+func TestHistoryCheckerCancelStopsARunningHandshake(t *testing.T) {
+	s := servedCases["standard_history/1"](t)
+	root := builtinRoot(t)
+	writeLauncher(t, root, "capsulectl-slow", "#!/bin/sh\nsleep 30 &\nsleep 30\n", 0o755)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start := time.Now()
+	d, err := checkHistoryCard(ctx, s.token, s.octets, historyCardFallback)
+	require.NoError(t, err)
+	assert.Equal(t, HistoryCheckNotChecked, d.Decision)
+	assert.Less(t, time.Since(start), 2*time.Second)
 }

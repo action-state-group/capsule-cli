@@ -187,21 +187,23 @@ func discoverHistoryCheckers(ctx context.Context) map[string]historyCheckerResol
 			if err != nil {
 				continue
 			}
-			info, err := pluginMetadataAs(checked, path, name)
+			info, err := pluginMetadataCtx(ctx, checked, path, name)
+			// A launcher replaced while it answered, whatever it answered,
+			// cannot be tied to what it declared: every routed token is
+			// unusable, never the built-in check.
+			if after, serr := os.Stat(checked); serr != nil || !os.SameFile(before, after) {
+				seen[checked] = true
+				for _, token := range historyCheckerTokens {
+					mark(token, nil)
+				}
+				continue
+			}
 			if err != nil {
 				continue
 			}
 			// Marked only once the handshake held, so an alias that fails
 			// the name check cannot hide the launcher it links to.
 			seen[checked] = true
-			// A launcher replaced while it answered cannot be tied to what it
-			// declared, so every routed token is unusable.
-			if after, err := os.Stat(checked); err != nil || !os.SameFile(before, after) {
-				for _, token := range historyCheckerTokens {
-					mark(token, nil)
-				}
-				continue
-			}
 			stat := before
 			declared, invalid := parseHistoryCheckers(info.HistoryCheckers)
 			for _, token := range invalid {
