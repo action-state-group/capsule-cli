@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+## v0.1.12
+
+- A `ledger` profile that pins any key now holds disclosure lines to its pins. On
+  a profile with only Ed25519 `trusted_keys`, a disclosure line signed by a key it
+  does not list reads as not checked, so a ledger that verified clean before can
+  now report it; add the signer's key to the profile if you trust it. A profile
+  with no pinned keys behaves as before. (#816)
+- A ledger's ML-DSA disclosure line is checked under those keys. On a ledger
+  profile that lists `trusted_cose_keys`, a disclosure line signed by an Ed25519
+  key it does not list now reads as not checked. (#815)
+- A profile's `trusted_cose_keys` (ML-DSA) are now trusted by its artifact store,
+  `cll append`, `verify --profile`, bundle building, check answers, `result build`'s
+  records and `countersign request --root`, so a record
+  signed with a listed ML-DSA key is accepted where it was refused, with no new
+  setting. A profile that lists none behaves as before. No HTML page or
+  permalink is made for a bundle of ML-DSA records, since the page cannot check
+  them yet. (#815)
+- `verify --bundle` checks ML-DSA-65 and ML-DSA-87 record signatures, in the bundle and its composed members, under the keys you give: the new repeatable `--trusted-cose-key <hex COSE_Key>` and the `trusted_cose_keys` of `--profile`, added together. Without a matching key a record stays not checked, and if nothing else failed the command exits 3 with an error that says how to give the key. A `verify --bundle --profile NAME` run whose profile already lists the key can now pass, or fail, where it exited 3; a `--profile`, or a plugin's inherited profile, that cannot be loaded now exits 2. Go callers pass the same keys to `AssessBundleWithKeys` and `PageGateWithKeys` ([#811](https://github.com/action-state-group/capsule-cli/issues/811)).
+- `capsulectl commitment publish` signs the disclosure policy as a `disclosure-pack/0` member:
+  strangers are answered the stapled History card, and `--share-deal-half counterparty` (the
+  default) lists the deal half for a counterparty. What is shared is unchanged. A reader that
+  predates the member still checks the signature and digest, but can no longer tell that refusing a
+  stranger the card contradicts the policy. Until evidence-network/loop#596, loop's watch site builds
+  no History page for a node that publishes this member (evidencebook#1138).
+- `commitment publish` refuses a `--subject` list with neither `checkpoints` nor
+  `full_history`, since its stapled history card can only be asked over those.
+  `commitment find`'s live check asks one the commitment lists, and says
+  `NOT_CHECKED` when it lists neither, or lists no derivation of a card it staples. The skill's ask guide takes the subject and
+  the derivation from the commitment instead of assuming `history_card/1`. (#818)
+- `plugin install` that put the new plugin in place but could not sync its
+  directory now says `installed, durability not confirmed` and exits 3, not 1, so
+  a script can tell it from an install that did not happen. (#729)
+- A plugin's own `--help` is headed by the plugin and lists only its commands. Core
+  commands still run there; the help says so and names what the plugin adds to
+  them. A plugin that keeps only its own commands, such as `presentation`, refuses
+  core commands. (#722)
+- A countersigner directory that lists one key under two names resolves it to
+  neither (`unresolved_signer`), and a key id matches only as 64 lowercase hex
+  characters, as AAC reads it. A matching entry with no name does not count. (#653)
+- `countersign request`'s refusal of a bundle with disclosures now asks for a
+  bundle with no `disclosures` member. (#652)
+- `cll verify` verifies a checkpoint of a book profile's window log by asking the
+  profile's plugin, instead of reporting that stored state conflicts; the conflict
+  that remains names the log ids. (#709)
+- Go API, additions only: `cli.SealWith` and `Target.PublishWith` seal under any
+  `emit.SigningIdentity`; `Checker` takes an optional `Identity` and `TrustedCOSE`;
+  `BundleOptions.CandidateKeys` and `GetCapsuleWithKeys` resolve ML-DSA envelopes. A plugin log takes an
+  identity through `OwnedIdentityLog` or `CheckIdentityLog`. (#815)
+- **Changed:** requires capsule-emit `go` at `401871d56b4e` (was `go/v0.7.0`), for the
+  disclosure pack `commitment publish` now signs. Built with release set 3.
+
+Pull requests: #812, #817, #819, #820, #823.
+
+### Known issue
+
+- As in v0.1.11: on a `ledger` profile, a record signed by an ML-DSA key that `trusted_cose_keys` does not hold is graded `failed` and reported as changed. That result can mean only that the signer is not listed, not that the record was changed (capsule-cli#809).
+
 ## v0.1.11
 
 - **Changed:** requires capsule-emit `go/v0.7.0` and checkpointed-local-log `go/v0.5.0` (were pseudo-versions at `436481442c37` and `57c1bd1d26ab`), and agent-action-capsule `go` at `c37f241b9d8c` (was `go/v0.27.0`). These bumps add no capsulectl command or flag. The checkpointed-local-log check of a receipt from a non-SCRAPI witness still refuses an algorithm other than EdDSA, with its message now reading "receipt alg is not accepted".
