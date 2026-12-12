@@ -463,7 +463,8 @@ func newCommand(discover bool, extra []*cobra.Command) *cobra.Command {
 
 // buildTree builds the command tree and returns it with the lines for the
 // grafts it mounted (see applyGrafts), which a plugin's help lists. It
-// writes no package state for grafts, so trees may be built concurrently.
+// only reads the registered grafts, so it may run at once for several trees
+// (each graft's build callback is called by each).
 func buildTree(discover bool, extra []*cobra.Command) (*cobra.Command, []string) {
 	root := &cobra.Command{Use: "capsulectl", Short: "Seal, store and publish AAC Capsules using named profiles", Version: CLIVersion, SilenceUsage: true, SilenceErrors: true}
 	root.SetVersionTemplate("capsulectl {{.Version}} (commit " + CLICommit + ")\n")

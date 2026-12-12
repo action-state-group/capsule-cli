@@ -185,7 +185,8 @@ var grafts []graft
 // calls it before building its tree. build runs once for each tree the
 // process builds, since a command keeps the flag values of its last run. A path
 // that names no core command is a programming error. Register every graft
-// before the first tree is built; trees built after that may be built at once.
+// before the first tree is built. Building a tree only reads the registered
+// grafts, so trees may be built at once if build is safe to call at once.
 func GraftCommand(path []string, build func() *cobra.Command) {
 	if len(path) == 0 {
 		panic("GraftCommand: a path names the core command to graft under")
