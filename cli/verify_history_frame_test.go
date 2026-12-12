@@ -113,9 +113,16 @@ func signedStandardAnswer(t *testing.T, key ed25519.PrivateKey, card json.RawMes
 // name derivation, in a file whose history id is id.
 func signedAnswerNaming(t *testing.T, key ed25519.PrivateKey, id, derivation string, card json.RawMessage, anchor string) []byte {
 	t.Helper()
-	request := `{"coverage":{"expected_pin":"` + anchor + `"},"derivation":"` + derivation + `","nonce":"n-1","profile":"evidence-interop/0","subject":{"full_history":null}}`
 	artifact, err := evidencerequest.EncodeJCS(mustDecode(t, card))
 	require.NoError(t, err)
+	return signedAnswerCarrying(t, key, id, derivation, artifact, anchor)
+}
+
+// signedAnswerCarrying is signedAnswerNaming for artifact octets as given,
+// which need not be canonical.
+func signedAnswerCarrying(t *testing.T, key ed25519.PrivateKey, id, derivation string, artifact []byte, anchor string) []byte {
+	t.Helper()
+	request := `{"coverage":{"expected_pin":"` + anchor + `"},"derivation":"` + derivation + `","nonce":"n-1","profile":"evidence-interop/0","subject":{"full_history":null}}`
 	requestSum := sha256.Sum256([]byte(request))
 	artifactSum := sha256.Sum256(artifact)
 	pub := key.Public().(ed25519.PublicKey)

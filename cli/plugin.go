@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 )
@@ -424,6 +426,11 @@ type pluginInfo struct {
 	// Presentations are the modules the plugin offers a page builder
 	// (plugin_presentations.go). An older capsulectl ignores the member.
 	Presentations []PluginPresentation `json:"presentations,omitempty"`
+	// HistoryCheckers are the History card tokens the plugin checks
+	// (history_checker.go), kept raw so a malformed member is attributed
+	// to this plugin rather than losing its whole handshake. An older
+	// capsulectl ignores the member.
+	HistoryCheckers json.RawMessage `json:"history_checkers,omitempty"`
 	// Wording is the plugin's own built-in wording pack (RegisterWording),
 	// an aac.wording-pack/v0 document, so a pinned pack is checked against
 	// the plugin's keys in the core's process too (narration.go
@@ -454,7 +461,12 @@ func pluginMetadata(path, name string) (pluginInfo, error) {
 // walk checked, with argv[0] and the plugin's recorded path set to argv0,
 // the name discovery found it by.
 func pluginMetadataAs(execPath, argv0, name string) (pluginInfo, error) {
-	info, err := readPluginMetadataAs(execPath, argv0, name)
+	return pluginMetadataCtx(context.Background(), execPath, argv0, name)
+}
+
+// pluginMetadataCtx is pluginMetadataAs bounded by ctx.
+func pluginMetadataCtx(ctx context.Context, execPath, argv0, name string) (pluginInfo, error) {
+	info, err := readPluginMetadataCtx(ctx, execPath, argv0, name)
 	if err != nil {
 		return pluginInfo{}, err
 	}
@@ -474,15 +486,30 @@ func readPluginMetadata(path, label string) (pluginInfo, error) {
 // readPluginMetadataAs is readPluginMetadata running execPath with argv[0]
 // set to argv0, which is also the path recorded on the result.
 func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
+	return readPluginMetadataCtx(context.Background(), execPath, argv0, label)
+}
+
+// readPluginMetadataCtx is readPluginMetadataAs that also stops, with the
+// launcher's process group, when ctx does.
+func readPluginMetadataCtx(parent context.Context, execPath, argv0, label string) (pluginInfo, error) {
 	name := label
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	cmd := launcherCommand(ctx, execPath, argv0, "cli-plugin-metadata")
+	if parent.Done() != nil {
+		KillGroupOnCancel(cmd)
+	}
 	// WaitDelay bounds the wait even if a forked descendant keeps the stdout pipe
 	// open after the timeout kills the direct process, so a misbehaving launcher
 	// cannot hang discovery indefinitely.
 	cmd.WaitDelay = 3 * time.Second
-	out, err := cmd.Output()
+	var out []byte
+	var err error
+	if parent.Done() == nil {
+		out, err = cmd.Output()
+	} else {
+		out, err = outputUntilDone(parent, cmd)
+	}
 	if err != nil {
 		return pluginInfo{}, fmt.Errorf("%s could not complete its start-up check (cli-plugin-metadata, %w)", name, err)
 	}
@@ -493,8 +520,75 @@ func readPluginMetadataAs(execPath, argv0, label string) (pluginInfo, error) {
 	if info.PluginAPI != PluginAPI {
 		return pluginInfo{}, fmt.Errorf("%s: plugin_api %q does not match %q", name, info.PluginAPI, PluginAPI)
 	}
+	// The declaration is read from the handshake's own bytes by exact name,
+	// never through the struct tag, which matches any case and keeps the
+	// last of a repeated member.
+	info.HistoryCheckers = exactHistoryCheckers(out)
 	info.path, info.checked = argv0, execPath
 	return info, nil
+}
+
+// exactHistoryCheckers is the handshake's history_checkers member, found by
+// its exact name: nil when absent, the value when it appears once, and a
+// value that names no token when it is repeated or spelled in another case,
+// so the declaration cannot be erased or replaced by a look-alike member.
+func exactHistoryCheckers(raw []byte) json.RawMessage {
+	// Text decoding would repair (invalid UTF-8, a lone surrogate escape)
+	// can hide a token behind a look-alike, so the whole answer is refused
+	// as a declaration.
+	if !utf8.Valid(raw) || loneSurrogateEscape(raw) {
+		return json.RawMessage(`"ambiguous"`)
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	var value json.RawMessage
+	seen := 0
+	ambiguous := false
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			break
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			break
+		}
+		if name, _ := key.(string); strings.EqualFold(name, "history_checkers") {
+			seen++
+			value = v
+			ambiguous = ambiguous || name != "history_checkers"
+		}
+	}
+	if seen > 1 || ambiguous {
+		return json.RawMessage(`"ambiguous"`)
+	}
+	return value
+}
+
+// outputUntilDone is cmd.Output that also stops when ctx does, even after the
+// launcher exited while a child it started still holds the output open:
+// Wait stops watching the context once it reaps the launcher, so the group is
+// killed here (cmd.Cancel, set by KillGroupOnCancel) and the pipe closes.
+func outputUntilDone(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return buf.Bytes(), err
+	case <-ctx.Done():
+		if cmd.Cancel != nil {
+			_ = cmd.Cancel()
+		}
+		<-done
+		return nil, ctx.Err()
+	}
 }
 
 // launcherCommand runs checked, the path the trust walk judged, with argv[0]

@@ -44,6 +44,31 @@ var historyInstances = map[string]historyInstance{
 	inferencehistory.Profile2: {reader: verifyInferenceHistory},
 }
 
+// historyCheckerTokens are the card tokens a plugin may declare a checker for:
+// the routed standard-history tokens. standard_history/2 is not routed.
+var historyCheckerTokens = []string{standardhistory.Derivation, standardhistory.Derivation3, standardhistory.Derivation4, standardhistory.Derivation5}
+
+// historyCardFallback is the built-in check of a card, used only for a token
+// no plugin declares a checker for. Part 2 of capsule-cli#833 deletes it and
+// the AAC standardhistory import; a test sets it nil to see the core alone.
+var historyCardFallback = builtinStandardCardCheck
+
+// builtinStandardCardCheck is AAC's standardhistory.CheckAs and IsStandard
+// as a card decision. It is the one place the core names a company property.
+func builtinStandardCardCheck(token string, card []byte) (historyCardDecision, error) {
+	props, err := standardhistory.CheckAs(token, card, nil, nil, nil)
+	if err != nil {
+		return historyCardDecision{}, err
+	}
+	d := historyCardDecision{Decision: HistoryCheckAccept, Properties: props, notRun: []string{
+		"window_from_policy, as_of and counts_recompute need the policy, the anchor time and the deal entries, which a served answer does not carry",
+	}}
+	if !standardhistory.IsStandard(props) {
+		d.Decision, d.finding = HistoryCheckRefuse, "not a standard card (SH §6)"
+	}
+	return d, nil
+}
+
 // historyInstanceOf reads the instance id of a History file. It is the
 // `history` member, or `profile` for a document that names its instance
 // that way. ok is false when neither is a string.
@@ -226,12 +251,12 @@ func printedOctets(v json.RawMessage) (string, bool) {
 // verifyStandardHistory evaluates a served standard_history/1, /3, /4 or /5 answer
 // (derivation is the file's history id): the
 // file holds the request and the reply octets as carried. The card is
-// checked with AAC's standardhistory.CheckAs; the policy, anchor and deal
-// entries are verifier inputs this file does not carry, so the properties
-// that need them stay NOT_CHECKED.
+// checked by the checker a plugin declares for its token, or, for a token no
+// plugin declares, by AAC's standardhistory.CheckAs (until capsule-cli#833
+// part 2); the policy, anchor and deal entries are verifier inputs this file
+// does not carry, so the properties that need them stay NOT_CHECKED.
 func verifyStandardHistory(c *cobra.Command, derivation string, raw []byte, holderKeys []string) (FrameReport, error) {
 	r := FrameReport{Kind: derivation, Findings: []string{}, NotRun: []string{
-		"window_from_policy, as_of and counts_recompute need the policy, the anchor time and the deal entries, which a served answer does not carry",
 		"anchor_inclusion: no verification material kind exists for a derivation's artifact",
 	}}
 	var f struct {
@@ -289,14 +314,25 @@ func verifyStandardHistory(c *cobra.Command, derivation string, raw []byte, hold
 		accepted = false
 		r.Findings = append(r.Findings, fmt.Sprintf("the answer's derivation is %q, not %s", named, derivation))
 	}
-	props, err := standardhistory.CheckAs(derivation, reply.Artifact, nil, nil, nil)
+	// The card is checked by the checker a plugin declares for its token
+	// (history_checker.go), or by the built-in check when none is declared.
+	// Only an accept passes. A card that was not checked is not accepted
+	// and, when every check above passed, nothing failed: exit 3.
+	card, err := checkHistoryCard(c.Context(), derivation, reply.Artifact, historyCardFallback)
 	if err != nil {
 		return r, err
 	}
-	r.Properties = props
-	if !standardhistory.IsStandard(props) {
+	r.Properties = card.Properties
+	r.NotRun = append(append([]string{}, card.notRun...), r.NotRun...)
+	switch card.Decision {
+	case HistoryCheckAccept:
+	case HistoryCheckRefuse:
 		accepted = false
-		r.Findings = append(r.Findings, "not a standard card (SH §6)")
+		r.Findings = append(r.Findings, FirstNonEmpty(card.finding, "the card was refused by its checker"))
+	default:
+		r.unchecked = accepted
+		accepted = false
+		r.Findings = append(r.Findings, fmt.Sprintf("the %s card was not checked", derivation))
 	}
 	receipts, policy, err := loadWitnessInputs(c)
 	if err != nil {
