@@ -351,6 +351,8 @@ capsulectl mailbox ask --commitment COMMITMENT.json --node-key HEX --request REQ
 capsulectl mailbox poll --commitment COMMITMENT.json --node-key HEX --request REQUEST.json --request-event ID --output ANSWER.json
 capsulectl mailbox inbox --mailbox-key MAILBOX.key --nostr-relay WSS_URL --out-dir DIR
 capsulectl mailbox reply --mailbox-key MAILBOX.key --event DIR/ID.event.json --reply ANSWER.json
+capsulectl http ask --request REQUEST.json --origin https://HOST|--request-url URL --output ANSWER.json
+capsulectl http poll --request REQUEST.json --location URL --output ANSWER.json
 capsulectl publish --profile NAME --request INPUT.json
 capsulectl cll list --profile NAME --after SEQ [--through SEQ] [--limit 100] [--log-id LOG]
 capsulectl cll append --profile NAME --capsule ARTIFACT.json
@@ -1398,6 +1400,33 @@ your entry into `--ard-file` (your own `/.well-known/ard.json`, created if absen
 refused before anything is written. The mailbox key is a separate secp256k1 key
 (`capsulectl mailbox key new`), used only for Nostr: it is a route, never your
 identity.
+
+### Ask for evidence over HTTP
+
+A responder that serves the HTTP API of Evidence Request -04 (agent-action-capsule
+`spec/draft-mih-agent-evidence-request-04.md`, "HTTP API") can be asked where QUIC and
+peer-to-peer are blocked. `capsulectl http ask` reads the responder's
+`/.well-known/evidence-manifest` for the request URL (or take it with `--request-url`),
+POSTs the request file's exact bytes as `application/json`, and writes the reply to `--output` (a file that must not exist yet).
+It honours the system proxy variables (`HTTPS_PROXY`, `NO_PROXY`). JSON only: `request --response`
+reads JSON.
+
+```
+capsulectl http ask --request request.json --origin https://seller.example --output answer.json
+capsulectl request --response answer.json --for REQUEST_RECORD_ID --responder-key HEX --responder-checkpoint-key HEX
+```
+
+Only a 200 whose `Content-Type` is exactly `application/json` and whose body is an envelope or a
+signed refusal is a reply (`status: answered`). Everything else, a proxy's 403 or 407 page, a
+500, a 200 error object, a closed connection, is `status: pending`: it is never recorded as a
+refusal, and the request stays pending until its deadline, when you record
+`request --absent-until`. A reply that arrived but fails the reply rules is `status: invalid_reply`
+and is saved; it is not an absence.
+
+A 202 defers the answer: `http ask` prints the `location`, and `http poll --request request.json
+--location URL --output answer.json` reads it once. Read it once after the deadline and before recording an absence:
+a reply there is the outcome of the exchange. Plain `http` and private hosts need
+`--allow-private-network`; a configured proxy is always reachable.
 
 ### Ask for evidence over a Nostr mailbox
 

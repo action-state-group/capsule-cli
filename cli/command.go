@@ -504,6 +504,7 @@ func buildTree(discover bool, extra []*cobra.Command) (*cobra.Command, []string)
 	root.AddCommand(keyCommands())
 	root.AddCommand(commitmentCommands())
 	root.AddCommand(mailboxCommands())
+	root.AddCommand(httpCommands())
 	root.AddCommand(bundleCommands()...)
 	root.AddCommand(countersignCommands())
 	store := &cobra.Command{Use: "store", Short: "Initialize the profile's artifact and CLL store"}
