@@ -779,6 +779,17 @@ func TestHTTPPollWaitFinalReadFindingNothingIsNotStillDue(t *testing.T) {
 	assert.NoFileExists(t, f.output)
 }
 
+func TestHTTPPollWaitBacksOffWhenRetryAfterCannotBeRead(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	r := newStatusResponder(t, clock, pending204("soon"))
+	_, err := f.run(t, "poll", "--location", r.URL, "--wait", "--max-retries", "4")
+	require.ErrorIs(t, err, ErrPartial)
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}, clock.sleeps, "an unreadable Retry-After is backoff, never a stale not-before")
+}
+
 func TestHTTPPollWaitNeedsAWindow(t *testing.T) {
 	fakePollClock(t, pollWindowStart)
 	f := newHTTPAskFixture(t)
@@ -898,4 +909,87 @@ func TestParseRetryAfter(t *testing.T) {
 		_, ok := parseRetryAfter(bad, now)
 		assert.False(t, ok, bad)
 	}
+}
+
+func TestHTTPRetryAfterHandoffKeepsFractionalSeconds(t *testing.T) {
+	start := pollWindowStart.Add(500 * time.Millisecond)
+	clock := fakePollClock(t, start)
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) {
+		w.Header().Set("Location", "/evidence/status")
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusAccepted)
+	})
+	rep, err := f.run(t, "ask", "--origin", r.URL)
+	require.ErrorIs(t, err, ErrPartial)
+	require.Equal(t, "2026-12-19T00:00:01.5Z", rep.RetryAfter)
+	s := newStatusResponder(t, clock, answer200(answerFor(t, f.key, f.octets)))
+	_, err = f.run(t, "poll", "--location", s.URL, "--wait", "--not-before", rep.RetryAfter)
+	require.NoError(t, err)
+	assert.Equal(t, []time.Time{start.Add(time.Second)}, s.readTimes(), "the first read is not a fraction of a second early")
+}
+
+func TestHTTPPollWaitTakesTheFinalReadWhenTheWindowClosesDuringTheLastCappedRead(t *testing.T) {
+	deadline := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	clock := fakePollClock(t, deadline.Add(-time.Second))
+	f := newHTTPAskFixture(t)
+	answer := answerFor(t, f.key, f.octets)
+	closeWindow := func(w http.ResponseWriter) { // the window closes while this read is answered
+		clock.mu.Lock()
+		clock.now = deadline.Add(time.Second)
+		clock.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}
+	r := newStatusResponder(t, clock, closeWindow, answer200(answer))
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait", "--max-retries", "1")
+	require.NoError(t, err)
+	assert.Equal(t, httpAnswered, rep.Status, "the cap did not skip the final read")
+	assert.Len(t, r.readTimes(), 2)
+}
+
+func TestHTTPPollWaitReportsAFinalReadTheInterruptStoppedAsStillDue(t *testing.T) {
+	clock := fakePollClock(t, time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)) // the window has closed
+	f := newHTTPAskFixture(t)
+	r := newStatusResponder(t, clock, pending204(""))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	rep := &httpAskReport{}
+	err := pollWait(ctx, rep, r.URL, evidencerequest.MediaTypeJSON, f.output, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), time.Time{}, 8, nil)
+	require.NoError(t, err)
+	assert.Equal(t, httpPending, rep.Status)
+	assert.Contains(t, strings.Join(rep.Notes, " "), "still due")
+	assert.Empty(t, r.readTimes())
+}
+
+func TestHTTPSigningKeyFlagGivenEmptyIsRefusedNotSentUnsigned(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newSignedResponder(t, "", nil, false)
+	for _, verb := range []string{"ask", "poll"} {
+		args := []string{verb, "--signing-key", ""}
+		if verb == "ask" {
+			args = append(args, "--origin", r.URL)
+		} else {
+			args = append(args, "--location", r.URL+"/s")
+		}
+		_, err := f.run(t, args[0], args[1:]...)
+		require.Error(t, err, verb)
+		assert.Contains(t, err.Error(), "--signing-key is empty", verb)
+	}
+	assert.Empty(t, r.log(), "nothing was sent")
+}
+
+func TestHTTPSignedRequestNeedsTheNonceTheRequestParserReads(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	require.NoError(t, requireNonce(f.octets))
+	renamed := []byte(strings.Replace(string(f.octets), `"nonce"`, `"Nonce"`, 1))
+	require.Error(t, requireNonce(renamed), "a differently-cased member is no nonce")
+	require.Error(t, requireNonce([]byte(`{"nonce":""}`)))
+}
+
+func TestHTTPSignedTargetUsesTheASCIIHostNetHTTPWrites(t *testing.T) {
+	u, err := url.Parse("https://bücher.example:8443/x?q=1")
+	require.NoError(t, err)
+	assert.Equal(t, "https://xn--bcher-kva.example:8443/x?q=1", targetURI(u))
+	u, _ = url.Parse("https://plain.example/x")
+	assert.Equal(t, "https://plain.example/x", targetURI(u))
 }

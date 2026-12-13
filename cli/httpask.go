@@ -120,6 +120,17 @@ func (t *routedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return tr.RoundTrip(r)
 }
 
+// CloseIdleConnections lets http.Client.CloseIdleConnections reach every
+// transport this one routes to.
+func (t *routedTransport) CloseIdleConnections() {
+	t.direct.CloseIdleConnections()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, tr := range t.viaProxy {
+		tr.CloseIdleConnections()
+	}
+}
+
 // httpAskClient is the client of the HTTP ask. A test replaces it. Redirects
 // are never followed: a redirect would carry the request to an address the
 // asker never named, and a redirect is not a reply.
@@ -478,8 +489,8 @@ func httpAskCommand() *cobra.Command {
 				// resp.Location resolves a relative Location against the request URL.
 				rep.Location = ex.location
 				if at, ok := parseRetryAfter(ex.retryAfter, httpNow()); ok {
-					rep.RetryAfter = at.UTC().Format(time.RFC3339)
-					rep.Notes = append(rep.Notes, "the responder asks not to be read before "+rep.RetryAfter+": pass it to `http poll --not-before`")
+					rep.RetryAfter = at.UTC().Format(time.RFC3339Nano)
+					rep.Notes = append(rep.Notes, "the responder asks not to be read before "+rep.RetryAfter+": pass it to `http poll --wait --not-before`")
 				}
 				if ex.location == "" {
 					rep.Why = "HTTP 202 without a Location: the answer was deferred but cannot be fetched"
@@ -551,7 +562,7 @@ func httpPollCommand() *cobra.Command {
 			if !wait {
 				return InputError("--not-before is for --wait: a single read is sent when you run it")
 			}
-			if notBefore, err = time.Parse(time.RFC3339, nb); err != nil {
+			if notBefore, err = time.Parse(time.RFC3339Nano, nb); err != nil {
 				return InputError("--not-before is an RFC 3339 time (the `retry_after` `http ask` printed)")
 			}
 		}
@@ -669,6 +680,8 @@ const stillDue = "the final read is still due: read the status resource once aft
 // Retry-After states. Every response is classified as the single read does.
 func pollWait(ctx context.Context, rep *httpAskReport, location, media, output string, window, notBefore time.Time, maxRetries int, signer *httpSigner) error {
 	retries := 0
+	client := httpAskClient() // one client: its connections are reused across reads
+	defer client.CloseIdleConnections()
 	for {
 		// The next read: not before notBefore, and a read the window has not
 		// closed on is not the final one, so a Retry-After past the window is
@@ -685,15 +698,13 @@ func pollWait(ctx context.Context, rep *httpAskReport, location, media, output s
 			}
 		}
 		final := httpNow().After(window) // decided before sending, as the single read does
-		ex := httpDo(ctx, httpAskClient(), http.MethodGet, location, "", nil, media, signer)
+		ex := httpDo(ctx, client, http.MethodGet, location, "", nil, media, signer)
 		*rep = httpAskReport{RequestURL: rep.RequestURL, RequestDigest: rep.RequestDigest, Notes: rep.Notes}
-		if ex.retryAfter != "" {
-			if t, ok := parseRetryAfter(ex.retryAfter, httpNow()); ok {
-				notBefore = t
-				rep.RetryAfter = t.UTC().Format(time.RFC3339)
-			}
-		} else {
-			notBefore = time.Time{}
+		// A Retry-After that cannot be read is no Retry-After: backoff applies.
+		notBefore = time.Time{}
+		if t, ok := parseRetryAfter(ex.retryAfter, httpNow()); ok {
+			notBefore = t
+			rep.RetryAfter = t.UTC().Format(time.RFC3339Nano)
 		}
 		switch {
 		case ex.err == nil && ex.status == http.StatusNoContent:
@@ -711,7 +722,8 @@ func pollWait(ctx context.Context, rep *httpAskReport, location, media, output s
 			if signer == nil && ex.status == http.StatusUnauthorized {
 				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
 			}
-			if !final {
+			// A final read the interrupt stopped before it was sent is still due.
+			if !final || ctx.Err() != nil {
 				rep.Notes = append(rep.Notes, stillDue)
 			}
 			return nil
@@ -724,11 +736,13 @@ func pollWait(ctx context.Context, rep *httpAskReport, location, media, output s
 			return nil
 		}
 		retries++
-		if retries >= maxRetries {
+		// The cap ends the run only while the window is open: a read sent
+		// just before it closed leaves the final read to take now.
+		if retries >= maxRetries && !httpNow().After(window) {
 			rep.Notes = append(rep.Notes, fmt.Sprintf("stopped after %d reads that found nothing (--max-retries): %s", retries, stillDue))
 			return nil
 		}
-		if notBefore.IsZero() { // no Retry-After: exponential backoff with full jitter
+		if notBefore.IsZero() && !httpNow().After(window) { // no Retry-After: exponential backoff with full jitter
 			shift := min(retries-1, 6)
 			ceil := min(pollBackoffBase<<shift, pollBackoffCeil)
 			notBefore = httpNow().Add(httpJitter(ceil))

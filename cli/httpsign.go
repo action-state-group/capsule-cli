@@ -5,14 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 	"github.com/spf13/cobra"
+	"golang.org/x/net/idna"
 )
 
 // This file is the requester authentication of the HTTP API: Evidence Request
@@ -48,6 +50,10 @@ const signKeyHelp = "Sign the request as Evidence Request -04 requires (an RFC 9
 func newHTTPSigner(c *cobra.Command) (*httpSigner, error) {
 	path, _ := c.Flags().GetString("signing-key")
 	if path == "" {
+		if c.Flags().Changed("signing-key") {
+			// An empty variable in a script must not send an unsigned request.
+			return nil, InputError("--signing-key is empty: name the seed file, or leave the flag out to send the request unsigned")
+		}
 		return nil, nil
 	}
 	key, err := PrivateKey(Secret{File: path})
@@ -60,15 +66,12 @@ func newHTTPSigner(c *cobra.Command) (*httpSigner, error) {
 // requireNonce refuses, before anything is sent, a request that cannot be
 // authenticated: an authenticated request MUST carry a nonce, and a responder
 // refuses one without it as request_malformed (draft, "Requester Authentication").
+// The request parser's own reading decides, so a differently-cased member name
+// is no nonce.
 func requireNonce(request []byte) error {
-	var fields struct {
-		Nonce any `json:"nonce"`
-	}
-	if json.Unmarshal(request, &fields) != nil || fields.Nonce == nil {
+	check := evidencerequest.ParseRequest(evidencerequest.Message{Octets: request, MediaType: evidencerequest.MediaTypeJSON})
+	if check.Reason != "" || check.Request.Nonce == "" {
 		return InputError("--signing-key signs the request, and a signed request must carry a `nonce`: set one when you build the request")
-	}
-	if s, ok := fields.Nonce.(string); !ok || s == "" {
-		return InputError("the request's `nonce` must be a non-empty string to be signed")
 	}
 	return nil
 }
@@ -79,6 +82,14 @@ func requireNonce(request []byte) error {
 func targetURI(u *url.URL) string {
 	t := *u
 	t.Fragment, t.RawFragment, t.User = "", "", nil
+	// The Host net/http writes is the ASCII form of an internationalized name.
+	if h, err := idna.Lookup.ToASCII(t.Hostname()); err == nil && h != t.Hostname() {
+		port := t.Port()
+		t.Host = h
+		if port != "" {
+			t.Host = net.JoinHostPort(h, port)
+		}
+	}
 	if t.Path == "" && t.RawPath == "" {
 		t.Path = "/"
 	}

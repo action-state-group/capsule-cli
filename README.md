@@ -1455,7 +1455,7 @@ capsulectl http poll --request request.json --location URL --not-before RETRY_AF
 ```
 capsulectl key generate --output requester.seed
 capsulectl http ask --request request.json --origin https://seller.example --signing-key requester.seed --output answer.json
-capsulectl http poll --request request.json --location URL --signing-key requester.seed --output answer.json
+capsulectl http poll --request request.json --location URL --wait --not-before RETRY_AFTER --signing-key requester.seed --output answer.json
 ```
 
 ### Ask for evidence over a Nostr mailbox
