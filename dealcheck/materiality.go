@@ -180,13 +180,13 @@ func PinnedMateriality(p cli.Profile) (*MaterialityPredicate, error) {
 	case m.Predicate == "" && m.Digest == "":
 		return nil, nil
 	case m.Predicate == "" || m.Digest == "":
-		return nil, cli.InputError("the profile's materiality predicate is not pinned: set it with `capsulectl --profile " + p.Name + " profile update --materiality FILE` (the user's to run)")
+		return nil, cli.InputError("the profile's materiality predicate is not pinned: set it with the deal plugin's materiality pin for profile " + p.Name + " (the user's to run)")
 	}
 	// A built-in has no file to go missing: one this capsulectl does not
 	// ship, or ships with other bytes, refuses below.
 	if !strings.HasPrefix(m.Predicate, builtinMaterialityPrefix) {
 		if _, err := os.Stat(m.Predicate); errors.Is(err, fs.ErrNotExist) {
-			return nil, cli.InputError("materiality predicate file missing (" + m.Predicate + "): re-pin it with `capsulectl --profile " + p.Name + " profile update --materiality FILE`, which is the user's to run")
+			return nil, cli.InputError("materiality predicate file missing (" + m.Predicate + "): re-pin it with the deal plugin's materiality pin for profile " + p.Name + ", which is the user's to run")
 		}
 	}
 	predicate, err := LoadMaterialityPredicate(m.Predicate)
@@ -194,7 +194,7 @@ func PinnedMateriality(p cli.Profile) (*MaterialityPredicate, error) {
 		return nil, err
 	}
 	if predicate.Digest != m.Digest {
-		return nil, cli.InputError("materiality predicate changed since it was pinned (" + m.Predicate + "): re-pin it with `capsulectl --profile " + p.Name + " profile update --materiality FILE`, which is the user's to run")
+		return nil, cli.InputError("materiality predicate changed since it was pinned (" + m.Predicate + "): re-pin it with the deal plugin's materiality pin for profile " + p.Name + ", which is the user's to run")
 	}
 	return predicate, nil
 }

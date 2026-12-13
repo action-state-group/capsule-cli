@@ -288,7 +288,7 @@ func inLog(c *cobra.Command, log cll.Backend, capsuleID string) (cll.Entry, bool
 	return entry, err == nil, err
 }
 
-const resultBuildLong = `cli.Seal a caller-supplied Evidence Result v0 into the profile's log as one
+const resultBuildLong = `Seal a caller-supplied Evidence Result v0 into the profile's log as one
 Capsule whose payload is the Result, after checking it. Nothing is sealed when
 a check fails.
 

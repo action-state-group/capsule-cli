@@ -282,6 +282,11 @@ func Hint(class error, message string) error { return &hintError{class: class, m
 // ..."). The root itself keeps its name.
 func refusedCommand(c *cobra.Command) string {
 	if !c.HasParent() {
+		// A single-command plugin's root is its command: `discover`, not
+		// `capsulectl discover`, after the program's own "capsulectl:".
+		if runningPlugin != "" {
+			return strings.TrimPrefix(c.CommandPath(), "capsulectl ")
+		}
 		return c.CommandPath()
 	}
 	// A plugin's root is named by its display name in the path ("capsulectl

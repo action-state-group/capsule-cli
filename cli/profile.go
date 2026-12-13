@@ -163,8 +163,8 @@ type Profile struct {
 	// document) a deal check evaluates to decide which of the agent's own
 	// picks pause, pinned by its digest (SHA-256 of its JCS bytes): a check
 	// refuses a predicate that no longer matches. None configured: every
-	// pick pauses. Setting it is the user's (deal init or profile update
-	// --materiality): it is policy, never the agent's to change.
+	// pick pauses. Setting it is the user's (through the deal plugin): it is
+	// policy, never the agent's to change.
 	Materiality struct {
 		Predicate string `yaml:"predicate,omitempty" mapstructure:"predicate"`
 		Digest    string `yaml:"digest,omitempty" mapstructure:"digest"`

@@ -444,8 +444,10 @@ func writePlainJSON(c *cobra.Command, v any) error {
 func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command {
 	root := NewPluginCommand(meta)
 	root.Short = cmd.Short
+	// The root's own help is the command's: what it does, and its argument,
+	// which Cobra's usage line (the launcher's name) does not show.
+	root.Long = FirstNonEmpty(cmd.Long, cmd.Short)
 	if _, usage, ok := strings.Cut(cmd.Use, " "); ok {
-		// Cobra's usage line shows only the launcher's name, so say the argument.
 		root.Long = "Usage: capsulectl " + cmd.Name() + " " + usage + " [flags]\n\n" + root.Long
 	}
 	if cmd.Args != nil {
