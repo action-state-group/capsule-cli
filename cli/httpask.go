@@ -304,7 +304,12 @@ func outputIsNew(path string) error {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return InputError("--output's directory " + dir + " does not exist or is not a directory")
 	}
-	return nil
+	probe, err := os.CreateTemp(dir, ".capsule-probe-*")
+	if err != nil {
+		return InputError("--output's directory cannot be written: " + err.Error())
+	}
+	_ = probe.Close()
+	return os.Remove(probe.Name())
 }
 
 func httpMediaFlag(c *cobra.Command) (string, error) {
@@ -336,6 +341,11 @@ func manifestRequestURL(ctx context.Context, client *http.Client, origin *url.UR
 	fields, isMap := root.(map[string]any)
 	if err != nil || !isMap {
 		return "", nil, nil, Hint(ErrNoAnswer, "the manifest is not a well-formed JSON object")
+	}
+	for _, name := range []string{"bindings", "drafts", "profiles"} {
+		if v, present := fields[name]; present && v == nil {
+			return "", nil, nil, Hint(ErrNoAnswer, "the manifest's "+name+" is null: the manifest is malformed")
+		}
 	}
 	bindings, ok := manifestTokens(fields["bindings"])
 	if !ok {
@@ -488,6 +498,9 @@ func httpPollCommand() *cobra.Command {
 			t, e := time.Parse(time.RFC3339, end)
 			if e != nil {
 				return InputError("--window-end is an RFC 3339 time")
+			}
+			if !deadline.IsZero() {
+				return InputError("--window-end is for a request that names no deadline: this one's deadline is its window")
 			}
 			deadline = t
 		}

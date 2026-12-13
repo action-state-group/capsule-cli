@@ -284,6 +284,8 @@ func TestHTTPAskRefusesAManifestWithoutAnHTTPRequestURL(t *testing.T) {
 		"http without a url":    `{"bindings":["http"]}`,
 		"not json":              `nope`,
 		"non-string binding":    `{"bindings":["http",42],"request_url":"/evidence/request"}`,
+		"null drafts":           `{"bindings":["http"],"drafts":null,"request_url":"/evidence/request"}`,
+		"null profiles":         `{"bindings":["http"],"profiles":null,"request_url":"/evidence/request"}`,
 		"non-string drafts":     `{"bindings":["http"],"drafts":[1],"request_url":"/evidence/request"}`,
 		"not an http url":       `{"bindings":["http"],"request_url":"ftp://x/y"}`,
 	} {
@@ -566,4 +568,27 @@ func TestHTTPPollFinalReadIsDecidedBeforeSending(t *testing.T) {
 	require.ErrorIs(t, err, ErrPartial)
 	require.Len(t, rep.Notes, 1)
 	assert.Contains(t, rep.Notes[0], "final read found nothing")
+}
+
+func TestHTTPPollWindowEndIsOnlyForARequestWithoutADeadline(t *testing.T) {
+	r := newHTTPResponder(t, goodManifest, nil)
+	r.status = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	f := newHTTPAskFixture(t) // its request names a deadline
+	_, err := f.run(t, "poll", "--location", r.URL+"/evidence/status", "--window-end", "2020-01-01T00:00:00Z")
+	require.ErrorIs(t, err, ErrInput)
+}
+
+func TestHTTPAskRefusesAnUnwritableOutputDirectoryBeforeSending(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, reply200(answerFor(t, f.key, f.octets)))
+	dir := filepath.Join(f.dir, "ro")
+	require.NoError(t, os.Mkdir(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if f, err := os.CreateTemp(dir, "x"); err == nil { // running as a user who can write anyway
+		_ = f.Close()
+		t.Skip("the directory is writable for this user")
+	}
+	_, err := f.run(t, "ask", "--origin", r.URL, "--output", filepath.Join(dir, "reply.json"))
+	require.ErrorIs(t, err, ErrInput)
+	assert.Empty(t, r.posted)
 }
