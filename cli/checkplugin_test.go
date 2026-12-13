@@ -249,10 +249,18 @@ func TestRecordActionWithNoCheckPluginRunsAndSaysNoCheckRan(t *testing.T) {
 func TestRecordActionLegacyRulesCheckerPinIsNotACheckPlugin(t *testing.T) {
 	rig := newCheckRig(t, nil)
 	bin := rig.plugin(t, "checker", "exit 1\n")
+	// A pin without a protocol is the deal plugin's (dealcheck.PinRulesChecker);
+	// the core refuses to write one, and still holds one a profile file carries.
 	path := filepath.Join(t.TempDir(), "pin.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"command":["`+bin+`"]}`), 0o600))
 	_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", path)
+	require.ErrorContains(t, err, "pinned by the deal plugin")
+	p, err := LoadProfile("agent")
 	require.NoError(t, err)
+	sum, err := TrustedExecutableDigest(bin)
+	require.NoError(t, err)
+	p.RulesChecker = ProfileRulesChecker{Command: []string{bin}, SHA256: sum}
+	require.NoError(t, SaveProfile(p, true))
 	result, err := rig.act(t)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rig.ran(t))

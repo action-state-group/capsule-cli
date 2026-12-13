@@ -212,9 +212,7 @@ func TestCapsulectlSkillTeachesOnlyTheFourVerbs(t *testing.T) {
 	for _, v := range spec.ExpertVerbs {
 		expert = append(expert, v.Name)
 	}
-	assert.ElementsMatch(t, []string{
-		"contract validate", "contract diff", "discover", "plugin ls",
-	}, expert)
+	assert.ElementsMatch(t, []string{"plugin ls"}, expert)
 
 	expertMD := readFile(t, skillDir+"/references/expert.md")
 	for _, file := range []string{"SKILL.md", "AGENTS.md"} {
@@ -228,14 +226,13 @@ func TestCapsulectlSkillTeachesOnlyTheFourVerbs(t *testing.T) {
 			}
 		}
 		// The emission section teaches the five verbs' mechanisms only; an
-		// expert verb's (discover's --seal-output, say) is in the reference.
+		// expert verb's is in the reference.
 		emission := between(t, text, "## Capsule emission\n", "\n## Exercise this skill")
 		assert.NotContains(t, emission, "--seal-output", "%s teaches an expert verb's flag", file)
 		for _, v := range spec.ExpertVerbs {
 			assert.NotContains(t, emission, "`"+v.Name+"`", "%s: emission section names expert verb %q", file, v.Name)
 			assert.Contains(t, expertMD, "`"+v.Name+"`")
 		}
-		assert.Contains(t, expertMD, "self-sealing** — the verb has its own `--seal-output` flag (`discover`")
 
 		var want []string
 		for _, v := range spec.Verbs {
@@ -298,4 +295,24 @@ func between(t *testing.T, s, start, end string) string {
 	j := strings.Index(s[i:], end)
 	require.GreaterOrEqual(t, j, 0, "missing %q", end)
 	return s[i : i+j]
+}
+
+// The two `discover` guardrails are human-ruled: they moved byte for byte from
+// the base skill to the discover plugin's skill (the PM ruling on
+// capsule-cli#742, comment 7494394770), and the base skill no longer carries
+// them.
+func TestDiscoverGuardrailsMovedVerbatimToThePluginSkill(t *testing.T) {
+	const may = "run `discover` against a scope file supplied by the operator"
+	const approval = "Stop and ask a human before `discover` traverses a root not already authorized by the scope file."
+	body := readFile(t, "../../skills/capsulectl-discover/SKILL.md")
+	assert.Contains(t, body, "- "+may+"\n")
+	assert.Contains(t, body, "- "+approval+"\n")
+	for _, file := range []string{"../../skills/capsulectl/SKILL.md", "../../skills/capsulectl/AGENTS.md", "../../skills/capsulectl/references/expert.md"} {
+		body := readFile(t, file)
+		assert.NotContains(t, body, may, file)
+		assert.NotContains(t, body, approval, file)
+		assert.NotContains(t, body, "validate a contract", file)
+		assert.NotContains(t, body, "`contract validate`", file)
+		assert.NotContains(t, body, "`discover`", file)
+	}
 }

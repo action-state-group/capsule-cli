@@ -62,7 +62,7 @@ jobs:
       - name: The light pre-push check selects the right tests
         run: bash scripts/check-light-packages.sh
       - name: The contract case library's pins name the engine's files
-        # cli/testdata/contract/cases/SOURCE.json against the public
+        # contractplugin/testdata/contract/cases/SOURCE.json against the public
         # capsule-engine commit it names (capsule-cli#658).
         run: bash scripts/check-contract-source.sh
       - name: No shared module is behind or off the release set

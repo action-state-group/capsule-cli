@@ -5,15 +5,13 @@ description: Call the capsulectl verb surface to record, ask for, verify and sho
 
 # capsulectl
 
-This skill may call verbs, validate a contract, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below.
+This skill may call verbs, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below.
 
 ## Guardrails
 
 **May:**
 
 - call only the verbs listed in this file
-- validate a contract
-- run `discover` against a scope file supplied by the operator
 - request evidence
 - verify a bundle
 - open a result
@@ -30,7 +28,6 @@ This skill may call verbs, validate a contract, request evidence, verify a bundl
 
 - Stop and ask a human before the first witness registration from a new key.
 - Stop and ask a human before any publish operation.
-- Stop and ask a human before `discover` traverses a root not already authorized by the scope file.
 - Stop and ask a human whenever a command fails because of a licence, plugin, or authorization requirement.
 
 **Evidence policy:**
@@ -105,7 +102,7 @@ its own commands and ships its own skill: read that skill before you call
 them. Check is such an extension. Run a consequential action through
 `record action`: it runs the installed check if there is one and records the answer and the action.
 
-**Expert verbs.** `contract validate`, `contract diff`, `discover`, `plugin ls` are verbs of this file too, but are
+**Expert verbs.** `plugin ls` are verbs of this file too, but are
 not taught here: read [references/expert.md](references/expert.md), which
 keeps each one's instructions, before you call one. The guardrails above bind
 them as they bind the four.

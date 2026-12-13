@@ -9,7 +9,7 @@ import (
 // generator renders is the thin, tool-calling shape (see skills/SKILL-SPEC.md),
 // so the boundary statement is identical for all of them and does not belong
 // in the per-skill spec.
-const boundaryPreamble = "This skill may call verbs, validate a contract, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below."
+const boundaryPreamble = "This skill may call verbs, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below."
 
 func escapeCell(s string) string {
 	s = strings.ReplaceAll(s, "\\", "\\\\")

@@ -8,15 +8,14 @@ execution host. No database credentials belong in prompts or skill output.
 A result object is a flat JSON object with `spec_version=capsule-cli-result/v1`;
 there is no result wrapper. Not every successful command prints one. For
 example, `bundle` and `disclose` print the Evidence Bundle itself, or nothing
-with `--out FILE`; `permalink` prints a URL; `contract validate`, `contract diff`,
-`discover` and `map` print text by default; and a plugin's command prints
+with `--out FILE`; `permalink` prints a URL; and a plugin's command prints
 whatever the plugin prints. Check process exit status before parsing; a JSON
 report does not imply success. Every result object carries `voice` (`silent`,
 `ask`, `line`, `report` or `error`) and, when it speaks, `say`: the words to
 tell the user, verbatim. A command that fails having written nothing to
 stdout prints one object with `voice: "error"`, `hold: true`, `say` and the
 reason in `error`, after the usual stderr line and with the same exit status;
-one that already printed a report (such as `contract validate`) and a plugin's
+one that already printed a report and a plugin's
 command that ran do not. Exit codes: 0 success; 1 operational failure or a
 failing verdict (an invalid document or bundle, a breaking contract diff, a
 command that `record action` ran and that failed); 2 input; 3 partial
@@ -32,7 +31,7 @@ Never suppress errors with an empty-list fallback.
 
 This document extends the reference `evaluation-compiler` carried
 (`references/capsule-cli.md` there) with the verbs it never needed:
-`contract validate`, `contract diff`, `discover`, `plugin ls`, `disclose`
+`plugin ls`, `disclose`
 and the ask commands. Everything below reflects
 the profile/get/verify/publish/cll contract as-is; nothing in those sections
 was changed for this skill.
@@ -216,82 +215,24 @@ durable persistence turns out to be wanted after all.
 **capsulectl's own skill (`skills/capsulectl/`) does not call this
 command.** Its evidence policy scopes capsule emission to consequential
 actions only — a durable write, not a read or a check — and every verb in
-its surface that only reads or checks (`verify`, `contract validate`,
+its surface that only reads or checks (`verify`,
 `plugin ls`, `cll list`, `get`) is `not-consequential`: it runs and nothing
 more, no wrapper capsule. `seal` exists here as a capability of the CLI
 itself, in case a different skill's evidence policy someday needs it for a
 verb that neither self-seals nor is a primary action; capsulectl's own
 skill has no such verb today.
 
-## Validate a contract
+## Commands outside the base verbs
 
-```sh
-capsulectl contract validate FILE --schema PATH_OR_URL
-capsulectl contract validate FILE --schema PATH_OR_URL --json
-```
-
-Validates FILE (JSON) against `--schema` (a JSON Schema, given as a path or an
-`http(s)` URL) — `contract validate` uses no built-in schema; `--schema` always
-names the caller's. Default output is human-readable (`FILE: valid` or
-`FILE: INVALID` plus one line per issue); `--json` instead emits a
-`capsule-cli-result/v1` report with `file`, `schema`, `valid` and a
-structured `issues[]` (each `{path, message}`, `path` a JSON Pointer,
-`<root>` for the document itself). Exit code 1 on an invalid document
-(`ErrSchemaInvalid`), not a crash — treat exit 1 with a populated `issues[]`
-as the validator working correctly, not as an operational failure.
-
-## Diff two contract versions
-
-```sh
-capsulectl contract diff A B
-capsulectl contract diff A B --schema PATH_OR_URL --json
-```
-
-Classifies every change from Evidence Contract A to B as `breaking` or
-`non_breaking`, each with a `kind` (`requirement_added`, `requirement_removed`,
-`requirement_reid`, `tightened`, `loosened`, `changed`, `editorial`,
-`version_changed`, `version_reused`, `contract_id_changed`,
-`requirements_reordered`) and a reason. A change is non-breaking only when
-evidence that satisfied A still satisfies B and every claim against A still
-names a requirement of B; a field with no rule is breaking. Both contracts are
-named by `<id>@<version>` and the SHA-256 of their RFC 8785 (JCS) bytes --
-how a result names the exact contract it was evaluated against. Both are
-validated first: against the Evidence Contract v0 schema embedded in
-capsulectl (a byte-for-byte copy of capsule-engine's), or against `--schema`
-when given. Unlike `contract validate`, which always takes `--schema`, `contract
-diff` needs a schema to be safe: an invalid input is refused, never diffed.
-Exit 0: identical or non-breaking; 1: breaking; 2: an input is unreadable or
-invalid.
-
-## Discover (read-only inventory)
-
-```sh
-capsulectl discover --profile NAME --scope SCOPE.yaml --seal-output SCAN.json
-capsulectl discover --profile NAME --scope SCOPE.yaml --effects --seal-output EFFECTS.json
-capsulectl discover --profile NAME --scope SCOPE.yaml --format json --seal-output SCAN.json
-```
-
-Read-only inventory of OTel/MCP/gateway/CI/repo config. `--scope` is
-**required** and operator-authored (a YAML file with a `roots: []` list, plus
-an optional `deny: []` of extra exclusions on top of the built-in credential
-deny-list); discover refuses to guess which directories it may read and
-never invents a default. `--seal-output` is likewise **required** — a scan
-always seals a capsule of exactly what it scanned (see `emits` below) —
-because this verb is `self-sealing` and needs no wrapping.
-
-Every scanned path is classified into a disposition: `scanned` (an
-allow-listed config file, opened and digested — never its raw content),
-`excluded_secret` (matched the built-in or scope-supplied deny pattern,
-never opened), `excluded_symlink` (its resolved target is unresolvable or
-escapes the scope root), or `present_not_read` (path and size recorded, bytes
-never touched). Plain mode seals the full file list
-(`{root, path, kind, disposition, digest_alg, digest, size_bytes, reason}`
-per row) as `discover-scan/v1`. `--effects` instead extracts small, named
-structural facts from already-scanned, already-allow-listed config content —
-an MCP tool name, a `METHOD path` pair, a bus topic name, each tagged
-`effect` or `observation` — and seals that list as `discover-effects-scan/v1`;
-this is narrower than "digests of config": named structural facts about
-config, never a secret's bytes, never a whole file's contents.
+`contract validate`, `contract diff`, `discover`, `map`, `judge`, `calibration`,
+`result build` and `settlement status` are not base verbs: each is a command of
+its own plugin (`capsulectl-contract`, `-discover`, `-map`, `-judge`,
+`-calibration`, `-result`, `-settlement`, built from this repository's
+`cmd/`). Install one with `capsulectl plugin install ./capsulectl-<name>` and
+run it as `capsulectl <name> ...`. Without it, `capsulectl <name>` is an
+unknown command, and `plugin ls` does not list it. The plugin's own skill
+(for `discover`, `skills/capsulectl-discover`) and `capsulectl <name> --help`
+describe it.
 
 ## Inspect plugins
 

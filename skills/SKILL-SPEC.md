@@ -25,7 +25,7 @@ presentation.
 ## The boundary this format exists to enforce
 
 A **thin, tool-calling skill** — the shape this format is for — may call
-verbs, validate a contract, request evidence, verify a bundle, or inspect a
+verbs, request evidence, verify a bundle, or inspect a
 result. It never reasons about business meaning, invents a workflow beyond
 that verb list, or authors its own guardrail wording. Contrast a
 **reasoning-heavy** skill (a compiler that decomposes a value proposition

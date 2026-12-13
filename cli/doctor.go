@@ -161,23 +161,6 @@ func doctorCommand() *cobra.Command {
 			profileReport["type"] = p.Type
 			profileReport["signing_key"] = signingKeySummary(p.Signing)
 			report["profile"] = profileReport
-			// The materiality predicate of a profile a plugin owns: which of the agent's own
-			// picks pause a check. None is a notice, not an issue: checks fail
-			// safe. One that cannot be read refuses every check: an issue.
-			unreadablePredicate := false
-			if p.HasOwnedStore() || p.Materiality.Predicate != "" || p.Materiality.Digest != "" {
-				materiality := map[string]any{"configured": p.Materiality.Predicate != ""}
-				switch predicate, err := PinnedMateriality(p); {
-				case p.Materiality.Predicate == "" && p.Materiality.Digest == "":
-					materiality["notice"] = "no materiality predicate: every attribute the agent picks pauses the check (set one with deal init --materiality)"
-				case err != nil:
-					materiality["ok"], materiality["issue"] = false, SafeError(err)
-					unreadablePredicate = true
-				default:
-					materiality["ok"], materiality["name"], materiality["version"], materiality["digest"] = true, predicate.Name, predicate.Version, predicate.Digest
-				}
-				profileReport["materiality"] = materiality
-			}
 			// A pinned rules checker: its executable's digest and every
 			// definition digest its ruleset may report.
 			if pin := p.RulesChecker; len(pin.Command) > 0 {
@@ -266,10 +249,7 @@ func doctorCommand() *cobra.Command {
 				}
 				report["witness"] = witness
 			}
-			if e := Output(c, report); e != nil || !unreadablePredicate {
-				return e
-			}
-			return ErrPartial
+			return Output(c, report)
 		},
 	}
 	cmd.Flags().Bool("install-check", false, "Check a fresh install before its first use: the expected release, exactly one skill named like the plugin that keeps the profile's log (or capsulectl-<plugin>), that plugin installed and built for this release, a witness endpoint with its key; one JSON object, exit 3 on any issue")

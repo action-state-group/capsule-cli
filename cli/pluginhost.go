@@ -430,3 +430,16 @@ func replaceCommands(root *cobra.Command, cmds []*cobra.Command) {
 func writePlainJSON(c *cobra.Command, v any) error {
 	return json.NewEncoder(c.OutOrStdout()).Encode(v)
 }
+
+// NewPluginCommandFor is the tree of a plugin that is one command: `capsulectl
+// <name> ARGS` runs cmd with ARGS at the launcher's root, since the host passes
+// everything after the plugin's name through. cmd's flags, arguments and
+// run function move onto the root.
+func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command {
+	root := NewPluginCommand(meta)
+	root.Short = cmd.Short
+	root.Args = cmd.Args
+	root.RunE = cmd.RunE
+	root.Flags().AddFlagSet(cmd.Flags())
+	return root
+}

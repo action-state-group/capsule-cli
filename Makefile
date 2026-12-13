@@ -2,14 +2,16 @@
 
 # capsulectl. The first-party plugins build in their own repositories
 # (capsule-cli#326, docs/PLUGINS.md), except the presentation plugin, the page
-# renderer (capsule-cli#719): `bundle --html` and `presentation` need it, so
-# `make install` installs it too (go install), and `capsulectl plugin install` places a built copy.
+# renderer (capsule-cli#719), and the commands outside the base verbs (judge,
+# calibration, contract, discover, map, result, settlement; capsule-cli#837):
+# `make install` installs them too (go install), and `capsulectl plugin install`
+# places a built copy.
 build:
 	go build -o capsulectl ./cmd/capsulectl
 
 install:
 	go install ./cmd/capsulectl
-	go install ./cmd/capsulectl-presentation
+	for p in presentation judge calibration contract discover map result settlement; do go install ./cmd/capsulectl-$$p; done
 
 test:
 	bash scripts/test.sh

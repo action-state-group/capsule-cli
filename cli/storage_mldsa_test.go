@@ -155,13 +155,21 @@ func TestMLDSARecordThroughAppendVerifyAndBundle(t *testing.T) {
 		require.NoError(t, err, out)
 	}
 
-	// result build reads the log's records, and countersign request --root
+	// result build reads the log's records the same way, and countersign request --root
 	// builds a bundle; both get past the record's signature.
 	target, err := OpenTarget(t.Context(), p, UseRead)
 	require.NoError(t, err)
-	records, err := logRecords(t.Context(), target)
+	entries, err := target.Log.ScanEntries(t.Context(), 0, 100)
 	require.NoError(t, err)
-	assert.NotEmpty(t, records)
+	var leaves [][]byte
+	for _, entry := range entries {
+		leaves = append(leaves, entry.Value)
+	}
+	_, cose, err := profileTrust(target.Profile)
+	require.NoError(t, err)
+	_, overlay, err := disclosures(t.Context(), target.Artifacts, leaves, "selected", BundleOptions{CandidateKeys: cose})
+	require.NoError(t, err)
+	assert.NotEmpty(t, overlay)
 	require.NoError(t, target.Close())
 	_, err = invoke(t, "", "countersign", "request", "--service", "https://countersign.invalid", "--window", "2026-W50", "--root", record.CapsuleID, "--profile", p.Name)
 	require.Error(t, err)

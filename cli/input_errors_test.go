@@ -35,8 +35,6 @@ func TestInputErrorsNameTheProblem(t *testing.T) {
 		{"cll", "list", "--profile", p.Name, "--after", "5", "--through", "2"},
 		{"cll", "checkpoint", "publish", "--profile", p.Name, "--checkpoint", "1"},
 		{"profile", "show"},
-		{"contract", "diff", "only-one.json"},
-		{"judge", "drift", "pin", "only-one.json"},
 		{"publish", "--profile", p.Name},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -235,10 +233,6 @@ func jsonInputErrorCases(t *testing.T, p Profile) {
 			"--request is not valid JSON: the syntax breaks at byte 37"},
 		{"card-like number into a string field", []string{"publish", "--profile", p.Name, "--request", file(`{"spec_version":"capsule-seal-request/v1","capsule":{"ActionID":4111111111111111.5}}`)},
 			"--request: field capsule.ActionID must be a string, not number"},
-		{"card-like number into a string field of a judge file", []string{"judge", "pin", file(`{"model_id":"m","model_version":4111111111111111}`)},
-			"field model_version must be a string, not number"},
-		{"judge file wrong type", []string{"judge", "pin", file(`{"model_id":{"x":"` + secret + `"}}`)},
-			"field model_id must be a string, not object"},
 		{"empty", []string{"publish", "--profile", p.Name, "--request", file(``)},
 			"--request is empty or ends before its JSON value is complete"},
 	} {

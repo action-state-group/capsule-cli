@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/action-state-group/capsule-cli/settlement"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -720,7 +719,7 @@ func TestRunWritesOneObjectAtMost(t *testing.T) {
 	out, _, _ = run(t, func(c *cobra.Command) error {
 		_, err := c.OutOrStdout().Write([]byte("a text report\n"))
 		require.NoError(t, err)
-		return ErrSchemaInvalid
+		return Summary(errors.New("document does not satisfy the schema"))
 	})
 	assert.Equal(t, "a text report\n", out)
 
@@ -745,21 +744,6 @@ func TestEveryFallbackIsMarked(t *testing.T) {
 	assert.Equal(t, "built-in", errorObject(cmd, InputError("x"))["wording"])
 	assert.Equal(t, "built-in", verifyNarration(cmd, nil, nil).Wording)
 	assert.Equal(t, "", verifyNarration(&cobra.Command{Use: "verify"}, nil, nil).Wording, "no profile: the built-in pack is the one in use")
-}
-
-func TestASettlementSaysItsWorstState(t *testing.T) {
-	of := func(states ...string) settlement.Result {
-		var r settlement.Result
-		for _, s := range states {
-			r.Settlements = append(r.Settlements, settlement.Settlement{PaymentState: s})
-		}
-		return r
-	}
-	assert.Equal(t, "say.settlement.terms_only", settlementKey(of()))
-	assert.Equal(t, "say.settlement.agreed", settlementKey(of(settlement.PaymentAgreed)))
-	assert.Equal(t, "say.settlement.one_side", settlementKey(of(settlement.PaymentAgreed, settlement.PaymentPayeeStated)))
-	assert.Equal(t, "say.settlement.unjoined", settlementKey(of(settlement.PaymentPayerStated, settlement.PaymentUnjoined)))
-	assert.Equal(t, "say.settlement.mismatch", settlementKey(of(settlement.PaymentUnjoined, settlement.PaymentMismatch, settlement.PaymentAgreed)))
 }
 
 // The narration merged into a result and the error object leave a command hint

@@ -485,7 +485,7 @@ func TestLedgerRefusesEveryWrite(t *testing.T) {
 	for _, args := range [][]string{
 		{"store", "init"}, {"publish"}, {"cll", "append"},
 		{"cll", "checkpoint", "create"}, {"cll", "checkpoint", "publish"}, {"cll", "checkpoint", "cadence"}, {"cll", "checkpoint", "status"},
-		{"record", "action"}, {"record", "answer"}, {"result", "build"}, {"bundle"}, {"disclose"}, {"permalink"},
+		{"record", "action"}, {"record", "answer"}, {"bundle"}, {"disclose"}, {"permalink"},
 		{"countersign", "request"},
 	} {
 		out, err := invoke(t, "", append(args, "--profile", "led")...)

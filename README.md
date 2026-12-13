@@ -163,13 +163,14 @@ The skill teaches four verbs: record (`publish`, `cll append`,
 (`cll list`, `get`, `bundle`, `disclose`). A program that does not run
 `capsulectl` can record through a local seal and verify server the skill points
 at. Check is an extension an installed plugin adds, with its own skill.
-`contract validate`, `contract diff`, `discover` and `plugin ls` are expert
-verbs, kept with their instructions in `references/expert.md`. Commands that
+`plugin ls` is an expert verb, kept with its instructions in
+`references/expert.md`; `contract`, `discover` and the other commands outside the
+base verbs are plugins, and `discover` has its own skill, `skills/capsulectl-discover/`. Commands that
 use a profile's artifact store or log need the profile and an initialized store
 first. Setting them up, `store init` included, is the operator's step, not the
 skill's; the [Quickstart](#quickstart-no-database-server) above shows it. The
-skill never writes a scope file or a schema for you: `discover --scope` and
-`contract validate --schema` always name files you supply.
+skill never writes a scope file or a schema for you: the `discover --scope` and
+`contract validate --schema` plugin commands always name files you supply.
 
 The two renderings, and `references/expert.md`, are generated, never edited
 by hand. `cmd/skillgen`, the repository's second binary, validates
@@ -393,6 +394,10 @@ capsulectl deal canary run --profile NAME [--skill FILE] [--expect-version TAG] 
 capsulectl deal canary watch --log-id ID --expect-every DURATION [--witness URL] [--state FILE]
 ```
 
+`contract`, `discover`, `map`, `judge`, `calibration`, `result` and `settlement`
+are plugins, not base commands: each is built from `cmd/capsulectl-<name>`,
+released beside capsulectl, and installed with `capsulectl plugin install
+./capsulectl-<name>`; without it `capsulectl <name>` is an unknown command.
 `capsulectl <command> --help` gives every flag; this list is the shape of each
 command, not its full flag set.
 
@@ -598,7 +603,7 @@ override is enabled.
 | `cli/` | every core command, and the host package the plugins build against (no compatibility promise before v1) |
 | `settlement/` | the settlement leg records, read and checked; public for the deal plugin until settlement verification moves to agent-action-capsule |
 | `cli/assets/` | the core's built-in wording, materiality and the plugin presentation manifest schema; the pages' browser runtime is capsule-viewer's `go/pageruntime`, in `presentationplugin/` |
-| `cli/schemas/` | the embedded evidence-contract schema (a byte copy of capsule-engine's, pinned by digest) |
+| `contractplugin/schemas/` | the embedded evidence-contract schema (a byte copy of capsule-engine's, pinned by digest) |
 | `schemas/skill-spec-v0.json` | the schema a skill spec is validated against |
 | `skills/` | the `capsulectl` skill (generated), with a contributor demo script; `skills/SKILL-SPEC.md` is the spec format |
 | `action.yml` | the `Seal PR Capsule` GitHub Action ([below](#github-action-seal-a-capsule-per-pull-request)); its profile is [docs/PR-CAPSULE-PROFILE.md](docs/PR-CAPSULE-PROFILE.md), and `scripts/pr-capsule-*.sh` are its steps |
