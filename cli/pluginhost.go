@@ -438,7 +438,12 @@ func writePlainJSON(c *cobra.Command, v any) error {
 func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command {
 	root := NewPluginCommand(meta)
 	root.Short = cmd.Short
-	root.Args = cmd.Args
+	if cmd.Args != nil {
+		// The argument check names its command and usage from cmd.Use ("map
+		// CONTRACT"), not from the launcher root's "capsulectl-map".
+		check := cmd.Args
+		root.Args = func(_ *cobra.Command, args []string) error { return check(cmd, args) }
+	}
 	root.RunE = cmd.RunE
 	root.Flags().AddFlagSet(cmd.Flags())
 	return root
