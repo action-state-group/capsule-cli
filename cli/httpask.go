@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -255,7 +256,9 @@ func topLevelReplyMarkers(body []byte) (envelope, refusal, ok bool) {
 // bytes to output (create-only: the file is never one that already exists, so a
 // reply cannot overwrite the request).
 func fillReply(rep *httpAskReport, ex httpExchange, media, output string) error {
-	if errors.Is(ex.err, errReplyTooLarge) {
+	// Only a response in the reply position is held to the recorder's size: a
+	// proxy's large 403 page is still just not a reply.
+	if errors.Is(ex.err, errReplyTooLarge) && ex.status == http.StatusOK && ex.contentType == media {
 		return Hint(ErrInput, ex.err.Error())
 	}
 	rep.HTTPStatus, rep.ContentType = ex.status, ex.contentType
@@ -292,6 +295,14 @@ func finishHTTP(c *cobra.Command, rep *httpAskReport) error {
 func outputIsNew(path string) error {
 	if _, err := os.Lstat(path); err == nil {
 		return InputError(path + " exists: --output is a new file, the reply is never written over another")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return InputError("--output cannot be used: " + err.Error())
+	}
+	// The reply arrives once and is not asked for again: a directory that
+	// cannot hold it is found before the request is sent.
+	dir := filepath.Dir(path)
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return InputError("--output's directory " + dir + " does not exist or is not a directory")
 	}
 	return nil
 }
@@ -326,7 +337,10 @@ func manifestRequestURL(ctx context.Context, client *http.Client, origin *url.UR
 	if err != nil || !isMap {
 		return "", nil, nil, Hint(ErrNoAnswer, "the manifest is not a well-formed JSON object")
 	}
-	bindings := manifestTokens(fields["bindings"])
+	bindings, ok := manifestTokens(fields["bindings"])
+	if !ok {
+		return "", nil, nil, Hint(ErrNoAnswer, "the manifest's bindings are not text strings: the manifest is malformed")
+	}
 	requestURL, _ := fields["request_url"].(string)
 	if !slices.Contains(bindings, "http") {
 		return "", nil, nil, InputError("the manifest's bindings do not list http: this responder is not asked over HTTP here")
@@ -341,27 +355,33 @@ func manifestRequestURL(ctx context.Context, client *http.Client, origin *url.UR
 	if _, err := requireHTTPURL(resolved.String(), "the manifest's request_url", allowPrivate); err != nil {
 		return "", nil, nil, err
 	}
-	return resolved.String(), manifestTokens(fields["drafts"]), manifestTokens(fields["profiles"]), nil
+	drafts, okD := manifestTokens(fields["drafts"])
+	profiles, okP := manifestTokens(fields["profiles"])
+	if !okD || !okP {
+		return "", nil, nil, Hint(ErrNoAnswer, "the manifest's drafts or profiles are not text strings: the manifest is malformed")
+	}
+	return resolved.String(), drafts, profiles, nil
 }
 
 // manifestTokens reads a manifest member that is a text string or an array of
 // text strings; anything else reads as absent.
-func manifestTokens(v any) []string {
+func manifestTokens(v any) (tokens []string, ok bool) {
 	switch t := v.(type) {
+	case nil:
+		return nil, true
 	case string:
-		if t != "" {
-			return []string{t}
-		}
+		return []string{t}, true
 	case []any:
-		var out []string
 		for _, e := range t {
-			if text, ok := e.(string); ok {
-				out = append(out, text)
+			text, isText := e.(string)
+			if !isText {
+				return nil, false
 			}
+			tokens = append(tokens, text)
 		}
-		return out
+		return tokens, true
 	}
-	return nil
+	return nil, false
 }
 
 func httpCommands() *cobra.Command {
@@ -464,6 +484,13 @@ func httpPollCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if end, _ := c.Flags().GetString("window-end"); end != "" {
+			t, e := time.Parse(time.RFC3339, end)
+			if e != nil {
+				return InputError("--window-end is an RFC 3339 time")
+			}
+			deadline = t
+		}
 		if _, err := requireHTTPURL(location, "--location", allow); err != nil {
 			return err
 		}
@@ -474,11 +501,15 @@ func httpPollCommand() *cobra.Command {
 			ctx, cancel := context.WithTimeout(c.Context(), 2*httpAskTimeout)
 			defer cancel()
 			rep := &httpAskReport{RequestURL: location, RequestDigest: requestDigest(octets)}
+			// Whether this read is the final one is decided before it is sent: a
+			// GET sent while the window is open is not the final read, however
+			// late its answer arrives.
+			final := !deadline.IsZero() && time.Now().After(deadline)
 			ex := httpDo(ctx, httpAskClient(), http.MethodGet, location, "", nil, media)
 			if ex.status == http.StatusNoContent && ex.err == nil {
 				rep.Status, rep.HTTPStatus, rep.Why = httpPending, ex.status, "HTTP 204: still pending"
-				if deadline.IsZero() || time.Now().Before(deadline) {
-					rep.Notes = append(rep.Notes, "the request's window has not closed (or names no deadline): this is not the final read; read again after the deadline, before recording an absence")
+				if !final {
+					rep.Notes = append(rep.Notes, "the request's window has not closed (or is not known: the request names no deadline, give --window-end): this is not the final read; read again after the window, before recording an absence")
 				} else {
 					rep.Notes = append(rep.Notes, "the window has closed and the final read found nothing: record `request --absent-until`")
 				}
@@ -493,6 +524,7 @@ func httpPollCommand() *cobra.Command {
 	f := cmd.Flags()
 	f.String("location", "", "The status resource URL `http ask` printed for a 202")
 	f.String("request", "", "The request octets that were sent")
+	f.String("window-end", "", "RFC 3339 end of your wait, for a request that names no deadline; the read is final only if sent after it")
 	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http")

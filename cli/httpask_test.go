@@ -283,6 +283,8 @@ func TestHTTPAskRefusesAManifestWithoutAnHTTPRequestURL(t *testing.T) {
 		"bindings without http": `{"bindings":["a2a"],"request_url":"/evidence/request"}`,
 		"http without a url":    `{"bindings":["http"]}`,
 		"not json":              `nope`,
+		"non-string binding":    `{"bindings":["http",42],"request_url":"/evidence/request"}`,
+		"non-string drafts":     `{"bindings":["http"],"drafts":[1],"request_url":"/evidence/request"}`,
 		"not an http url":       `{"bindings":["http"],"request_url":"ftp://x/y"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -510,4 +512,58 @@ func TestHTTPAskProxyChoiceIsPerRequest(t *testing.T) {
 	ex = httpDo(t.Context(), client, http.MethodPost, "http://"+addr+"/x", "application/json", strings.NewReader("{}"), "application/json")
 	require.Error(t, ex.err, "a direct dial to a private address is refused")
 	_ = r
+}
+
+// A proxy's large error page is still not a reply: the recorder's size cap
+// applies only to a response in the reply position.
+func TestHTTPAskOversizeNonReplyStaysPending(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write(make([]byte, maxHTTPReplyBytes+1024))
+	})
+	rep, err := f.run(t, "ask", "--origin", r.URL)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, httpPending, rep.Status)
+}
+
+// An output that cannot be created is found before the request is sent.
+func TestHTTPAskRefusesAnUnusableOutputBeforeSending(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, reply200(answerFor(t, f.key, f.octets)))
+	for name, out := range map[string]string{
+		"parent is a file":      filepath.Join(f.request, "reply.json"),
+		"parent does not exist": filepath.Join(f.dir, "missing", "reply.json"),
+	} {
+		_, err := f.run(t, "ask", "--origin", r.URL, "--output", out)
+		require.ErrorIs(t, err, ErrInput, name)
+	}
+	assert.Empty(t, r.posted)
+}
+
+// Whether a read is the final one is decided when it is sent.
+func TestHTTPPollFinalReadIsDecidedBeforeSending(t *testing.T) {
+	r := newHTTPResponder(t, goodManifest, nil)
+	// The window closes while the answer is on its way.
+	f := newHTTPAskFixture(t)
+	deadline := time.Now().Add(3 * time.Second)
+	require.NoError(t, os.WriteFile(f.request, requestWith(t, "n3", deadline), 0o600))
+	r.status = func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(3500 * time.Millisecond)
+		w.WriteHeader(http.StatusNoContent)
+	}
+	rep, err := f.run(t, "poll", "--location", r.URL+"/evidence/status")
+	require.ErrorIs(t, err, ErrPartial)
+	require.Len(t, rep.Notes, 1)
+	assert.Contains(t, rep.Notes[0], "not the final read")
+
+	// A request with no deadline gets its window from --window-end.
+	g := newHTTPAskFixture(t)
+	noDeadline := requestWith(t, "n4", time.Time{})
+	require.NoError(t, os.WriteFile(g.request, noDeadline, 0o600))
+	r.status = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	rep, err = g.run(t, "poll", "--location", r.URL+"/evidence/status", "--window-end", time.Now().Add(-time.Minute).Format(time.RFC3339))
+	require.ErrorIs(t, err, ErrPartial)
+	require.Len(t, rep.Notes, 1)
+	assert.Contains(t, rep.Notes[0], "final read found nothing")
 }
