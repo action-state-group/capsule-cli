@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.15
+
+- **Changed:** requires capsule-viewer `go/v0.36.0`, agent-action-capsule `go/v0.28.0` and checkpointed-local-log `go/v0.6.0` (the versions capsulectl builds against), so this release and capsulectl v0.1.15 sit in one release set.
+
+- **Breaking:** the base `capsulectl` no longer registers `contract`, `discover`, `map`, `judge`, `calibration`, `result` and `settlement`. Each is its own plugin (`capsulectl-contract`, `-discover`, `-map`, `-judge`, `-calibration`, `-result`, `-settlement`), built from `cmd/capsulectl-<name>` and released from this repository; install one with `capsulectl plugin install ./capsulectl-<name>`. The deal-check code (materiality predicates, the deal rules checker, action records) moved to package `dealcheck`; `profile update` no longer takes `--materiality`, and `--rules-checker` pins a `check-plugin/v0` checker only (a rules checker without a protocol is pinned by the deal plugin). `doctor` no longer reports the materiality pin. `CheckResult`, `DecodeResult`, `ResultStatement`, `WriteOutput`, the settlement helpers and `DiscriminatorValues` moved with their commands to `resultplugin`, `settlementplugin` and `contractplugin`. `scripts/check-neutral-deps.sh` now fails when package `cli` depends on any other capsule-cli package or on capsule-viewer. The base skill drops `contract validate`, `contract diff`, `discover` and their guardrails; the two `discover` guardrails moved word for word to the new `skills/capsulectl-discover/`. (#837, #838)
+
 ## v0.1.14
 
 - **Added:** a plugin can declare a checker for the card of a served `standard_history/1`, `/3`, `/4` or `/5` answer (`history_checkers` in the `cli-plugin/v1` handshake, invoked as `history-check <token>`), and `verify --history` takes the card's decision from it. A checker loads only from the built-in plugin roots. A card whose checker answers not_checked, fails, hangs, answers invalidly or oversize, or lost its trust, whose token two launchers declare, or whose declaration the core cannot read, is not accepted, with nothing failed (exit 3). A token no plugin declares is still checked by the built-in check, so output does not change. See docs/PLUGINS.md, History checkers. (#833)
