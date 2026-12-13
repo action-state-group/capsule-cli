@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +64,7 @@ type httpAskReport struct {
 	Output        string   `json:"output,omitempty"`
 	Why           string   `json:"why,omitempty"`
 	Location      string   `json:"location,omitempty"`
+	RetryAfter    string   `json:"retry_after,omitempty"`
 	Drafts        []string `json:"manifest_drafts,omitempty"`
 	Profiles      []string `json:"manifest_profiles,omitempty"`
 	Notes         []string `json:"notes,omitempty"`
@@ -75,6 +79,7 @@ type httpExchange struct {
 	status      int
 	contentType string
 	location    string
+	retryAfter  string
 	body        []byte
 	err         error
 }
@@ -165,7 +170,7 @@ func httpDo(ctx context.Context, client *http.Client, method, target, media stri
 	if l, e := resp.Location(); e == nil {
 		loc = l.String()
 	}
-	ex := httpExchange{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), location: loc}
+	ex := httpExchange{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), location: loc, retryAfter: resp.Header.Get("Retry-After")}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPReplyBytes+1))
 	if err != nil {
 		ex.err = err
@@ -472,6 +477,10 @@ func httpAskCommand() *cobra.Command {
 				rep.Status, rep.HTTPStatus, rep.Why = httpPending, ex.status, "HTTP 202: the answer was deferred"
 				// resp.Location resolves a relative Location against the request URL.
 				rep.Location = ex.location
+				if at, ok := parseRetryAfter(ex.retryAfter, httpNow()); ok {
+					rep.RetryAfter = at.UTC().Format(time.RFC3339)
+					rep.Notes = append(rep.Notes, "the responder asks not to be read before "+rep.RetryAfter+": pass it to `http poll --not-before`")
+				}
 				if ex.location == "" {
 					rep.Why = "HTTP 202 without a Location: the answer was deferred but cannot be fetched"
 				} else {
@@ -503,7 +512,7 @@ func httpAskCommand() *cobra.Command {
 }
 
 func httpPollCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "poll", Short: "GET the status resource of a deferred (202) request once; a 200 reply under the ask's rules is the answer, anything else is not a reply", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "poll", Short: "GET the status resource of a deferred (202) request once (or, with --wait, until the window closes); a 200 reply under the ask's rules is the answer, anything else is not a reply", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		location, _ := c.Flags().GetString("location")
 		output, _ := c.Flags().GetString("output")
 		requestPath, _ := c.Flags().GetString("request")
@@ -535,11 +544,37 @@ func httpPollCommand() *cobra.Command {
 			}
 			deadline = t
 		}
+		wait, _ := c.Flags().GetBool("wait")
+		maxRetries, _ := c.Flags().GetInt("max-retries")
+		var notBefore time.Time
+		if nb, _ := c.Flags().GetString("not-before"); nb != "" {
+			if !wait {
+				return InputError("--not-before is for --wait: a single read is sent when you run it")
+			}
+			if notBefore, err = time.Parse(time.RFC3339, nb); err != nil {
+				return InputError("--not-before is an RFC 3339 time (the `retry_after` `http ask` printed)")
+			}
+		}
+		if wait && deadline.IsZero() {
+			return InputError("--wait needs the end of your window: the request's deadline, or --window-end for one that names none (without it there is no final read to take)")
+		}
+		if maxRetries < 1 {
+			return InputError("--max-retries is at least 1")
+		}
 		if _, err := requireHTTPURL(location, "--location", allow); err != nil {
 			return err
 		}
 		if err := outputIsNew(output); err != nil {
 			return err
+		}
+		if wait {
+			return withPrivateNetwork(c, func() error {
+				rep := &httpAskReport{RequestURL: location, RequestDigest: requestDigest(octets)}
+				if err := pollWait(c.Context(), rep, location, media, output, deadline, notBefore, maxRetries, signer); err != nil {
+					return err
+				}
+				return finishHTTP(c, rep)
+			})
 		}
 		return withPrivateNetwork(c, func() error {
 			ctx, cancel := context.WithTimeout(c.Context(), 2*httpAskTimeout)
@@ -576,5 +611,127 @@ func httpPollCommand() *cobra.Command {
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http")
 	f.String("signing-key", "", signKeyHelp)
+	f.Bool("wait", false, "Keep reading the status resource, never before the time the responder's Retry-After states and with exponential backoff and jitter without one, up to --max-retries, then take the final read after the window closes")
+	f.String("not-before", "", "With --wait: RFC 3339 time before which not to read (the `retry_after` `http ask` printed for the 202)")
+	f.Int("max-retries", 8, "With --wait: the most reads that find nothing yet before this run stops and leaves the final read to you")
 	return cmd
+}
+
+// Seams of the polling loop: tests replace them so nothing really waits.
+var (
+	httpNow   = time.Now
+	httpSleep = func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	}
+	// httpJitter is full jitter: a delay in [0, max].
+	httpJitter = func(max time.Duration) time.Duration {
+		if max <= 0 {
+			return 0
+		}
+		return time.Duration(mrand.Int64N(int64(max) + 1))
+	}
+)
+
+const (
+	pollBackoffBase = time.Second
+	pollBackoffCeil = time.Minute
+)
+
+// parseRetryAfter reads a Retry-After value (RFC 9110 10.2.3): delta-seconds
+// or an HTTP-date. A value that is neither is no Retry-After.
+func parseRetryAfter(v string, now time.Time) (time.Time, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, false
+	}
+	if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+		return now.Add(time.Duration(n) * time.Second), true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+const stillDue = "the final read is still due: read the status resource once after the window closes (`http poll`), and record `request --absent-until` only after it"
+
+// pollWait is `http poll --wait` (Evidence Request -04, "Pending and
+// Polling"): it never reads before the time a Retry-After states, backs off
+// exponentially with jitter without one, stops after maxRetries reads that
+// found nothing, and takes the final read after the window closes whatever a
+// Retry-After states. Every response is classified as the single read does.
+func pollWait(ctx context.Context, rep *httpAskReport, location, media, output string, window, notBefore time.Time, maxRetries int, signer *httpSigner) error {
+	retries := 0
+	for {
+		// The next read: not before notBefore, and a read the window has not
+		// closed on is not the final one, so a Retry-After past the window is
+		// cut to the first instant after it.
+		at := notBefore
+		if !at.Before(window) {
+			at = window.Add(time.Second)
+		}
+		if d := at.Sub(httpNow()); d > 0 {
+			if err := httpSleep(ctx, d); err != nil {
+				rep.Status, rep.Why = httpPending, "stopped before the window closed: "+err.Error()
+				rep.Notes = append(rep.Notes, stillDue)
+				return nil
+			}
+		}
+		final := httpNow().After(window) // decided before sending, as the single read does
+		ex := httpDo(ctx, httpAskClient(), http.MethodGet, location, "", nil, media, signer)
+		*rep = httpAskReport{RequestURL: rep.RequestURL, RequestDigest: rep.RequestDigest, Notes: rep.Notes}
+		if ex.retryAfter != "" {
+			if t, ok := parseRetryAfter(ex.retryAfter, httpNow()); ok {
+				notBefore = t
+				rep.RetryAfter = t.UTC().Format(time.RFC3339)
+			}
+		} else {
+			notBefore = time.Time{}
+		}
+		switch {
+		case ex.err == nil && ex.status == http.StatusNoContent:
+			rep.Status, rep.HTTPStatus, rep.Why = httpPending, ex.status, "HTTP 204: still pending"
+		case ex.err == nil && ex.status == http.StatusOK:
+			if err := fillReply(rep, ex, media, output); err != nil {
+				return err
+			}
+		default:
+			// A transport failure or any other status ends this run: it is
+			// not a reply, and polling a 401 or a 404 again changes nothing.
+			if err := fillReply(rep, ex, media, output); err != nil {
+				return err
+			}
+			if signer == nil && ex.status == http.StatusUnauthorized {
+				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
+			}
+			if !final {
+				rep.Notes = append(rep.Notes, stillDue)
+			}
+			return nil
+		}
+		if rep.Status != httpPending { // answered, or an invalid reply: saved
+			return nil
+		}
+		if final {
+			rep.Notes = append(rep.Notes, "the window has closed and the final read found nothing: record `request --absent-until`")
+			return nil
+		}
+		retries++
+		if retries >= maxRetries {
+			rep.Notes = append(rep.Notes, fmt.Sprintf("stopped after %d reads that found nothing (--max-retries): %s", retries, stillDue))
+			return nil
+		}
+		if notBefore.IsZero() { // no Retry-After: exponential backoff with full jitter
+			shift := min(retries-1, 6)
+			ceil := min(pollBackoffBase<<shift, pollBackoffCeil)
+			notBefore = httpNow().Add(httpJitter(ceil))
+		}
+	}
 }

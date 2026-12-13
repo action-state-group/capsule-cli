@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -591,4 +593,309 @@ func TestHTTPAskRefusesAnUnwritableOutputDirectoryBeforeSending(t *testing.T) {
 	_, err := f.run(t, "ask", "--origin", r.URL, "--output", filepath.Join(dir, "reply.json"))
 	require.ErrorIs(t, err, ErrInput)
 	assert.Empty(t, r.posted)
+}
+
+// pollClock replaces the polling loop's clock, sleep and jitter: nothing
+// really waits, and the responder reads the same clock to see when it was read.
+type pollClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	sleeps []time.Duration
+	jitter func(max time.Duration) time.Duration
+}
+
+func fakePollClock(t *testing.T, start time.Time) *pollClock {
+	t.Helper()
+	c := &pollClock{now: start, jitter: func(max time.Duration) time.Duration { return max }}
+	oldNow, oldSleep, oldJitter := httpNow, httpSleep, httpJitter
+	httpNow = func() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+	httpSleep = func(_ context.Context, d time.Duration) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.sleeps = append(c.sleeps, d)
+		c.now = c.now.Add(d)
+		return nil
+	}
+	httpJitter = func(max time.Duration) time.Duration { return c.jitter(max) }
+	t.Cleanup(func() { httpNow, httpSleep, httpJitter = oldNow, oldSleep, oldJitter })
+	return c
+}
+
+func (c *pollClock) at() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+
+// statusResponder serves a status resource whose answers a test scripts, one
+// per GET, and records the fake time of each.
+type statusResponder struct {
+	*httptest.Server
+	clock *pollClock
+	steps []func(w http.ResponseWriter)
+	mu    sync.Mutex
+	reads []time.Time
+}
+
+func newStatusResponder(t *testing.T, clock *pollClock, steps ...func(w http.ResponseWriter)) *statusResponder {
+	t.Helper()
+	r := &statusResponder{clock: clock, steps: steps}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		r.mu.Lock()
+		n := len(r.reads)
+		r.reads = append(r.reads, clock.at())
+		r.mu.Unlock()
+		if n >= len(r.steps) {
+			n = len(r.steps) - 1
+		}
+		r.steps[n](w)
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func (r *statusResponder) readTimes() []time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]time.Time(nil), r.reads...)
+}
+
+func pending204(retryAfter string) func(w http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func answer200(body []byte) func(w http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", evidencerequest.MediaTypeJSON)
+		_, _ = w.Write(body)
+	}
+}
+
+func statusOnly(code int) func(w http.ResponseWriter) {
+	return func(w http.ResponseWriter) { w.WriteHeader(code) }
+}
+
+// pollWindowStart is a day before the fixture request's 2026-12-20 deadline.
+var pollWindowStart = time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+
+func TestHTTPAskRecordsTheRetryAfterOfA202InBothForms(t *testing.T) {
+	for name, header := range map[string]string{
+		"delta-seconds": "90",
+		"http-date":     pollWindowStart.Add(90 * time.Second).Format(http.TimeFormat),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakePollClock(t, pollWindowStart)
+			f := newHTTPAskFixture(t)
+			r := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) {
+				w.Header().Set("Location", "/evidence/status")
+				w.Header().Set("Retry-After", header)
+				w.WriteHeader(http.StatusAccepted)
+			})
+			rep, err := f.run(t, "ask", "--origin", r.URL)
+			require.ErrorIs(t, err, ErrPartial)
+			assert.Equal(t, "2026-12-19T00:01:30Z", rep.RetryAfter)
+		})
+	}
+}
+
+func TestHTTPPollWaitNeverReadsBeforeItsNotBefore(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	r := newStatusResponder(t, clock, answer200(answerFor(t, f.key, f.octets)))
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait", "--not-before", "2026-12-19T00:01:30Z")
+	require.NoError(t, err)
+	assert.Equal(t, httpAnswered, rep.Status)
+	assert.Equal(t, []time.Time{pollWindowStart.Add(90 * time.Second)}, r.readTimes(), "the first read of a separate poll honors the POST's Retry-After")
+}
+
+func TestHTTPPollWaitHonorsRetryAfterOf204AndSavesTheAnswer(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	answer := answerFor(t, f.key, f.octets)
+	r := newStatusResponder(t, clock, pending204("30"), pending204(pollWindowStart.Add(30*time.Second+2*time.Minute).Format(http.TimeFormat)), answer200(answer))
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+	require.NoError(t, err)
+	assert.Equal(t, httpAnswered, rep.Status)
+	assert.Equal(t, []time.Time{pollWindowStart, pollWindowStart.Add(30 * time.Second), pollWindowStart.Add(150 * time.Second)}, r.readTimes())
+	written, err := os.ReadFile(f.output)
+	require.NoError(t, err)
+	assert.Equal(t, answer, written)
+}
+
+func TestHTTPPollWaitBacksOffWithJitterAndStopsAtTheCap(t *testing.T) {
+	for name, jitter := range map[string]func(time.Duration) time.Duration{
+		"full jitter at the top": func(max time.Duration) time.Duration { return max },
+		"no jitter":              func(time.Duration) time.Duration { return 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := fakePollClock(t, pollWindowStart)
+			clock.jitter = jitter
+			f := newHTTPAskFixture(t)
+			r := newStatusResponder(t, clock, pending204(""))
+			rep, err := f.run(t, "poll", "--location", r.URL, "--wait", "--max-retries", "5")
+			require.ErrorIs(t, err, ErrPartial)
+			assert.Equal(t, httpPending, rep.Status)
+			assert.Len(t, r.readTimes(), 5, "the cap bounds the reads")
+			assert.Contains(t, strings.Join(rep.Notes, " "), "final read is still due")
+			// delays are bounded by 1s, 2s, 4s, 8s (the ceiling is 60s)
+			clock.mu.Lock()
+			defer clock.mu.Unlock()
+			if name == "no jitter" {
+				assert.Empty(t, clock.sleeps, "a zero jitter delay is no wait")
+				return
+			}
+			require.Len(t, clock.sleeps, 4)
+			for i, d := range clock.sleeps {
+				assert.Equal(t, time.Second<<i, d)
+			}
+		})
+	}
+}
+
+func TestHTTPPollWaitTakesTheFinalReadAfterTheWindowWhateverRetryAfterSays(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	answer := answerFor(t, f.key, f.octets)
+	// a Retry-After a week out, past the 2026-12-20 deadline; the answer exists only for the final read
+	r := newStatusResponder(t, clock, pending204("604800"), answer200(answer))
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+	require.NoError(t, err)
+	assert.Equal(t, httpAnswered, rep.Status, "a reply that first arrives on the final read is saved")
+	reads := r.readTimes()
+	require.Len(t, reads, 2)
+	assert.Equal(t, time.Date(2026, 12, 20, 0, 0, 1, 0, time.UTC), reads[1], "the final read is sent one second after the window, not a week later")
+}
+
+func TestHTTPPollWaitFinalReadFindingNothingIsNotStillDue(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	r := newStatusResponder(t, clock, pending204("604800"))
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+	require.ErrorIs(t, err, ErrPartial)
+	notes := strings.Join(rep.Notes, " ")
+	assert.Contains(t, notes, "final read found nothing")
+	assert.NotContains(t, notes, "still due")
+	assert.NoFileExists(t, f.output)
+}
+
+func TestHTTPPollWaitNeedsAWindow(t *testing.T) {
+	fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	f.octets = requestWith(t, "n1", time.Time{})
+	require.NoError(t, os.WriteFile(f.request, f.octets, 0o600))
+	r := newStatusResponder(t, fakePollClock(t, pollWindowStart), pending204(""))
+	_, err := f.run(t, "poll", "--location", r.URL, "--wait")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--window-end")
+	assert.Empty(t, r.readTimes(), "nothing was read")
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait", "--window-end", "2026-12-19T00:00:03Z", "--max-retries", "9")
+	require.ErrorIs(t, err, ErrPartial, rep.Why)
+	_, err = f.run(t, "poll", "--location", r.URL, "--not-before", "2026-12-19T00:00:03Z", "--output", filepath.Join(f.dir, "o2.json"))
+	require.Error(t, err, "--not-before is for --wait")
+}
+
+func TestHTTPPollWaitKeepsTheExistingClassificationOnEveryRead(t *testing.T) {
+	t.Run("an invalid reply is saved and ends the wait", func(t *testing.T) {
+		clock := fakePollClock(t, pollWindowStart)
+		f := newHTTPAskFixture(t)
+		bad := []byte(`{"artifact_digest":"x","reason":"y"}`)
+		r := newStatusResponder(t, clock, pending204("5"), answer200(bad), answer200(answerFor(t, f.key, f.octets)))
+		rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+		require.Error(t, err)
+		assert.Equal(t, httpInvalidReply, rep.Status)
+		assert.Len(t, r.readTimes(), 2)
+		written, rerr := os.ReadFile(f.output)
+		require.NoError(t, rerr)
+		assert.Equal(t, bad, written, "the received bytes are kept")
+	})
+	t.Run("a 200 that is not a reply keeps waiting", func(t *testing.T) {
+		clock := fakePollClock(t, pollWindowStart)
+		f := newHTTPAskFixture(t)
+		html := func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html>")
+		}
+		r := newStatusResponder(t, clock, html, answer200(answerFor(t, f.key, f.octets)))
+		rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+		require.NoError(t, err)
+		assert.Equal(t, httpAnswered, rep.Status)
+		assert.Len(t, r.readTimes(), 2)
+	})
+	t.Run("a terminal status before the window ends this run with no further read", func(t *testing.T) {
+		clock := fakePollClock(t, pollWindowStart)
+		f := newHTTPAskFixture(t)
+		r := newStatusResponder(t, clock, pending204("5"), statusOnly(http.StatusUnauthorized), answer200(answerFor(t, f.key, f.octets)))
+		rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+		require.ErrorIs(t, err, ErrPartial)
+		assert.Equal(t, httpPending, rep.Status)
+		assert.Len(t, r.readTimes(), 2, "no GET after the 401")
+		notes := strings.Join(rep.Notes, " ")
+		assert.Contains(t, notes, "final read is still due")
+		assert.Contains(t, notes, "--signing-key")
+	})
+	t.Run("a 404 on the post-window read is the final read's outcome, not still due", func(t *testing.T) {
+		clock := fakePollClock(t, pollWindowStart)
+		f := newHTTPAskFixture(t)
+		r := newStatusResponder(t, clock, pending204("604800"), statusOnly(http.StatusNotFound))
+		rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+		require.ErrorIs(t, err, ErrPartial)
+		assert.Equal(t, 404, rep.HTTPStatus)
+		assert.NotContains(t, strings.Join(rep.Notes, " "), "still due")
+		assert.Len(t, r.readTimes(), 2)
+	})
+}
+
+func TestHTTPPollWaitSignsEveryRead(t *testing.T) {
+	fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	seedPath, _, keyid := seedFile(t, 7)
+	answer := answerFor(t, f.key, f.octets)
+	var mu sync.Mutex
+	var verdicts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		got, err := verifyRequestSignature(req, nil, time.Now())
+		mu.Lock()
+		verdicts = append(verdicts, fmt.Sprint(err == nil && got == keyid))
+		n := len(verdicts)
+		mu.Unlock()
+		if n < 3 {
+			w.Header().Set("Retry-After", "10")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", evidencerequest.MediaTypeJSON)
+		_, _ = w.Write(answer)
+	}))
+	t.Cleanup(srv.Close)
+	rep, err := f.run(t, "poll", "--location", srv.URL+"/s", "--wait", "--signing-key", seedPath)
+	require.NoError(t, err)
+	assert.Equal(t, httpAnswered, rep.Status)
+	assert.Equal(t, []string{"true", "true", "true"}, verdicts)
+}
+
+func TestHTTPPollWithoutWaitStaysASingleRead(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	r := newStatusResponder(t, clock, pending204("5"))
+	_, err := f.run(t, "poll", "--location", r.URL)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Len(t, r.readTimes(), 1)
+	assert.Empty(t, clock.sleeps)
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	for in, want := range map[string]time.Time{
+		"0": now, "120": now.Add(2 * time.Minute),
+		"Sat, 19 Dec 2026 00:05:00 GMT": now.Add(5 * time.Minute),
+	} {
+		got, ok := parseRetryAfter(in, now)
+		assert.True(t, ok, in)
+		assert.True(t, want.Equal(got), in)
+	}
+	for _, bad := range []string{"", "soon", "-5", "1.5"} {
+		_, ok := parseRetryAfter(bad, now)
+		assert.False(t, ok, bad)
+	}
 }

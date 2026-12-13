@@ -1439,6 +1439,19 @@ request file or its digest. `http ask` follows no redirect and no `Location`, an
 signature goes only to the `--location` you name, so a responder never receives a signature meant for
 another. A 401, 403 or 407 is still not a reply. Without the flag nothing is signed.
 
+`http poll --wait` reads the status resource until the window closes instead of once. It never reads
+before the time a `Retry-After` states, and without one it backs off exponentially with jitter, up to
+`--max-retries` reads (default 8); `http ask` prints a 202's `retry_after`, which a separate poll takes as
+`--not-before TIME`. The window is the request's deadline, or `--window-end` for a request without one
+(`--wait` is refused without a window). The final read is sent just after the window closes whatever
+`Retry-After` says, and a reply that first arrives there is saved. A reply stops the wait; so does a status that is
+not a reply (a 401, a 404), and a run stopped before the window closes tells you the final read is still due,
+so record `request --absent-until` only after it.
+
+```
+capsulectl http poll --request request.json --location URL --not-before RETRY_AFTER --wait --signing-key requester.seed --output answer.json
+```
+
 ```
 capsulectl key generate --output requester.seed
 capsulectl http ask --request request.json --origin https://seller.example --signing-key requester.seed --output answer.json
