@@ -1260,9 +1260,9 @@ file, `{history, definition, request, reply}`, whose `history` and definition
 `--log-key`, `--witness-key` and `--peer-key`; without a log key the History is
 not accepted. The definition is the file's, so compare the report's
 `detail.definition_digest` with the one you hold. An answer that publishes
-`verdict_counts` is not accepted (exit 3 if nothing failed), and `artifact_form`, `units`, `labels`,
-`period_alignment` and `period_floor` are not reported as passed, until
-agent-action-capsule reads that member (agent-action-capsule#723).
+`verdict_counts` is checked like any other: agent-action-capsule `go/v0.28.0`
+reads that member for `artifact_form`, `units`, `labels`, `period_alignment`
+and `period_floor`.
 
 `verify --history HISTORY.json` checks a History at the Basic level of the
 Personal-Agent History Profile v0 (`personal_history_basic/1`). The file is the
