@@ -41,6 +41,12 @@ correct for what it does, and wrong for a thin skill to imitate.
 `skill.name` / `skill.description` — become the rendered `SKILL.md`
 frontmatter. `name` is lowercase-hyphenated; `description` is one line.
 
+`skill.plugin` — optional, `capsulectl-<name>`: set on the skill of a plugin
+that ships verbs the base skill does not teach. The renderer then emits the
+plugin shape (the install line, the guardrails, the verb table, the emission
+mechanism) and none of the base skill's four-verb teaching, demo or
+references. `skills/capsulectl-discover` is the example.
+
 `may[]`, `must_never[]`, `approval_points[]`, `evidence_policy` — the
 guardrail block, in the skill's own words. **Human-authored, not
 generator-authored.** A skill whose gate says guardrails are

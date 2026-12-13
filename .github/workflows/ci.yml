@@ -75,7 +75,9 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Check the rendered skill files match spec.yaml
-        run: go run ./cmd/skillgen --check
+        run: |
+          go run ./cmd/skillgen --check
+          go run ./cmd/skillgen --check --spec skills/capsulectl-discover/spec.yaml --skill-md skills/capsulectl-discover/SKILL.md --agents-md skills/capsulectl-discover/AGENTS.md
       - name: Build CLI
         run: make build
 

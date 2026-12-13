@@ -223,6 +223,9 @@ func referenceSection(spec Spec) string {
 
 // body is the part SKILL.md and AGENTS.md share after their wrappers.
 func body(spec Spec) string {
+	if spec.Skill.Plugin != "" {
+		return pluginBody(spec)
+	}
 	var b strings.Builder
 	b.WriteString(boundaryPreamble)
 	b.WriteString("\n\n## Guardrails\n\n")
@@ -280,4 +283,21 @@ func renderSkillMD(spec Spec) string {
 // spec edit changes both files together.
 func renderAgentsMD(spec Spec) string {
 	return fmt.Sprintf("# %s agent skill\n\n%s\n\n", spec.Skill.Name, spec.Skill.Description) + body(spec)
+}
+
+// pluginBody is the shape of a plugin's skill: it names the plugin that ships
+// its verbs, carries its guardrails, tables its verbs and points at the base
+// skill for everything else. It teaches none of the base skill's four verbs.
+func pluginBody(spec Spec) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "This skill covers the commands of the `%s` plugin, not of the base `capsulectl`: install the plugin first (`capsulectl plugin install ./%s`; `capsulectl plugin ls` shows what is installed). Without it its commands are unknown. The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too.", spec.Skill.Plugin, spec.Skill.Plugin)
+	b.WriteString("\n\n## Guardrails\n\n")
+	b.WriteString(guardrailsSection(spec))
+	b.WriteString("\n## Commands\n\n")
+	b.WriteString(fiveVerbTable(spec.Verbs))
+	b.WriteString("\n## Capsule emission\n\n")
+	b.WriteString(modeBullets(spec.Verbs))
+	b.WriteString("\n## Reference\n\n")
+	b.WriteString("- [skills/SKILL-SPEC.md](https://github.com/action-state-group/capsule-cli/blob/main/skills/SKILL-SPEC.md) — the spec format this skill's `spec.yaml` is written against, and the regeneration contract that keeps this file and `AGENTS.md` byte-identical to what it renders.\n")
+	return b.String()
 }

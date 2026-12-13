@@ -304,9 +304,14 @@ func between(t *testing.T, s, start, end string) string {
 func TestDiscoverGuardrailsMovedVerbatimToThePluginSkill(t *testing.T) {
 	const may = "run `discover` against a scope file supplied by the operator"
 	const approval = "Stop and ask a human before `discover` traverses a root not already authorized by the scope file."
-	body := readFile(t, "../../skills/capsulectl-discover/SKILL.md")
-	assert.Contains(t, body, "- "+may+"\n")
-	assert.Contains(t, body, "- "+approval+"\n")
+	for _, file := range []string{"../../skills/capsulectl-discover/SKILL.md", "../../skills/capsulectl-discover/AGENTS.md"} {
+		body := readFile(t, file)
+		assert.Contains(t, body, "- "+may+"\n", file)
+		assert.Contains(t, body, "- "+approval+"\n", file)
+		assert.Contains(t, body, "`capsulectl plugin install ./capsulectl-discover`", file)
+		assert.NotContains(t, body, "## The four verbs", file)
+		assert.NotContains(t, body, "run-scripted-demo.sh", file)
+	}
 	for _, file := range []string{"../../skills/capsulectl/SKILL.md", "../../skills/capsulectl/AGENTS.md", "../../skills/capsulectl/references/expert.md"} {
 		body := readFile(t, file)
 		assert.NotContains(t, body, may, file)
