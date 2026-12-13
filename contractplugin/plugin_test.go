@@ -25,7 +25,7 @@ func TestMapPluginRefusesAMissingArgumentByItsUsage(t *testing.T) {
 // The single-command roots take the contract as a positional argument, so a
 // file named like a core command (`profile`, `help`) is still a file.
 func TestMapPluginTakesAContractNamedLikeACommand(t *testing.T) {
-	for _, name := range []string{"profile", "help", "plugin", "no-help-command", "completion"} {
+	for _, name := range []string{"profile", "help", "plugin", "no-help-command", "completion", "cli-plugin-metadata"} {
 		root := MapRoot()
 		var out bytes.Buffer
 		root.SetOut(&out)

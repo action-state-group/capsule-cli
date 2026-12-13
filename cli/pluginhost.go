@@ -474,12 +474,14 @@ func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command
 		}
 		root.RemoveCommand(sub)
 	}
-	isHandshake := func(args []string) bool {
-		return handshake != nil && len(args) == 1 && args[0] == "cli-plugin-metadata"
+	// The host's call is `capsulectl-<name> cli-plugin-metadata`, no flags: with a
+	// flag the argument is the command's own (a file of that name).
+	isHandshake := func(c *cobra.Command, args []string) bool {
+		return handshake != nil && len(args) == 1 && args[0] == "cli-plugin-metadata" && c.Flags().NFlag() == 0
 	}
 	if check := root.Args; check != nil {
 		root.Args = func(c *cobra.Command, args []string) error {
-			if isHandshake(args) {
+			if isHandshake(c, args) {
 				return nil
 			}
 			return check(c, args)
@@ -487,7 +489,7 @@ func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command
 	}
 	run := cmd.RunE
 	root.RunE = func(c *cobra.Command, args []string) error {
-		if isHandshake(args) {
+		if isHandshake(c, args) {
 			return handshake.RunE(c, nil)
 		}
 		return run(c, args)
