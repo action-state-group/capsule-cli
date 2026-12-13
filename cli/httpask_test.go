@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -93,7 +94,11 @@ func newHTTPAskFixture(t *testing.T) *httpAskFixture {
 
 func (f *httpAskFixture) run(t *testing.T, verb string, args ...string) (httpAskReport, error) {
 	t.Helper()
-	out, err := invoke(t, "", append([]string{"http", verb, "--request", f.request, "--allow-private-network"}, args...)...)
+	all := append([]string{"http", verb, "--request", f.request, "--allow-private-network"}, args...)
+	if !slices.Contains(all, "--output") {
+		all = append(all, "--output", f.output)
+	}
+	out, err := invoke(t, "", all...)
 	var rep httpAskReport
 	if len(out) > 0 && out[0] == '{' {
 		require.NoError(t, json.Unmarshal([]byte(out), &rep), out)
@@ -388,13 +393,121 @@ func TestHTTPClassifyReplyOnlyTrustsStatusTypeAndShape(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	good := answerFor(t, key, []byte("x"))
 	media := evidencerequest.MediaTypeJSON
-	status, reply, _ := classifyHTTPReply(httpExchange{status: 200, contentType: media, body: good}, media)
+	status, outcome, _ := classifyHTTPReply(httpExchange{status: 200, contentType: media, body: good}, media)
 	assert.Equal(t, httpAnswered, status)
-	assert.NotNil(t, reply.Envelope)
+	assert.Equal(t, "envelope", outcome)
 	for _, code := range []int{201, 202, 204, 301, 400, 401, 403, 404, 407, 429, 500, 502, 503} {
 		status, _, _ = classifyHTTPReply(httpExchange{status: code, contentType: media, body: good}, media)
 		assert.Equal(t, httpPending, status, "HTTP %d", code)
 	}
 	status, _, _ = classifyHTTPReply(httpExchange{err: io.ErrUnexpectedEOF}, media)
 	assert.Equal(t, httpPending, status)
+
+	for name, c := range map[string]struct {
+		body, status, outcome string
+	}{
+		"envelope without a profile member": {`{"artifact_digest":"00"}`, httpAnswered, "envelope"},
+		"refusal":                           {`{"reason":"policy_declined"}`, httpAnswered, "refusal"},
+		"both markers":                      {`{"artifact_digest":"00","reason":"x"}`, httpInvalidReply, ""},
+		"duplicate member, envelope":        {`{"artifact_digest":"00","artifact_digest":"01"}`, httpInvalidReply, ""},
+		"duplicate member, refusal":         {`{"reason":"a","reason":"b"}`, httpInvalidReply, ""},
+		"neither marker":                    {`{"error":"x"}`, httpPending, ""},
+		"not an object":                     {`"x"`, httpPending, ""},
+		"truncated object":                  {`{"reason":"a"`, httpPending, ""},
+	} {
+		status, outcome, _ := classifyHTTPReply(httpExchange{status: 200, contentType: media, body: []byte(c.body)}, media)
+		assert.Equal(t, c.status, status, name)
+		assert.Equal(t, c.outcome, outcome, name)
+	}
+}
+
+// A 202's Location is still the way to the final read when its body cannot be
+// read, so it must not be lost to the generic pending path.
+func TestHTTPAskKeepsTheLocationOfA202WhoseBodyIsTooLarge(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) {
+		w.Header().Set("Location", "/evidence/status")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write(make([]byte, maxHTTPReplyBytes+1024))
+	})
+	rep, err := f.run(t, "ask", "--origin", r.URL)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, r.URL+"/evidence/status", rep.Location)
+}
+
+// A reply larger than the recorder reads is a read failure to fix, never a
+// missing reply that could be recorded as an absence.
+func TestHTTPAskRefusesAReplyTheRecorderCannotRead(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) {
+		w.Header().Set("Content-Type", evidencerequest.MediaTypeJSON)
+		_, _ = w.Write(make([]byte, maxHTTPReplyBytes+1024))
+	})
+	_, err := f.run(t, "ask", "--origin", r.URL)
+	require.ErrorIs(t, err, ErrInput)
+	assert.NoFileExists(t, f.output)
+}
+
+// The reply file is create-only, and --output is required before anything is
+// sent: an output path that is the request file must not truncate it.
+func TestHTTPAskNeverOverwritesAFile(t *testing.T) {
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, reply200(answerFor(t, f.key, f.octets)))
+	_, err := f.run(t, "ask", "--origin", r.URL, "--output", f.request)
+	require.Error(t, err)
+	kept, readErr := os.ReadFile(f.request)
+	require.NoError(t, readErr)
+	assert.Equal(t, f.octets, kept)
+
+	out, err := invoke(t, "", "http", "ask", "--request", f.request, "--origin", r.URL, "--allow-private-network")
+	require.ErrorIs(t, err, ErrInput, out)
+	assert.Empty(t, r.posted, "without --output nothing is sent")
+}
+
+func TestHTTPPollSaysWhenItIsNotTheFinalRead(t *testing.T) {
+	r := newHTTPResponder(t, goodManifest, nil)
+	r.status = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	for name, deadline := range map[string]time.Time{
+		"window open":   time.Now().Add(time.Hour),
+		"window closed": time.Now().Add(-time.Hour),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHTTPAskFixture(t)
+			require.NoError(t, os.WriteFile(f.request, requestWith(t, "n2", deadline), 0o600))
+			rep, err := f.run(t, "poll", "--location", r.URL+"/evidence/status")
+			require.ErrorIs(t, err, ErrPartial)
+			require.Len(t, rep.Notes, 1)
+			if name == "window open" {
+				assert.Contains(t, rep.Notes[0], "not the final read")
+			} else {
+				assert.Contains(t, rep.Notes[0], "final read found nothing")
+			}
+		})
+	}
+}
+
+// A proxied manifest read must not exempt a later direct POST from the
+// public-address guard.
+func TestHTTPAskProxyChoiceIsPerRequest(t *testing.T) {
+	addr, _ := fakeProxy(t)
+	proxyURL, err := url.Parse("http://" + addr)
+	require.NoError(t, err)
+	old := httpProxyFunc
+	t.Cleanup(func() { httpProxyFunc = old })
+	httpProxyFunc = func(r *http.Request) (*url.URL, error) {
+		if r.Method == http.MethodGet {
+			return proxyURL, nil
+		}
+		return nil, nil
+	}
+	allowPrivateAddresses = false
+	r := newHTTPResponder(t, goodManifest, reply200(nil))
+	client := httpAskClient()
+	// GET goes to the proxy (a 407), the direct POST to the same address is refused.
+	ex := httpDo(t.Context(), client, http.MethodGet, "http://"+addr+"/x", "", nil, "application/json")
+	require.NoError(t, ex.err)
+	assert.Equal(t, http.StatusProxyAuthRequired, ex.status)
+	ex = httpDo(t.Context(), client, http.MethodPost, "http://"+addr+"/x", "application/json", strings.NewReader("{}"), "application/json")
+	require.Error(t, ex.err, "a direct dial to a private address is refused")
+	_ = r
 }

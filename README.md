@@ -158,7 +158,7 @@ echo 'Before calling capsulectl, read and follow capsulectl-skill/AGENTS.md.' >>
 
 The skill teaches four verbs: record (`publish`, `cll append`,
 `cll checkpoint create`, `record action`, `record answer`), ask
-(`commitment find`, `mailbox ask`/`poll`/`inbox`/`reply`, `http ask`/`poll`,
+(`commitment find`, `mailbox ask`/`poll`/`inbox`/`reply`,
 `countersign request`), verify (`verify`, `countersign verify`) and show
 (`cll list`, `get`, `bundle`, `disclose`). A program that does not run
 `capsulectl` can record through a local seal and verify server the skill points
@@ -351,8 +351,8 @@ capsulectl mailbox ask --commitment COMMITMENT.json --node-key HEX --request REQ
 capsulectl mailbox poll --commitment COMMITMENT.json --node-key HEX --request REQUEST.json --request-event ID --output ANSWER.json
 capsulectl mailbox inbox --mailbox-key MAILBOX.key --nostr-relay WSS_URL --out-dir DIR
 capsulectl mailbox reply --mailbox-key MAILBOX.key --event DIR/ID.event.json --reply ANSWER.json
-capsulectl http ask --request REQUEST.json --origin https://HOST|--request-url URL [--output ANSWER.json]
-capsulectl http poll --request REQUEST.json --location URL [--output ANSWER.json]
+capsulectl http ask --request REQUEST.json --origin https://HOST|--request-url URL --output ANSWER.json
+capsulectl http poll --request REQUEST.json --location URL --output ANSWER.json
 capsulectl publish --profile NAME --request INPUT.json
 capsulectl cll list --profile NAME --after SEQ [--through SEQ] [--limit 100] [--log-id LOG]
 capsulectl cll append --profile NAME --capsule ARTIFACT.json
@@ -1407,7 +1407,7 @@ A responder that serves the HTTP API of Evidence Request -04 (agent-action-capsu
 `spec/draft-mih-agent-evidence-request-04.md`, "HTTP API") can be asked where QUIC and
 peer-to-peer are blocked. `capsulectl http ask` reads the responder's
 `/.well-known/evidence-manifest` for the request URL (or take it with `--request-url`),
-POSTs the request file's exact bytes as `application/json`, and writes the reply to `--output`.
+POSTs the request file's exact bytes as `application/json`, and writes the reply to `--output` (a file that must not exist yet).
 It honours the system proxy variables (`HTTPS_PROXY`, `NO_PROXY`). JSON only: `request --response`
 reads JSON.
 
@@ -1424,7 +1424,7 @@ refusal, and the request stays pending until its deadline, when you record
 and is saved; it is not an absence.
 
 A 202 defers the answer: `http ask` prints the `location`, and `http poll --request request.json
---location URL` reads it once. Read it once after the deadline and before recording an absence:
+--location URL --output answer.json` reads it once. Read it once after the deadline and before recording an absence:
 a reply there is the outcome of the exchange. Plain `http` and private hosts need
 `--allow-private-network`; a configured proxy is always reachable.
 

@@ -26,11 +26,12 @@ func TestMeshPluginDoorRefusesARequestWithoutRequesterID(t *testing.T) {
 	party := testRequesterID
 
 	for name, request := range map[string]string{
-		"absent":    `{"subject":{"kind":"chain_segment","last":1}}`,
-		"empty":     `{"requester_id":"","subject":{"kind":"chain_segment","last":1}}`,
-		"null":      `{"requester_id":null,"subject":{"kind":"chain_segment","last":1}}`,
-		"not json":  `nope`,
-		"not a map": `[1]`,
+		"absent":       `{"subject":{"kind":"chain_segment","last":1}}`,
+		"empty":        `{"requester_id":"","subject":{"kind":"chain_segment","last":1}}`,
+		"null":         `{"requester_id":null,"subject":{"kind":"chain_segment","last":1}}`,
+		"case variant": `{"REQUESTER_ID":"` + testRequesterID + `","subject":{"kind":"chain_segment","last":1}}`,
+		"not json":     `nope`,
+		"not a map":    `[1]`,
 	} {
 		_, err := door.ask(t.Context(), party, []byte(request))
 		require.ErrorIs(t, err, ErrInput, name)

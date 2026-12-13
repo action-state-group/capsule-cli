@@ -102,10 +102,10 @@ func openEvidenceDoor(p Profile) (meshPluginDoor, error) {
 // and re-encodes it (serde_json with key order preserved) before the party
 // digests it, and canonical bytes come through that round trip unchanged.
 func (d meshPluginDoor) ask(ctx context.Context, party string, request []byte) ([]byte, error) {
-	var named struct {
-		RequesterID *string `json:"requester_id"`
-	}
-	if json.Unmarshal(request, &named) != nil || named.RequesterID == nil || *named.RequesterID == "" {
+	// The member name is matched exactly, as the plugin matches it.
+	var members map[string]json.RawMessage
+	var named string
+	if json.Unmarshal(request, &members) != nil || json.Unmarshal(members["requester_id"], &named) != nil || named == "" {
 		return nil, InputError("the request names no requester_id: the mesh plugin would name its own node and change the bytes the party digests; name requester_id in the request")
 	}
 	var body bytes.Buffer

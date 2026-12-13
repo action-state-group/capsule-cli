@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -29,9 +30,10 @@ const (
 	// wellKnownManifest is the registered well-known URI of the manifest
 	// (RFC 8615; the draft's "Discovery: the Manifest").
 	wellKnownManifest = "/.well-known/evidence-manifest"
-	// maxHTTPReplyBytes bounds one reply or manifest read. A range answer is
-	// capped by the responder's page size, so a larger body is not an answer.
-	maxHTTPReplyBytes = 16 << 20
+	// maxHTTPReplyBytes bounds one reply or manifest read, and is the most
+	// `request --response` reads (MaxInput), so a reply this verb reports as
+	// answered is one the recorder can read.
+	maxHTTPReplyBytes = MaxInput
 	httpAskTimeout    = 60 * time.Second
 )
 
@@ -63,6 +65,10 @@ type httpAskReport struct {
 	Notes         []string `json:"notes,omitempty"`
 }
 
+// errReplyTooLarge: the body is larger than the recorder reads. It is a read
+// failure to report, not a missing reply: an absence would be wrong.
+var errReplyTooLarge = fmt.Errorf("the response is larger than %d bytes, the most `request --response` reads", maxHTTPReplyBytes)
+
 // httpExchange is one response read, with no judgement yet.
 type httpExchange struct {
 	status      int
@@ -72,64 +78,53 @@ type httpExchange struct {
 	err         error
 }
 
-// proxyHosts records the proxy addresses the transport was told to use, so the
-// dial to a configured proxy is not held to the public-address guard (a
-// proxy of your own network is the point of the proxy path) while a direct
-// dial to a private address still is.
-type proxyHosts struct {
-	mu    sync.Mutex
-	hosts map[string]bool
-}
-
-func (p *proxyHosts) add(u *url.URL) {
-	host := u.Host
-	if u.Port() == "" {
-		port := "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-		host = net.JoinHostPort(u.Hostname(), port)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.hosts[host] = true
-}
-
-func (p *proxyHosts) has(address string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.hosts[address]
-}
-
 // httpProxyFunc picks the proxy of a request: the environment's, as every Go
 // client does (HTTPS_PROXY, HTTP_PROXY, NO_PROXY). A test replaces it, since
 // the standard library reads the environment once per process.
 var httpProxyFunc = http.ProxyFromEnvironment
 
+// routedTransport sends each request the way its own proxy choice says: with
+// no proxy for the URL it dials directly through the public-address guard,
+// with one it dials the configured proxy, which is not held to that guard (a
+// proxy of your own network is the point of the proxy path). The choice is
+// made per request, so a proxied manifest read never exempts a later direct
+// POST.
+type routedTransport struct {
+	direct   *http.Transport
+	plain    *net.Dialer
+	mu       sync.Mutex
+	viaProxy map[string]*http.Transport
+}
+
+func (t *routedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	u, err := httpProxyFunc(r)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		return t.direct.RoundTrip(r)
+	}
+	t.mu.Lock()
+	tr := t.viaProxy[u.String()]
+	if tr == nil {
+		tr = &http.Transport{Proxy: http.ProxyURL(u), DialContext: t.plain.DialContext}
+		t.viaProxy[u.String()] = tr
+	}
+	t.mu.Unlock()
+	return tr.RoundTrip(r)
+}
+
 // httpAskClient is the client of the HTTP ask. A test replaces it. Redirects
 // are never followed: a redirect would carry the request to an address the
 // asker never named, and a redirect is not a reply.
 var httpAskClient = func() *http.Client {
-	proxies := &proxyHosts{hosts: map[string]bool{}}
 	guard := &net.Dialer{Timeout: 10 * time.Second, Control: publicOnly}
-	plain := &net.Dialer{Timeout: 10 * time.Second}
 	return &http.Client{
 		Timeout: httpAskTimeout,
-		Transport: &http.Transport{
-			// Enterprise proxies are the stated need of this carriage.
-			Proxy: func(r *http.Request) (*url.URL, error) {
-				u, err := httpProxyFunc(r)
-				if u != nil {
-					proxies.add(u)
-				}
-				return u, err
-			},
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				if proxies.has(address) {
-					return plain.DialContext(ctx, network, address)
-				}
-				return guard.DialContext(ctx, network, address)
-			},
+		Transport: &routedTransport{
+			direct:   &http.Transport{DialContext: guard.DialContext},
+			plain:    &net.Dialer{Timeout: 10 * time.Second},
+			viaProxy: map[string]*http.Transport{},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -151,18 +146,24 @@ func httpDo(ctx context.Context, client *http.Client, method, target, media stri
 		return httpExchange{err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPReplyBytes+1))
-	if err != nil {
-		return httpExchange{status: resp.StatusCode, err: err}
-	}
-	if len(data) > maxHTTPReplyBytes {
-		return httpExchange{status: resp.StatusCode, err: fmt.Errorf("the response is larger than %d bytes", maxHTTPReplyBytes)}
-	}
+	// The headers are kept even when the body cannot be read: a 202's Location
+	// is still the way to the final read.
 	loc := ""
 	if l, e := resp.Location(); e == nil {
 		loc = l.String()
 	}
-	return httpExchange{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), location: loc, body: data}
+	ex := httpExchange{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), location: loc}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPReplyBytes+1))
+	if err != nil {
+		ex.err = err
+		return ex
+	}
+	if len(data) > maxHTTPReplyBytes {
+		ex.err = errReplyTooLarge
+		return ex
+	}
+	ex.body = data
+	return ex
 }
 
 // requireHTTPURL checks a URL the asker will contact: an absolute http(s) URL
@@ -190,64 +191,84 @@ func requireHTTPURL(raw, what string, allowPrivate bool) (*url.URL, error) {
 // Content-Type is exactly the request's media type, with bytes that are a
 // reply, is a reply. Anything else leaves the request pending and is never a
 // refusal: not a proxy's 403 or 407 page, not a 200 error object.
-func classifyHTTPReply(ex httpExchange, media string) (status string, reply evidencerequest.Reply, why string) {
+func classifyHTTPReply(ex httpExchange, media string) (status, outcome, why string) {
 	switch {
 	case ex.err != nil:
-		return httpPending, reply, "no response: " + ex.err.Error()
+		return httpPending, "", "no response: " + ex.err.Error()
 	case ex.status != http.StatusOK:
-		return httpPending, reply, fmt.Sprintf("HTTP %d is not a reply", ex.status)
+		return httpPending, "", fmt.Sprintf("HTTP %d is not a reply", ex.status)
 	case ex.contentType != media:
-		return httpPending, reply, fmt.Sprintf("the Content-Type %q is not the request's %q", ex.contentType, media)
-	case len(ex.body) == 0:
-		return httpPending, reply, "the body is empty"
+		return httpPending, "", fmt.Sprintf("the Content-Type %q is not the request's %q", ex.contentType, media)
 	}
-	msg := evidencerequest.Message{Octets: ex.body, MediaType: media}
-	root, err := evidencerequest.Decode(msg)
-	fields, isMap := root.(map[string]any)
-	if err != nil || !isMap {
-		return httpPending, reply, "the body is not a reply: it is not an encoded map"
+	envelope, refusal, ok := topLevelReplyMarkers(ex.body)
+	switch {
+	case !ok:
+		return httpPending, "", "the body is not a JSON object"
+	case !envelope && !refusal:
+		// An error object a proxy or a gateway wrote: a transport condition
+		// ("Telling the Replies Apart": bytes carrying neither are not a reply).
+		return httpPending, "", "the body is neither an envelope nor a refusal"
+	case envelope && refusal:
+		return httpInvalidReply, "", "the reply carries both artifact_digest and reason"
 	}
-	_, envelope := fields["artifact_digest"]
-	_, refusal := fields["reason"]
-	if !envelope && !refusal {
-		// An error object a proxy or a gateway wrote: a transport condition.
-		return httpPending, reply, "the body is neither an envelope nor a refusal"
+	if _, err := evidencerequest.Decode(evidencerequest.Message{Octets: ex.body, MediaType: media}); err != nil {
+		// A duplicate member name is a reply that failed verification (draft,
+		// "Values"): received, so never an absence.
+		return httpInvalidReply, "", err.Error()
 	}
-	reply, err = evidencerequest.ParseReply(msg)
-	if err != nil {
-		return httpInvalidReply, reply, err.Error()
+	if refusal {
+		return httpAnswered, "refusal", ""
 	}
-	return httpAnswered, reply, ""
+	// Whether the reply verifies under the responder's key and the deployment's
+	// profile is the recorder's to judge, `request --response`.
+	return httpAnswered, "envelope", ""
 }
 
-func replyOutcome(r evidencerequest.Reply) string {
-	if r.Refusal != nil {
-		return "refusal"
+// topLevelReplyMarkers reads which of artifact_digest and reason the object's
+// own members name, tolerating a duplicate member name (which the strict
+// decoder refuses); ok is false when the body is not a JSON object.
+func topLevelReplyMarkers(body []byte) (envelope, refusal, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false, false, false
 	}
-	return "envelope"
+	for dec.More() {
+		key, err := dec.Token()
+		name, isText := key.(string)
+		if err != nil || !isText {
+			return false, false, false
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false, false, false
+		}
+		envelope = envelope || name == "artifact_digest"
+		refusal = refusal || name == "reason"
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return false, false, false
+	}
+	return envelope, refusal, true
 }
 
-// fillReply finishes a report from a classified exchange, writing the reply
-// bytes to output when there are any.
-func fillReply(rep *httpAskReport, ex httpExchange, media, output string) (reply evidencerequest.Reply, err error) {
+// fillReply finishes a report from a classified exchange and writes the reply
+// bytes to output (create-only: the file is never one that already exists, so a
+// reply cannot overwrite the request).
+func fillReply(rep *httpAskReport, ex httpExchange, media, output string) error {
+	if errors.Is(ex.err, errReplyTooLarge) {
+		return Hint(ErrInput, ex.err.Error())
+	}
 	rep.HTTPStatus, rep.ContentType = ex.status, ex.contentType
-	var status string
-	status, reply, rep.Why = classifyHTTPReply(ex, media)
-	rep.Status = status
-	if status == httpPending {
-		return reply, nil
+	rep.Status, rep.Outcome, rep.Why = classifyHTTPReply(ex, media)
+	if rep.Status == httpPending {
+		return nil
 	}
 	rep.ReplyDigest = requestDigest(ex.body)
-	if status == httpAnswered {
-		rep.Outcome = replyOutcome(reply)
+	if err := AtomicFile(output, ex.body, false); err != nil {
+		return err
 	}
-	if output != "" {
-		if err := os.WriteFile(output, ex.body, 0o600); err != nil {
-			return reply, err
-		}
-		rep.Output = output
-	}
-	return reply, nil
+	rep.Output = output
+	return nil
 }
 
 // finishHTTP prints the report and maps its status to the exit: an answer is
@@ -262,6 +283,15 @@ func finishHTTP(c *cobra.Command, rep *httpAskReport) error {
 		return ErrPartial
 	case httpInvalidReply:
 		return Hint(ErrInput, "the responder sent a reply that fails the reply rules; it is saved and is not an absence: "+rep.Why)
+	}
+	return nil
+}
+
+// outputIsNew refuses an --output that exists, before anything is sent: the
+// reply is never written over a request, an earlier reply or any other file.
+func outputIsNew(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return InputError(path + " exists: --output is a new file, the reply is never written over another")
 	}
 	return nil
 }
@@ -286,42 +316,50 @@ func manifestRequestURL(ctx context.Context, client *http.Client, origin *url.UR
 	if ex.status != http.StatusOK {
 		return "", nil, nil, Hint(ErrNoAnswer, fmt.Sprintf("the manifest request answered HTTP %d", ex.status))
 	}
-	var m struct {
-		RequestURL string          `json:"request_url"`
-		Drafts     json.RawMessage `json:"drafts"`
-		Profiles   json.RawMessage `json:"profiles"`
-		Bindings   json.RawMessage `json:"bindings"`
+	if ex.contentType != evidencerequest.MediaTypeJSON {
+		return "", nil, nil, Hint(ErrNoAnswer, fmt.Sprintf("the manifest's Content-Type %q is not application/json", ex.contentType))
 	}
-	if err := json.Unmarshal(ex.body, &m); err != nil {
-		return "", nil, nil, Hint(ErrNoAnswer, "the manifest is not a JSON object")
+	// The strict decoder refuses a duplicate member, so one request_url decides
+	// where the request goes; member names match exactly.
+	root, err := evidencerequest.Decode(evidencerequest.Message{Octets: ex.body, MediaType: evidencerequest.MediaTypeJSON})
+	fields, isMap := root.(map[string]any)
+	if err != nil || !isMap {
+		return "", nil, nil, Hint(ErrNoAnswer, "the manifest is not a well-formed JSON object")
 	}
-	bindings := manifestTokens(m.Bindings)
+	bindings := manifestTokens(fields["bindings"])
+	requestURL, _ := fields["request_url"].(string)
 	if !slices.Contains(bindings, "http") {
 		return "", nil, nil, InputError("the manifest's bindings do not list http: this responder is not asked over HTTP here")
 	}
-	if m.RequestURL == "" {
+	if requestURL == "" {
 		return "", nil, nil, InputError("the manifest lists http but names no request_url")
 	}
-	resolved, err := origin.Parse(m.RequestURL)
+	resolved, err := origin.Parse(requestURL)
 	if err != nil {
 		return "", nil, nil, InputError("the manifest's request_url is not a URL")
 	}
 	if _, err := requireHTTPURL(resolved.String(), "the manifest's request_url", allowPrivate); err != nil {
 		return "", nil, nil, err
 	}
-	return resolved.String(), manifestTokens(m.Drafts), manifestTokens(m.Profiles), nil
+	return resolved.String(), manifestTokens(fields["drafts"]), manifestTokens(fields["profiles"]), nil
 }
 
 // manifestTokens reads a manifest member that is a text string or an array of
 // text strings; anything else reads as absent.
-func manifestTokens(raw json.RawMessage) []string {
-	var one string
-	if json.Unmarshal(raw, &one) == nil && one != "" {
-		return []string{one}
-	}
-	var many []string
-	if json.Unmarshal(raw, &many) == nil {
-		return many
+func manifestTokens(v any) []string {
+	switch t := v.(type) {
+	case string:
+		if t != "" {
+			return []string{t}
+		}
+	case []any:
+		var out []string
+		for _, e := range t {
+			if text, ok := e.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
 	}
 	return nil
 }
@@ -343,11 +381,14 @@ func httpAskCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if requestPath == "" || (origin == "") == (direct == "") {
-			return InputError("--request and exactly one of --origin (the responder's origin, whose manifest names the request URL) or --request-url are required")
+		if requestPath == "" || output == "" || (origin == "") == (direct == "") {
+			return InputError("--request, --output (a file that does not exist yet: the reply is written there before it is recorded) and exactly one of --origin (the responder's origin, whose manifest names the request URL) or --request-url are required")
 		}
 		octets, deadline, err := requestOf(requestPath, media)
 		if err != nil {
+			return err
+		}
+		if err := outputIsNew(output); err != nil {
 			return err
 		}
 		return withPrivateNetwork(c, func() error {
@@ -373,7 +414,7 @@ func httpAskCommand() *cobra.Command {
 				rep.Notes = append(rep.Notes, "the request has no deadline: the wait closes at your own timeout")
 			}
 			ex := httpDo(ctx, client, http.MethodPost, target, media, bytes.NewReader(octets), media)
-			if ex.status == http.StatusAccepted && ex.err == nil {
+			if ex.status == http.StatusAccepted {
 				// A 202 is not a reply and records nothing (draft, "Pending
 				// and Polling"). The status resource is read once after the
 				// window closes, with `http poll`, before any absence.
@@ -387,7 +428,7 @@ func httpAskCommand() *cobra.Command {
 				}
 				return finishHTTP(c, rep)
 			}
-			if _, err := fillReply(rep, ex, media, output); err != nil {
+			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
 			if rep.Status == httpPending {
@@ -400,7 +441,7 @@ func httpAskCommand() *cobra.Command {
 	f.String("request", "", "The request octets to send, as `request --output` wrote them")
 	f.String("origin", "", "The responder's origin (https://host): its /.well-known/evidence-manifest names the request URL")
 	f.String("request-url", "", "The request URL to POST to, skipping discovery")
-	f.String("output", "", "Write the reply bytes here; record them with `request --response`")
+	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json, which `request --response` reads")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http; a configured HTTP(S) proxy is always reachable")
 	return cmd
@@ -416,14 +457,17 @@ func httpPollCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if location == "" || requestPath == "" {
-			return InputError("--location (the URL `http ask` printed) and --request (the request that was sent) are required")
+		if location == "" || requestPath == "" || output == "" {
+			return InputError("--location (the URL `http ask` printed), --request (the request that was sent) and --output (a file that does not exist yet) are required")
 		}
-		octets, _, err := requestOf(requestPath, media)
+		octets, deadline, err := requestOf(requestPath, media)
 		if err != nil {
 			return err
 		}
 		if _, err := requireHTTPURL(location, "--location", allow); err != nil {
+			return err
+		}
+		if err := outputIsNew(output); err != nil {
 			return err
 		}
 		return withPrivateNetwork(c, func() error {
@@ -432,10 +476,15 @@ func httpPollCommand() *cobra.Command {
 			rep := &httpAskReport{RequestURL: location, RequestDigest: requestDigest(octets)}
 			ex := httpDo(ctx, httpAskClient(), http.MethodGet, location, "", nil, media)
 			if ex.status == http.StatusNoContent && ex.err == nil {
-				rep.Status, rep.HTTPStatus, rep.Why = httpPending, ex.status, "HTTP 204: still pending after the final read"
+				rep.Status, rep.HTTPStatus, rep.Why = httpPending, ex.status, "HTTP 204: still pending"
+				if deadline.IsZero() || time.Now().Before(deadline) {
+					rep.Notes = append(rep.Notes, "the request's window has not closed (or names no deadline): this is not the final read; read again after the deadline, before recording an absence")
+				} else {
+					rep.Notes = append(rep.Notes, "the window has closed and the final read found nothing: record `request --absent-until`")
+				}
 				return finishHTTP(c, rep)
 			}
-			if _, err := fillReply(rep, ex, media, output); err != nil {
+			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
 			return finishHTTP(c, rep)
@@ -444,7 +493,7 @@ func httpPollCommand() *cobra.Command {
 	f := cmd.Flags()
 	f.String("location", "", "The status resource URL `http ask` printed for a 202")
 	f.String("request", "", "The request octets that were sent")
-	f.String("output", "", "Write the reply bytes here; record them with `request --response`")
+	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http")
 	return cmd
