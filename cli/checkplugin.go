@@ -440,6 +440,18 @@ func NewRecordCommand() *cobra.Command {
 	return group
 }
 
+// requireCheckOperator returns the operator the command acts as, or refuses
+// when it has no visible character: the check-plugin/v0 input needs
+// identity.operator (minLength 1) and sealing refuses an empty one, so the
+// refusal names the flag and the profile field before anything runs.
+func requireCheckOperator(c *cobra.Command, p Profile, verb string) (operator, developer string, err error) {
+	operator, developer = checkOperator(c, p)
+	if !operatorVisible(operator) {
+		return "", "", InputError(verb + " needs an operator: pass --operator NAME, or set one on profile \"" + p.Name + "\" with capsulectl profile update --profile " + p.Name + " --operator NAME")
+	}
+	return operator, developer, nil
+}
+
 func checkOperator(c *cobra.Command, p Profile) (operator, developer string) {
 	operator, _ = c.Flags().GetString("operator")
 	developer, _ = c.Flags().GetString("developer")
@@ -466,7 +478,7 @@ func newRecordActionCommand() *cobra.Command {
 	cmd.Flags().String("name", "", "The action's name, as the check plugin sees it")
 	cmd.Flags().String("payload", "", "A file holding the action's payload; its digest goes to the plugin (the bytes too when the pin sets send_payload)")
 	cmd.Flags().String("context", "", "A JSON object file of caller context for the plugin")
-	cmd.Flags().String("operator", "", "The operator identity (default: the profile's)")
+	cmd.Flags().String("operator", "", "The operator identity (default: the profile's operator; one is required)")
 	cmd.Flags().String("developer", "", "The developer identity (default capsulectl)")
 	cmd.Flags().String("approval", "", "The human-answer record file `record answer --out` wrote, to run an action a person approved")
 	return cmd
@@ -499,6 +511,10 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	if name == "" || len(args) == 0 {
 		return InputError("record action needs --name and the command after --: capsulectl record action --name NAME -- COMMAND [ARG...]")
 	}
+	operator, developer, e := requireCheckOperator(c, p, "record action")
+	if e != nil {
+		return e
+	}
 	var payload, ctxBytes []byte
 	if path, _ := c.Flags().GetString("payload"); path != "" {
 		if payload, e = ReadInput(path); e != nil {
@@ -527,7 +543,6 @@ func runRecordAction(c *cobra.Command, args []string) (err error) {
 	}
 	defer func() { err = errors.Join(err, t.Close()) }()
 
-	operator, developer := checkOperator(c, p)
 	pin := p.RulesChecker
 	checker, e := checkSealer{t: t, key: private, operator: operator, developer: developer, pin: pin}.checker()
 	if e != nil {
@@ -724,6 +739,10 @@ func newRecordAnswerCommand() *cobra.Command {
 			if allow == refuse || reason == "" || out == "" {
 				return InputError("record answer needs exactly one of --allow or --refuse, a --reason and an --out file")
 			}
+			operator, developer, e := requireCheckOperator(c, p, "record answer")
+			if e != nil {
+				return e
+			}
 			rec, e := readRecord(checkPath)
 			if e != nil {
 				return e
@@ -755,7 +774,6 @@ func newRecordAnswerCommand() *cobra.Command {
 				return e
 			}
 			defer func() { err = errors.Join(err, t.Close()) }()
-			operator, developer := checkOperator(c, p)
 			sealer, e := checkSealer{t: t, key: private, operator: operator, developer: developer}.checker()
 			if e != nil {
 				return e
@@ -791,7 +809,7 @@ func newRecordAnswerCommand() *cobra.Command {
 	cmd.Flags().Bool("refuse", false, "Refuse the action")
 	cmd.Flags().String("reason", "", "Why")
 	cmd.Flags().String("out", "", "Write the answer's record file here")
-	cmd.Flags().String("operator", "", "The operator identity (default: the profile's)")
+	cmd.Flags().String("operator", "", "The operator identity (default: the profile's operator; one is required)")
 	cmd.Flags().String("developer", "", "The developer identity (default capsulectl)")
 	return cmd
 }
