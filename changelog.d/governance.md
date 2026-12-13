@@ -1,0 +1,1 @@
+- **Added:** GOVERNANCE.md says how the repository is run: contributors (DCO sign-off, no CLA), maintainers from any organization, changes by public pull request, and the specifications decided at the IETF, not here.
