@@ -15,6 +15,6 @@ func Metadata() cli.PluginMetadata {
 // commands are its top level.
 func Root() *cobra.Command {
 	root := cli.NewPluginCommand(Metadata(), settlementCommands().Commands()...)
-	root.Short = "Verify settlement leg records offline and derive their payment and delivery states"
+	cli.DescribePlugin(root, "Verify settlement leg records offline and derive their payment and delivery states")
 	return root
 }

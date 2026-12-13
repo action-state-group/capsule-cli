@@ -54,11 +54,11 @@ type rulesCheckerPin struct {
 // rolesSet reports whether a pin's "roles" member holds roles: absent, null and
 // {} all mean none were configured.
 func rolesSet(raw json.RawMessage) bool {
-	switch strings.TrimSpace(string(raw)) {
-	case "", "null", "{}":
-		return false
+	var roles map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &roles); err != nil {
+		return len(raw) > 0 // not an object: something was configured, refuse it
 	}
-	return true
+	return len(roles) > 0
 }
 
 var Hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)

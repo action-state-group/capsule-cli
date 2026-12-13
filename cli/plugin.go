@@ -787,10 +787,13 @@ func selfExecutable() (string, error) {
 // of the same name.
 const pluginAnnotation = "capsulectl-plugin"
 
+// pluginVendorAnnotation carries the vendor the plugin reported.
+const pluginVendorAnnotation = "capsulectl-plugin-vendor"
+
 func pluginCommand(info pluginInfo) *cobra.Command {
 	return &cobra.Command{
 		Use:                info.Name,
-		Annotations:        map[string]string{pluginAnnotation: info.Name},
+		Annotations:        map[string]string{pluginAnnotation: info.Name, pluginVendorAnnotation: info.Vendor},
 		Short:              fmt.Sprintf("%s (plugin · %s)", FirstNonEmpty(pluginShort(info), "external plugin"), FirstNonEmpty(info.Vendor, "unknown vendor")),
 		DisableFlagParsing: true,
 		RunE: func(c *cobra.Command, args []string) error {

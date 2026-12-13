@@ -285,7 +285,7 @@ func TestRulesCheckerPinRefusesMixedProtocolMembers(t *testing.T) {
 // before the deal rules checker moved out of the core.
 func TestRulesCheckerPinTakesEmptyRoles(t *testing.T) {
 	root := pluginRoot(t)
-	for _, roles := range []string{`{}`, `null`} {
+	for _, roles := range []string{`{}`, `null`, `{ }`, "{\n}"} {
 		var p Profile
 		require.NoError(t, pinRulesChecker(&p, pinFile(t, root, `{"command":["CHECKER"],"protocol":"check-plugin/v0","roles":`+roles+`}`)), roles)
 		assert.Equal(t, CheckProtocol, p.RulesChecker.Protocol)

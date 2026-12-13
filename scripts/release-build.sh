@@ -17,29 +17,27 @@ PLUGINS=(presentation judge calibration contract discover map result settlement)
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+built=()  # the files this run writes: SHA256SUMS lists only these
 ldflags="-s -w -buildid= -X $PKG.CLIVersion=$VERSION -X $PKG.CLICommit=$COMMIT"
 for target in "${TARGETS[@]}"; do
   os=${target%/*} arch=${target#*/}
   GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags "$ldflags" -o "$OUT/capsulectl-$VERSION-$os-$arch" ./cmd/capsulectl
+  built+=("capsulectl-$VERSION-$os-$arch")
   # The page renderer and the commands outside the base verbs are plugins
   # (cmd/capsulectl-<name>), built from the same commit and ldflags so each
   # core_version matches.
   for plugin in "${PLUGINS[@]}"; do
     GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
       -ldflags "$ldflags" -o "$OUT/capsulectl-$plugin-$VERSION-$os-$arch" ./cmd/capsulectl-"$plugin"
+    built+=("capsulectl-$plugin-$VERSION-$os-$arch")
   done
 done
 
 cd "$OUT"
-# Only this version's files: a reused output directory may hold older ones.
-files=(capsulectl-"$VERSION"-*)
-for plugin in "${PLUGINS[@]}"; do
-  files+=(capsulectl-"$plugin"-"$VERSION"-*)
-done
 if command -v sha256sum >/dev/null; then
-  sha256sum "${files[@]}" > SHA256SUMS
+  sha256sum "${built[@]}" > SHA256SUMS
 else
-  shasum -a 256 "${files[@]}" > SHA256SUMS
+  shasum -a 256 "${built[@]}" > SHA256SUMS
 fi
 cat SHA256SUMS

@@ -28,7 +28,7 @@ func MapMetadata() cli.PluginMetadata {
 // top level.
 func ContractRoot() *cobra.Command {
 	root := cli.NewPluginCommand(ContractMetadata(), contractCommands().Commands()...)
-	root.Short = "Validate documents against a JSON Schema the caller supplies, and diff two Evidence Contract versions"
+	cli.DescribePlugin(root, "Validate documents against a JSON Schema the caller supplies, and diff two Evidence Contract versions")
 	return root
 }
 

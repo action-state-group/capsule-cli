@@ -21,13 +21,13 @@ func CalibrationMetadata() cli.PluginMetadata {
 // `capsulectl judge` to the launcher, so `pin` and `drift` are its top level.
 func JudgeRoot() *cobra.Command {
 	root := cli.NewPluginCommand(JudgeMetadata(), judgeCommands().Commands()...)
-	root.Short = "Deterministic judge-pin identity and drift comparison"
+	cli.DescribePlugin(root, "Deterministic judge-pin identity and drift comparison")
 	return root
 }
 
 // CalibrationRoot is the calibration plugin's tree.
 func CalibrationRoot() *cobra.Command {
 	root := cli.NewPluginCommand(CalibrationMetadata(), calibrationCommands().Commands()...)
-	root.Short = "Deterministic calibration statistics"
+	cli.DescribePlugin(root, "Deterministic calibration statistics")
 	return root
 }

@@ -295,7 +295,7 @@ func renderAgentsMD(spec Spec) string {
 // skill for everything else. It teaches none of the base skill's four verbs.
 func pluginBody(spec Spec) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This skill covers the commands of the `%s` plugin, not of the base `capsulectl`. The plugin is installed by the operator, never by you: when `capsulectl plugin ls` does not list it, or a command here is unknown, stop and show the user the command to run (`capsulectl plugin install ./%s`). The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too.", spec.Skill.Plugin, spec.Skill.Plugin)
+	fmt.Fprintf(&b, "This skill covers the commands of the `%s` plugin, not of the base `capsulectl`. The plugin is installed by the operator, never by you: when `capsulectl plugin ls` does not list it, or a command here is unknown, stop and show the user the command to run (`capsulectl plugin install ./%s`). The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too, except that its list of the verbs it may call does not cover this skill's: the commands in the table below, and the may line, are this skill's own.", spec.Skill.Plugin, spec.Skill.Plugin)
 	b.WriteString("\n\n## Guardrails\n\n")
 	b.WriteString(guardrailsSection(spec))
 	b.WriteString("\n## Commands\n\n")

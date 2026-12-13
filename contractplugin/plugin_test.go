@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +25,7 @@ func TestMapPluginRefusesAMissingArgumentByItsUsage(t *testing.T) {
 // The single-command roots take the contract as a positional argument, so a
 // file named like a core command (`profile`, `help`) is still a file.
 func TestMapPluginTakesAContractNamedLikeACommand(t *testing.T) {
-	for _, name := range []string{"profile", "help", "plugin"} {
+	for _, name := range []string{"profile", "help", "plugin", "no-help-command", "completion"} {
 		root := MapRoot()
 		var out bytes.Buffer
 		root.SetOut(&out)
@@ -33,5 +34,18 @@ func TestMapPluginTakesAContractNamedLikeACommand(t *testing.T) {
 		err := root.ExecuteContext(t.Context())
 		require.Error(t, err, name)
 		assert.Contains(t, err.Error(), "input file not found: "+name, name) // taken as the contract, not as a command
+	}
+}
+
+// The handshake is answered at the root for its one exact call, so a
+// single-command plugin still introduces itself to the host.
+func TestSingleCommandPluginAnswersTheHandshake(t *testing.T) {
+	for _, root := range []*cobra.Command{MapRoot(), DiscoverRoot()} {
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"cli-plugin-metadata"})
+		require.NoError(t, root.ExecuteContext(t.Context()), out.String())
+		assert.Contains(t, out.String(), `"plugin_api":"cli-plugin/v1"`)
 	}
 }

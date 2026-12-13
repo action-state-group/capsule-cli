@@ -437,6 +437,13 @@ func writePlainJSON(c *cobra.Command, v any) error {
 	return json.NewEncoder(c.OutOrStdout()).Encode(v)
 }
 
+// DescribePlugin sets what a plugin's root is described as in the command list
+// and at the head of its own --help, above the heading NewPluginCommand wrote.
+func DescribePlugin(root *cobra.Command, text string) {
+	root.Short = text
+	root.Long = text + "\n\n" + root.Long
+}
+
 // NewPluginCommandFor is the tree of a plugin that is one command: `capsulectl
 // <name> ARGS` runs cmd with ARGS at the launcher's root, since the host passes
 // everything after the plugin's name through. cmd's flags, arguments and
@@ -456,17 +463,36 @@ func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command
 		check := cmd.Args
 		root.Args = func(_ *cobra.Command, args []string) error { return check(cmd, args) }
 	}
-	root.RunE = cmd.RunE
-	root.Flags().AddFlagSet(cmd.Flags())
 	// The root takes cmd's positional arguments, so a subcommand name there
-	// would be taken for a command: a file called `profile` or `help`. Keep
-	// only the handshake and leave the help flag as the way to ask for help.
+	// would be taken for a command: a file called `profile` or `help`. It has
+	// no subcommands at all: the handshake is answered from RunE, for its one
+	// exact call, and the help flag is the way to ask for help.
+	var handshake *cobra.Command
 	for _, sub := range root.Commands() {
-		if sub.Name() != "cli-plugin-metadata" {
-			root.RemoveCommand(sub)
+		if sub.Name() == "cli-plugin-metadata" {
+			handshake = sub
+		}
+		root.RemoveCommand(sub)
+	}
+	isHandshake := func(args []string) bool {
+		return handshake != nil && len(args) == 1 && args[0] == "cli-plugin-metadata"
+	}
+	if check := root.Args; check != nil {
+		root.Args = func(c *cobra.Command, args []string) error {
+			if isHandshake(args) {
+				return nil
+			}
+			return check(c, args)
 		}
 	}
-	root.SetHelpCommand(&cobra.Command{Use: "no-help-command", Hidden: true})
+	run := cmd.RunE
+	root.RunE = func(c *cobra.Command, args []string) error {
+		if isHandshake(args) {
+			return handshake.RunE(c, nil)
+		}
+		return run(c, args)
+	}
+	root.Flags().AddFlagSet(cmd.Flags())
 	root.CompletionOptions.DisableDefaultCmd = true
 	return root
 }

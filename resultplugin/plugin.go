@@ -15,6 +15,6 @@ func Metadata() cli.PluginMetadata {
 // commands are its top level.
 func Root() *cobra.Command {
 	root := cli.NewPluginCommand(Metadata(), resultCommand().Commands()...)
-	root.Short = "Seal an Evidence Result v0 as the root of a Result page"
+	cli.DescribePlugin(root, "Seal an Evidence Result v0 as the root of a Result page")
 	return root
 }
