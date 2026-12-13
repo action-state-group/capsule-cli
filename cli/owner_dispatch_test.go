@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -244,4 +245,31 @@ func TestGraftNeedsAPath(t *testing.T) {
 	assert.PanicsWithValue(t, "GraftCommand: a path names the core command to graft under", func() {
 		GraftCommand(nil, func() *cobra.Command { return &cobra.Command{Use: "x"} })
 	})
+}
+
+// A plugin's command that hands a log-owned profile to the owner sends the
+// path the owner knows it by, from the core: `result build`, not `build`.
+func TestPluginDelegatesItsCommandPathToTheLogOwner(t *testing.T) {
+	root := pluginRoot(t)
+	writeLauncher(t, root, "capsulectl-ledger", firstPartyLauncher("ledger"), 0o755)
+	p := ownedProfile(t, "jsonl", "ledger")
+	group := &cobra.Command{Use: "result"}
+	group.AddCommand(&cobra.Command{Use: "build", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		sel, err := Selected(c)
+		if err != nil {
+			return err
+		}
+		done, err := DelegateLog(c, sel, nil)
+		require.True(t, done)
+		return err
+	}})
+	old := runningPlugin
+	t.Cleanup(func() { runningPlugin = old })
+	c := NewPluginCommand(PluginMetadata{Name: "result", Vendor: "action-state-group"}, group.Commands()...)
+	var out bytes.Buffer
+	c.SetOut(&out)
+	c.SetErr(&out)
+	c.SetArgs([]string{"build", "--profile", p.Name})
+	require.NoError(t, c.ExecuteContext(t.Context()), out.String())
+	assert.Contains(t, out.String(), "ran capsulectl-ledger: result build --profile="+p.Name)
 }

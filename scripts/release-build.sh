@@ -32,9 +32,14 @@ for target in "${TARGETS[@]}"; do
 done
 
 cd "$OUT"
+# Only this version's files: a reused output directory may hold older ones.
+files=(capsulectl-"$VERSION"-*)
+for plugin in "${PLUGINS[@]}"; do
+  files+=(capsulectl-"$plugin"-"$VERSION"-*)
+done
 if command -v sha256sum >/dev/null; then
-  sha256sum capsulectl-* > SHA256SUMS
+  sha256sum "${files[@]}" > SHA256SUMS
 else
-  shasum -a 256 capsulectl-* > SHA256SUMS
+  shasum -a 256 "${files[@]}" > SHA256SUMS
 fi
 cat SHA256SUMS

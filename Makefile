@@ -11,7 +11,7 @@ build:
 
 install:
 	go install ./cmd/capsulectl
-	for p in presentation judge calibration contract discover map result settlement; do go install ./cmd/capsulectl-$$p; done
+	for p in presentation judge calibration contract discover map result settlement; do go install ./cmd/capsulectl-$$p || exit 1; done
 
 test:
 	bash scripts/test.sh

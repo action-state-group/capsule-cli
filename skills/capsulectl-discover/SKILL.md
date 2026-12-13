@@ -5,7 +5,7 @@ description: Run the capsulectl discover plugin: a read-only inventory of config
 
 # capsulectl-discover
 
-This skill covers the commands of the `capsulectl-discover` plugin, not of the base `capsulectl`: install the plugin first (`capsulectl plugin install ./capsulectl-discover`; `capsulectl plugin ls` shows what is installed). Without it its commands are unknown. The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too.
+This skill covers the commands of the `capsulectl-discover` plugin, not of the base `capsulectl`. The plugin is installed by the operator, never by you: when `capsulectl plugin ls` does not list it, or a command here is unknown, stop and show the user the command to run (`capsulectl plugin install ./capsulectl-discover`). The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too.
 
 ## Guardrails
 

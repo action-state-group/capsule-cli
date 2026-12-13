@@ -141,6 +141,12 @@ func delegateLog(c *cobra.Command, p Profile, args []string) (bool, error) {
 // runInLogOwner runs c's command line in the plugin that owns p, unless this
 // process has its backend, and reports whether it did.
 func runInLogOwner(c *cobra.Command, p Profile, args []string) (bool, error) {
+	return runInLogOwnerLine(c, p, func() []string { return CommandLine(c, args) })
+}
+
+// runInLogOwnerLine is runInLogOwner with the command line built by line, only
+// when the owner is to run it.
+func runInLogOwnerLine(c *cobra.Command, p Profile, line func() []string) (bool, error) {
 	if backendFor(p) != nil {
 		return false, nil
 	}
@@ -149,7 +155,7 @@ func runInLogOwner(c *cobra.Command, p Profile, args []string) (bool, error) {
 		// command in the owner again would start this process again.
 		return true, InputError(fmt.Sprintf("capsulectl-%s keeps the log of profile %s but registers no backend for it, so this command cannot run on it", runningPlugin, p.Name))
 	}
-	return true, ForwardToPlugin(c, p.LogOwner(), CommandLine(c, args))
+	return true, ForwardToPlugin(c, p.LogOwner(), line())
 }
 
 // runningPlugin is the name of the plugin this process is (NewPluginCommand),
@@ -438,6 +444,10 @@ func writePlainJSON(c *cobra.Command, v any) error {
 func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command {
 	root := NewPluginCommand(meta)
 	root.Short = cmd.Short
+	if _, usage, ok := strings.Cut(cmd.Use, " "); ok {
+		// Cobra's usage line shows only the launcher's name, so say the argument.
+		root.Long = "Usage: capsulectl " + cmd.Name() + " " + usage + " [flags]\n\n" + root.Long
+	}
 	if cmd.Args != nil {
 		// The argument check names its command and usage from cmd.Use ("map
 		// CONTRACT"), not from the launcher root's "capsulectl-map".
@@ -446,5 +456,15 @@ func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command
 	}
 	root.RunE = cmd.RunE
 	root.Flags().AddFlagSet(cmd.Flags())
+	// The root takes cmd's positional arguments, so a subcommand name there
+	// would be taken for a command: a file called `profile` or `help`. Keep
+	// only the handshake and leave the help flag as the way to ask for help.
+	for _, sub := range root.Commands() {
+		if sub.Name() != "cli-plugin-metadata" {
+			root.RemoveCommand(sub)
+		}
+	}
+	root.SetHelpCommand(&cobra.Command{Use: "no-help-command", Hidden: true})
+	root.CompletionOptions.DisableDefaultCmd = true
 	return root
 }

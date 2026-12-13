@@ -99,10 +99,9 @@ its own commands and ships its own skill: read that skill before you call
 them. Check is such an extension. Run a consequential action through
 `record action`: it runs the installed check if there is one and records the answer and the action.
 
-**Expert verbs.** `plugin ls` are verbs of this file too, but are
-not taught here: read [references/expert.md](references/expert.md), which
-keeps each one's instructions, before you call one. The guardrails above bind
-them as they bind the four.
+**Expert verbs.** `plugin ls` is a verb of this file too, but is not taught here: read
+[references/expert.md](references/expert.md), which keeps its instructions, before you call it.
+The guardrails above bind it as they bind the four.
 
 ## Capsule emission
 

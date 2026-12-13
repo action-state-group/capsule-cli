@@ -377,6 +377,12 @@ func ledgerGet(ctx context.Context, t *Target, id string) (artifact.Record, erro
 	return ledgerRecord(ctx, t, id)
 }
 
+// ledgerOfflinePlugins are the plugins of commands that were core commands which
+// never read or wrote a profile's log (they check or fold the files they are
+// given), so a ledger profile named by --profile or the environment does not
+// stop them now that they run as plugins.
+var ledgerOfflinePlugins = map[string]bool{"contract": true, "judge": true, "calibration": true, "map": true, "settlement": true}
+
 // guardLedger refuses, on a ledger profile, every command that writes, every
 // checkpoint command and every plugin command, before it reads input, loads a
 // key or forwards anything.
@@ -395,7 +401,8 @@ func guardLedger(root *cobra.Command) {
 			walk(child, append(path[:len(path):len(path)], child.Name()))
 		}
 		key := refused[strings.Join(path, " ")]
-		plugin := c.Annotations[pluginAnnotation] != ""
+		pluginName := c.Annotations[pluginAnnotation]
+		plugin := pluginName != "" && !ledgerOfflinePlugins[pluginName]
 		if plugin {
 			key = "error.ledger.write"
 		}

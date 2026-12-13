@@ -48,8 +48,8 @@ if printf '%s\n' "$cli_deps" | grep -q '^github.com/action-state-group/capsule-v
   echo "::error::package cli depends on capsule-viewer: the page renderer belongs in presentationplugin"
   bad=1
 fi
-if printf '%s\n' "$cli_deps" | grep '^github.com/action-state-group/capsule-cli/' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | grep -q .; then
-  printf '%s\n' "$cli_deps" | grep '^github.com/action-state-group/capsule-cli/' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | sed 's/^/::error::package cli depends on non-base package /'
+if printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | grep -q .; then
+  printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | sed 's/^/::error::package cli depends on non-base package /'
   bad=1
 fi
 exit "$bad"

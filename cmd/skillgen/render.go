@@ -144,10 +144,15 @@ func fiveVerbsSection(spec Spec) string {
 		b.WriteString("\n" + spec.FiveVerbsElsewhere + "\n")
 	}
 	if len(spec.ExpertVerbs) > 0 {
-		fmt.Fprintf(&b, "\n**Expert verbs.** %s are verbs of this file too, but are\n"+
-			"not taught here: read [references/expert.md](references/expert.md), which\n"+
-			"keeps each one's instructions, before you call one. The guardrails above bind\n"+
-			"them as they bind the four.\n", verbNames(spec.ExpertVerbs))
+		is, be, them := "are verbs", "are", "them as they bind the four"
+		its, one := "each one's instructions", "one"
+		if len(spec.ExpertVerbs) == 1 {
+			is, be, them = "is a verb", "is", "it as they bind the four"
+			its, one = "its instructions", "it"
+		}
+		fmt.Fprintf(&b, "\n**Expert verbs.** %s %s of this file too, but %s not taught here: read\n"+
+			"[references/expert.md](references/expert.md), which keeps %s, before you call %s.\n"+
+			"The guardrails above bind %s.\n", verbNames(spec.ExpertVerbs), is, be, its, one, them)
 	}
 	return b.String()
 }
@@ -290,7 +295,7 @@ func renderAgentsMD(spec Spec) string {
 // skill for everything else. It teaches none of the base skill's four verbs.
 func pluginBody(spec Spec) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This skill covers the commands of the `%s` plugin, not of the base `capsulectl`: install the plugin first (`capsulectl plugin install ./%s`; `capsulectl plugin ls` shows what is installed). Without it its commands are unknown. The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too.", spec.Skill.Plugin, spec.Skill.Plugin)
+	fmt.Fprintf(&b, "This skill covers the commands of the `%s` plugin, not of the base `capsulectl`. The plugin is installed by the operator, never by you: when `capsulectl plugin ls` does not list it, or a command here is unknown, stop and show the user the command to run (`capsulectl plugin install ./%s`). The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too.", spec.Skill.Plugin, spec.Skill.Plugin)
 	b.WriteString("\n\n## Guardrails\n\n")
 	b.WriteString(guardrailsSection(spec))
 	b.WriteString("\n## Commands\n\n")

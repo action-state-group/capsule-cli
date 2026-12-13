@@ -51,6 +51,16 @@ type rulesCheckerPin struct {
 	Roles             json.RawMessage `json:"roles,omitempty"`
 }
 
+// rolesSet reports whether a pin's "roles" member holds roles: absent, null and
+// {} all mean none were configured.
+func rolesSet(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null", "{}":
+		return false
+	}
+	return true
+}
+
 var Hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // pinRulesChecker reads a pin file and pins its check plugin in p: the
@@ -81,7 +91,7 @@ func pinRulesChecker(p *Profile, path string) error {
 	if pin.Protocol != CheckProtocol {
 		return InputError("--rules-checker protocol must be " + CheckProtocol)
 	}
-	if pin.Kind != "" || pin.DefinitionDigest != "" || len(pin.DefinitionDigests) > 0 || len(pin.Roles) > 0 {
+	if pin.Kind != "" || pin.DefinitionDigest != "" || len(pin.DefinitionDigests) > 0 || rolesSet(pin.Roles) {
 		return InputError("--rules-checker with protocol " + CheckProtocol + " takes no kind, definition digests or roles")
 	}
 	approvers, err := ParseKeys(pin.ApproverKeys)

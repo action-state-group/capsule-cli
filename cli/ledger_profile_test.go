@@ -715,3 +715,15 @@ func TestLedgerPostgresSelectOnly(t *testing.T) {
 			return cllpostgres.Open(ctx, dsn(user), name)
 		}, store, db, name)
 }
+
+// The plugins of the commands that were core commands working on files alone
+// (contract, judge, calibration, map, settlement) are not stopped by a ledger
+// profile named with --profile; any other plugin still is.
+func TestLedgerDoesNotStopTheOfflineCommandPlugins(t *testing.T) {
+	root := pluginRoot(t)
+	writeLauncher(t, root, "capsulectl-judge", firstPartyLauncher("judge"), 0o755)
+	newLedger(t)
+	code, out, errOut := runCapsulectl(t, "judge", "pin", "--profile", "led")
+	assert.Equal(t, 0, code, "%s%s", out, errOut)
+	assert.Contains(t, out, "ran capsulectl-judge: pin")
+}

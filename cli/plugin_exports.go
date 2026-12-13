@@ -32,6 +32,19 @@ func Disclosures(ctx context.Context, artifacts BundleArtifacts, leaves [][]byte
 
 // DelegateLog hands the command to the log owner's plugin when the profile
 // names one, and says whether it did.
+//
+// A command of a plugin sits below the plugin's own root, which the command
+// line leaves out; the log owner knows the command by its path from the core
+// ("result build"), so that path is the line it gets.
 func DelegateLog(c *cobra.Command, p Profile, args []string) (bool, error) {
-	return delegateLog(c, p, args)
+	if !p.HasPluginLog() {
+		return false, nil
+	}
+	return runInLogOwnerLine(c, p, func() []string {
+		line := CommandLine(c, args)
+		if runningPlugin != "" && c.Root().Name() == pluginLauncherPrefix+runningPlugin {
+			line = append([]string{runningPlugin}, line...)
+		}
+		return line
+	})
 }

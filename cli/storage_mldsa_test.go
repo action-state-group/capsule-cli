@@ -170,6 +170,7 @@ func TestMLDSARecordThroughAppendVerifyAndBundle(t *testing.T) {
 	_, overlay, err := disclosures(t.Context(), target.Artifacts, leaves, "selected", BundleOptions{CandidateKeys: cose})
 	require.NoError(t, err)
 	assert.NotEmpty(t, overlay)
+	assert.Contains(t, overlay, record.CapsuleID, "the ML-DSA record's disclosed payload is resolved as result build reads it")
 	require.NoError(t, target.Close())
 	_, err = invoke(t, "", "countersign", "request", "--service", "https://countersign.invalid", "--window", "2026-W50", "--root", record.CapsuleID, "--profile", p.Name)
 	require.Error(t, err)

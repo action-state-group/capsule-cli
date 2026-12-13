@@ -112,10 +112,11 @@ func TestCheckNeutralDepsFlagsNonBaseDependenciesOfTheBasePackage(t *testing.T) 
 		deps string
 		fail string
 	}{
-		"clean":      {deps: prefix + "capsule-cli/cli\n" + prefix + "agent-action-capsule/go/canonical\n"},
-		"viewer":     {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-viewer/go/emitter\n", fail: "depends on capsule-viewer"},
-		"dealcheck":  {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli/dealcheck\n", fail: "non-base package " + prefix + "capsule-cli/dealcheck"},
-		"settlement": {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli/settlement\n", fail: "non-base package " + prefix + "capsule-cli/settlement"},
+		"clean":       {deps: prefix + "capsule-cli/cli\n" + prefix + "agent-action-capsule/go/canonical\n"},
+		"viewer":      {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-viewer/go/emitter\n", fail: "depends on capsule-viewer"},
+		"dealcheck":   {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli/dealcheck\n", fail: "non-base package " + prefix + "capsule-cli/dealcheck"},
+		"module root": {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli\n", fail: "non-base package " + prefix + "capsule-cli"},
+		"settlement":  {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli/settlement\n", fail: "non-base package " + prefix + "capsule-cli/settlement"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := scriptRepo(t, "check-neutral-deps.sh", map[string]string{"go.mod": "module example\n"})

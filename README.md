@@ -164,8 +164,8 @@ The skill teaches four verbs: record (`publish`, `cll append`,
 `capsulectl` can record through a local seal and verify server the skill points
 at. Check is an extension an installed plugin adds, with its own skill.
 `plugin ls` is an expert verb, kept with its instructions in
-`references/expert.md`; `contract`, `discover` and the other commands outside the
-base verbs are plugins, and `discover` has its own skill, `skills/capsulectl-discover/`. Commands that
+`references/expert.md`; `contract`, `discover`, `map`, `judge`, `calibration`, `result` and
+`settlement` are plugins, and `discover` has its own skill, `skills/capsulectl-discover/`. Commands that
 use a profile's artifact store or log need the profile and an initialized store
 first. Setting them up, `store init` included, is the operator's step, not the
 skill's; the [Quickstart](#quickstart-no-database-server) above shows it. The
@@ -298,7 +298,7 @@ root on a path another user could change. When the only fault is group or
 other write on your own directories under `$HOME` (a stock Ubuntu account, or a
 host that makes the home `2770`), it removes that write access itself and reports it under
 `plugin_root_healed`.
-From a source checkout, `make install` installs the core.
+From a source checkout, `make install` installs the core and builds the plugin binaries (`capsulectl-<name>` in `$GOBIN`); each is then installed with `capsulectl plugin install`. `contractplugin/README.md` documents `contract`, `discover` and `map`.
 See [docs/PLUGINS.md](docs/PLUGINS.md).
 
 Release builds are reproducible: `scripts/release-build.sh VERSION COMMIT OUTDIR`
@@ -396,7 +396,7 @@ capsulectl deal canary watch --log-id ID --expect-every DURATION [--witness URL]
 
 `contract`, `discover`, `map`, `judge`, `calibration`, `result` and `settlement`
 are plugins, not base commands: each is built from `cmd/capsulectl-<name>`,
-released beside capsulectl, and installed with `capsulectl plugin install
+released from this repository, and installed with `capsulectl plugin install
 ./capsulectl-<name>`; without it `capsulectl <name>` is an unknown command.
 `capsulectl <command> --help` gives every flag; this list is the shape of each
 command, not its full flag set.
@@ -420,8 +420,8 @@ none of them. `book result open`, the book plugin's command, validates a Result 
 document against the Result v0 schema and prints its aggregate/coverage statement
 as text (or `--format json`). A claim that is checked against the records it cites
 is only checked against the schema there, since a file does not hold them;
-`book result build` checks it against the book. `result build`
-needs no plugin: it seals a caller-supplied Result v0 into the profile's log
+`book result build` checks it against the book. `result build`, the result plugin's
+command, seals a caller-supplied Result v0 into the profile's log
 as one Capsule whose payload is the document and whose `references` cite,
 `acted_on`, every record the claims cite. It checks the document with
 agent-action-capsule's Result gate (`evidenceresult`: the schema and its
@@ -601,11 +601,14 @@ override is enabled.
 | `presentationplugin/` | the page renderer's code, the one package that imports capsule-viewer; its built-in presentation manifests and fixtures live here |
 | `cmd/skillgen/` | the second binary: renders the agent skill from its spec ([Agent skill](#agent-skill-claude-code-and-codex)) |
 | `cli/` | every core command, and the host package the plugins build against (no compatibility promise before v1) |
+| `cmd/capsulectl-<name>/` | the entry point of the `contract`, `discover`, `map`, `judge`, `calibration`, `result` and `settlement` plugins |
+| `contractplugin/`, `judge/`, `resultplugin/`, `settlementplugin/` | the code of those plugins (`contract`, `discover` and `map` share `contractplugin/`; `judge` and `calibration` share `judge/`) |
+| `dealcheck/` | the deal-check code (materiality predicates, action records, the deal rules checker) that the deal plugin imports; temporary, out of the core |
 | `settlement/` | the settlement leg records, read and checked; public for the deal plugin until settlement verification moves to agent-action-capsule |
-| `cli/assets/` | the core's built-in wording, materiality and the plugin presentation manifest schema; the pages' browser runtime is capsule-viewer's `go/pageruntime`, in `presentationplugin/` |
+| `cli/assets/` | the core's built-in wording and the plugin presentation manifest schema; the pages' browser runtime is capsule-viewer's `go/pageruntime`, in `presentationplugin/` |
 | `contractplugin/schemas/` | the embedded evidence-contract schema (a byte copy of capsule-engine's, pinned by digest) |
 | `schemas/skill-spec-v0.json` | the schema a skill spec is validated against |
-| `skills/` | the `capsulectl` skill (generated), with a contributor demo script; `skills/SKILL-SPEC.md` is the spec format |
+| `skills/` | the `capsulectl` skill and the `capsulectl-discover` plugin skill (both generated), with a contributor demo script; `skills/SKILL-SPEC.md` is the spec format |
 | `action.yml` | the `Seal PR Capsule` GitHub Action ([below](#github-action-seal-a-capsule-per-pull-request)); its profile is [docs/PR-CAPSULE-PROFILE.md](docs/PR-CAPSULE-PROFILE.md), and `scripts/pr-capsule-*.sh` are its steps |
 | `docs/` | plugins, release transparency, the test-account harness, the PR capsule profile, and design notes |
 | `examples/` | a workflow file to copy: adopting the PR-capsule action |

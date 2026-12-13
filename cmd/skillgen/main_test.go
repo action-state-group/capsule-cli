@@ -309,6 +309,7 @@ func TestDiscoverGuardrailsMovedVerbatimToThePluginSkill(t *testing.T) {
 		assert.Contains(t, body, "- "+may+"\n", file)
 		assert.Contains(t, body, "- "+approval+"\n", file)
 		assert.Contains(t, body, "`capsulectl plugin install ./capsulectl-discover`", file)
+		assert.Contains(t, body, "installed by the operator, never by you", file)
 		assert.NotContains(t, body, "## The four verbs", file)
 		assert.NotContains(t, body, "run-scripted-demo.sh", file)
 	}

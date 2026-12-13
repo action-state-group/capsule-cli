@@ -281,6 +281,19 @@ func TestRulesCheckerPinRefusesMixedProtocolMembers(t *testing.T) {
 	}
 }
 
+// An empty or null "roles" member says no roles were configured, as it did
+// before the deal rules checker moved out of the core.
+func TestRulesCheckerPinTakesEmptyRoles(t *testing.T) {
+	root := pluginRoot(t)
+	for _, roles := range []string{`{}`, `null`} {
+		var p Profile
+		require.NoError(t, pinRulesChecker(&p, pinFile(t, root, `{"command":["CHECKER"],"protocol":"check-plugin/v0","roles":`+roles+`}`)), roles)
+		assert.Equal(t, CheckProtocol, p.RulesChecker.Protocol)
+	}
+	var p Profile
+	assert.Error(t, pinRulesChecker(&p, pinFile(t, root, `{"command":["CHECKER"],"protocol":"check-plugin/v0","roles":{"buyer":{}}}`)))
+}
+
 func TestRecordActionAskHumanWaitsForASignedSingleUseAnswer(t *testing.T) {
 	rig := newCheckRig(t, nil)
 	ask := `cat >/dev/null; echo '{"schema":"check-plugin-result/v0","decision":"ask_human","reasons":[{"code":"big","text":"large amount"}],"plugin":{"name":"sh","version":"1"}}'` + "\n"

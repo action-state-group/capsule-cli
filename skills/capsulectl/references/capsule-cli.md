@@ -17,7 +17,7 @@ stdout prints one object with `voice: "error"`, `hold: true`, `say` and the
 reason in `error`, after the usual stderr line and with the same exit status;
 one that already printed a report and a plugin's
 command that ran do not. Exit codes: 0 success; 1 operational failure or a
-failing verdict (an invalid document or bundle, a breaking contract diff, a
+failing verdict (an invalid document or bundle, a
 command that `record action` ran and that failed); 2 input; 3 partial
 verification, or a `plugin install` that put the plugin in place but could not
 confirm it is durable; 4 publication pending; 5 conflict; 6 alarm; 7 paused for the user;
@@ -232,7 +232,7 @@ its own plugin (`capsulectl-contract`, `-discover`, `-map`, `-judge`,
 run it as `capsulectl <name> ...`. Without it, `capsulectl <name>` is an
 unknown command, and `plugin ls` does not list it. The plugin's own skill
 (for `discover`, `skills/capsulectl-discover`) and `capsulectl <name> --help`
-describe it.
+describe it; `contractplugin/README.md` documents `contract validate`, `contract diff` and `discover`.
 
 ## Inspect plugins
 
