@@ -704,7 +704,7 @@ checkpoint:
 ```
 
 Each secret supports exactly one of `value`, `file`, or `env`. Flag parity:
-`--mysql-password[-file|-env]`, `--signing-key-file[-file|-env]`,
+`--mysql-password[-file|-env]`, `--signing-key[-file|-env]`,
 `--checkpoint-signing-key[-file|-env]`, `--checkpoint-token[-file|-env]`, `--token[-file|-env]`.
 Other configuration flags include `--trusted-key`, `--trusted-cose-key`, `--checkpoint-trusted-key`,
 `--checkpoint-endpoint`, `--checkpoint-public-key`, `--mysql-tls`, `--read-only`, `--url`.
