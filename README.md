@@ -704,7 +704,7 @@ checkpoint:
 ```
 
 Each secret supports exactly one of `value`, `file`, or `env`. Flag parity:
-`--mysql-password[-file|-env]`, `--signing-key[-file|-env]`,
+`--mysql-password[-file|-env]`, `--signing-key-file[-file|-env]`,
 `--checkpoint-signing-key[-file|-env]`, `--checkpoint-token[-file|-env]`, `--token[-file|-env]`.
 Other configuration flags include `--trusted-key`, `--trusted-cose-key`, `--checkpoint-trusted-key`,
 `--checkpoint-endpoint`, `--checkpoint-public-key`, `--mysql-tls`, `--read-only`, `--url`.
@@ -1427,6 +1427,39 @@ A 202 defers the answer: `http ask` prints the `location`, and `http poll --requ
 --location URL --output answer.json` reads it once. Read it once after the deadline and before recording an absence:
 a reply there is the outcome of the exchange. Plain `http` and private hosts need
 `--allow-private-network`; a configured proxy is always reachable.
+
+A responder that requires requester authentication (Evidence Request -04, "Requester
+Authentication") needs a signed request. Add `--signing-key-file SEED_FILE` to `http ask` and
+`http poll`: the Ed25519 seed `capsulectl key generate` writes (a file, not a hex key). It is the
+requester's own key, not the profile's: the responder is told your identity by the `keyid` (the public
+key in hex) and decides whether to answer a key it knows. The POST carries an RFC 9421 HTTP Message
+Signature over `@method`, `@target-uri` and `Content-Digest`; the poll's status GET carries one over
+`@method` and `@target-uri`, under the same key. A signed request must carry a `nonce`: add a `"nonce"`
+member (any fresh string) to the request JSON, and `http ask` refuses one without, before sending.
+The signature and `Content-Digest` are headers of that one request, never part of the request file or
+its digest. `http ask` follows no redirect and no `Location`, and the poll's signature goes only to the
+`--location` you name. A 401, 403 or 407 is still not a reply, and without the flag nothing is signed.
+Through a gateway that answers the POST with a 202, a requester signature reaches the responder only if the
+two agree on how the gateway checks it; the draft does not define that.
+
+`http poll --wait` reads the status resource until the window closes instead of once. The window is the
+request's deadline, or `--window-end` for a request without one (`--wait` is refused without a window).
+
+- It never reads before the time a `Retry-After` states, and without one it backs off exponentially with
+  jitter. `http ask` prints a 202's `retry_after` as a time (even when the responder sent seconds); a
+  separate poll takes it as `--not-before TIME`.
+- It makes at most `--max-retries` reads that find nothing yet (default 8). A dropped connection before the
+  window closes counts as one of them and is retried.
+- The final read is sent just after the window closes, whatever `Retry-After` says, and a reply that first
+  arrives there is saved.
+- A reply stops the wait. So does a status that is not a reply (a 401, 403 or 404), and a run stopped before
+  the window closes tells you the final read is still due: record `request --absent-until` only after it.
+
+```
+capsulectl key generate --output requester.seed
+capsulectl http ask --request request.json --origin https://seller.example --signing-key-file requester.seed --output answer.json
+capsulectl http poll --request request.json --location URL --wait --not-before RETRY_AFTER --signing-key-file requester.seed --output answer.json
+```
 
 ### Ask for evidence over a Nostr mailbox
 
