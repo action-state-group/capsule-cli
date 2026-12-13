@@ -447,7 +447,7 @@ func NewRecordCommand() *cobra.Command {
 func requireCheckOperator(c *cobra.Command, p Profile, verb string) (operator, developer string, err error) {
 	operator, developer = checkOperator(c, p)
 	if !operatorVisible(operator) {
-		return "", "", InputError(verb + " needs an operator: pass --operator, or set the operator of profile " + p.Name + " (capsulectl profile update --operator)")
+		return "", "", InputError(verb + " needs an operator: pass --operator NAME, or set the profile's: capsulectl profile update --profile " + p.Name + " --operator NAME")
 	}
 	return operator, developer, nil
 }
