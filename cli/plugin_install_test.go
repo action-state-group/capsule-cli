@@ -1404,3 +1404,51 @@ func TestAMissingPluginVerbPointsToPluginInstall(t *testing.T) {
 	assert.Contains(t, SafeError(err), "plugin install ./<plugin file>")
 	assert.NotContains(t, SafeError(err), "capsulectl-deal")
 }
+
+// An unknown verb of an installed plugin (the plugin's own tree, where the
+// error is formatted) names the verb and lists the plugin's verbs; it does
+// not tell the user to install the plugin (capsule-cli#824).
+func TestAnUnknownVerbOfAnInstalledPluginListsItsVerbs(t *testing.T) {
+	oldRunning := runningPlugin
+	t.Cleanup(func() { runningPlugin = oldRunning })
+	leaf := func(name string, hidden bool) *cobra.Command {
+		return &cobra.Command{Use: name, Hidden: hidden, Args: NoArgs, RunE: func(*cobra.Command, []string) error { return nil }}
+	}
+	root := NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t"}, leaf("history", false), leaf("request", false), leaf("open", false), leaf("audit", true))
+	root.SetArgs([]string{"open-ledger"})
+	_, e := root.ExecuteC()
+	require.Error(t, e)
+	err := unknownCommandError(root, "capsulectl-ledger", e)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Equal(t, 2, ExitCode(err))
+	msg := SafeError(err)
+	assert.Contains(t, msg, `unknown command "open-ledger"`)
+	assert.Contains(t, msg, "capsulectl ledger has: ")
+	assert.Contains(t, msg, "capsulectl ledger has: history, open, request;")
+	assert.NotContains(t, msg, "plugin install")
+	assert.NotContains(t, msg, "audit", "a hidden verb is not listed")
+	assert.Contains(t, msg, "run `capsulectl ledger --help`")
+
+	// A word that is not command-shaped is not echoed, but the verbs still show.
+	root = NewPluginCommand(PluginMetadata{Name: "ledger", Vendor: "t"}, leaf("history", false), leaf("open", false))
+	root.SetArgs([]string{"OPEN"})
+	_, e = root.ExecuteC()
+	require.Error(t, e)
+	msg = SafeError(unknownCommandError(root, "capsulectl-ledger", e))
+	assert.NotContains(t, msg, "OPEN")
+	assert.Contains(t, msg, "capsulectl ledger has: history, open")
+	assert.NotContains(t, msg, "plugin install")
+}
+
+// Through the real launcher: `capsulectl presentation nope` execs the built
+// plugin, whose own tree formats the error (capsule-cli#824).
+func TestAnUnknownVerbThroughTheRealLauncherListsTheVerbs(t *testing.T) {
+	installPresentationPlugin(t)
+	for _, word := range []string{"nope", "NOPE"} {
+		out, err := invoke(t, "", "presentation", word)
+		require.Error(t, err, out)
+		assert.Equal(t, 2, ExitCode(err), out)
+		assert.Contains(t, out, "capsulectl presentation has: build, list;")
+		assert.NotContains(t, out, "plugin install")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -130,8 +131,16 @@ func unknownCommandError(root *cobra.Command, name string, err error) error {
 		return err
 	}
 	help := "run `" + name + " --help` for the commands"
+	plugin := strings.HasPrefix(root.Use, pluginLauncherPrefix)
+	if plugin {
+		help = "run `" + root.DisplayName() + " --help` for the commands"
+	}
 	word, e := strconv.Unquote(m[1])
 	if e != nil || !commandWord.MatchString(word) {
+		if plugin {
+			// The word is not echoed, but the plugin's verbs are still the answer.
+			return InputError("unknown command" + pluginVerbsHint(root) + "; " + help)
+		}
 		return InputError("unknown command; " + help)
 	}
 	msg := fmt.Sprintf("unknown command %q", word)
@@ -141,6 +150,11 @@ func unknownCommandError(root *cobra.Command, name string, err error) error {
 	if near := root.SuggestionsFor(word); len(near) > 0 {
 		msg += "; did you mean " + strings.Join(near, ", ")
 	}
+	if plugin {
+		// An installed plugin's own tree: the plugin is here, so say which
+		// verbs it has instead of telling the user to install it.
+		return InputError(msg + pluginVerbsHint(root) + "; " + help)
+	}
 	if word == "presentation" {
 		// The page renderer's own commands (capsule-cli#719).
 		msg += "; presentation build and list are the presentation plugin's: install it with `capsulectl plugin install ./capsulectl-presentation` (the capsulectl-presentation file of the release that carries this capsulectl)"
@@ -148,6 +162,23 @@ func unknownCommandError(root *cobra.Command, name string, err error) error {
 	}
 	msg += "; a plugin's verb needs its plugin: `capsulectl plugin ls` lists the installed ones and `capsulectl plugin install ./<plugin file>` installs one"
 	return InputError(msg + "; " + help)
+}
+
+// pluginVerbsHint lists the verbs of an installed plugin's own tree, for
+// `unknown command` (capsule-cli#824).
+func pluginVerbsHint(root *cobra.Command) string {
+	var verbs []string
+	for _, c := range root.Commands() {
+		if c.Hidden || !c.IsAvailableCommand() || c.Name() == "help" || c.Name() == "completion" {
+			continue
+		}
+		verbs = append(verbs, c.Name())
+	}
+	sort.Strings(verbs)
+	if len(verbs) == 0 {
+		return "; " + root.DisplayName() + " has no commands"
+	}
+	return "; " + root.DisplayName() + " has: " + strings.Join(verbs, ", ")
 }
 
 // flagError names the flag a command line got wrong, never its value.

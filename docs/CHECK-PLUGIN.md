@@ -84,6 +84,7 @@ other member, a second JSON value or another decision is not a conforming answer
 | `refuse` | does not run | 8 | answer capsule, action record (`ran: false`) |
 | `ask_human` | does not run until a person answers | 7 | answer capsule, action record (`ran: false`) |
 | plugin cannot answer | does not run | 8 | answer capsule with the failure class and the digest of the raw output, action record |
+| no operator (no `--operator`, and the profile has none) | does not run | 2 | nothing: refused before the plugin runs, an approval is read or the command starts; the message names `--operator` and the profile's operator |
 | approval already used | does not run | 2 | action record (`check: approval_spent`, `ran: false`) citing the claim; message "approval used, command did not run, ask again" |
 | no check plugin pinned | runs | 0, or 1 if the command failed | action record says `check: none_configured` |
 

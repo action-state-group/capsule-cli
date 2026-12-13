@@ -715,3 +715,110 @@ func TestApproverKeysRefuseTheProfilesOwnKey(t *testing.T) {
 	assert.NoError(t, checkNoOwnKey([]ed25519.PublicKey{other}, private))
 	assert.NoError(t, checkNoOwnKey(nil, private))
 }
+
+// setAgentOperator rewrites the agent profile's operator (the fixture sets one).
+func setAgentOperator(t *testing.T, operator string) {
+	t.Helper()
+	p, err := LoadProfile("agent")
+	require.NoError(t, err)
+	p.Operator = operator
+	require.NoError(t, SaveProfile(p, true))
+}
+
+// A profile with no operator is refused before the check plugin runs, before
+// COMMAND starts and before an approval is read, naming --operator and the
+// profile field, not the sealing request (capsule-cli#835).
+func TestRecordActionWithoutAnOperatorIsRefusedBeforeAnythingRuns(t *testing.T) {
+	stdin := filepath.Join(t.TempDir(), "stdin")
+	for name, operator := range map[string]string{"empty": "", "whitespace": "  \t", "invisible": "​"} {
+		t.Run(name, func(t *testing.T) {
+			rig := newCheckRig(t, nil)
+			plugin := rig.plugin(t, "saver", "cat > "+stdin+"\nprintf '%s\\n' '"+allowAnswer+"'\n")
+			pin := filepath.Join(t.TempDir(), "pin.json")
+			b, _ := json.Marshal(map[string]any{"command": []string{plugin}, "protocol": CheckProtocol})
+			require.NoError(t, os.WriteFile(pin, b, 0o600))
+			_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", pin)
+			require.NoError(t, err)
+			setAgentOperator(t, operator)
+			_ = os.Remove(stdin)
+
+			_, err = rig.act(t)
+			require.ErrorIs(t, err, ErrInput)
+			assert.Contains(t, SafeError(err), "--operator")
+			assert.Contains(t, SafeError(err), "profile agent")
+			assert.NotContains(t, SafeError(err), "--request")
+			assert.Equal(t, 0, rig.ran(t), "COMMAND did not start")
+			_, statErr := os.Stat(stdin)
+			assert.True(t, os.IsNotExist(statErr), "the plugin was not run")
+
+			// --operator supplies one and the action goes through.
+			result, err := rig.act(t, "--operator", "ops@example.com")
+			require.NoError(t, err)
+			assert.Equal(t, "allow", result["decision"])
+			assert.Equal(t, 1, rig.ran(t))
+			in, err := os.ReadFile(stdin)
+			require.NoError(t, err)
+			assert.Contains(t, string(in), `"operator":"ops@example.com"`)
+		})
+	}
+}
+
+func TestRecordActionWithoutAnOperatorAndNoPinIsRefusedBeforeTheCommand(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	setAgentOperator(t, "")
+	_, err := rig.act(t)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Contains(t, SafeError(err), "--operator")
+	assert.Equal(t, 0, rig.ran(t), "COMMAND did not start")
+}
+
+func TestRecordActionApprovalWithoutAnOperatorIsRefusedBeforeItIsSpent(t *testing.T) {
+	rig := newCheckRig(t, nil)
+	ask := `cat >/dev/null; echo '{"schema":"check-plugin-result/v0","decision":"ask_human","reasons":[{"code":"big","text":"large amount"}],"plugin":{"name":"sh","version":"1"}}'` + "\n"
+	bin := rig.plugin(t, "checker", ask)
+	b, _ := json.Marshal(map[string]any{"command": []string{bin}, "protocol": CheckProtocol, "approver_keys": []string{rig.approverPub}})
+	pin := filepath.Join(t.TempDir(), "pin.json")
+	require.NoError(t, os.WriteFile(pin, b, 0o600))
+	_, err := invoke(t, "", "profile", "update", "--profile", "agent", "--rules-checker", pin)
+	require.NoError(t, err)
+	result, err := rig.act(t)
+	require.ErrorIs(t, err, ErrPaused)
+	answerID := result["answer_capsule_id"].(string)
+
+	agentProfile, err := LoadProfile("agent")
+	require.NoError(t, err)
+	person, _ := newJSONLProfile(t, "person", agentProfile.TrustedKeys...)
+	person.Signing.Value = hex.EncodeToString(rig.approverKey.Seed())
+	person.TrustedKeys = append(person.TrustedKeys, rig.approverPub)
+	require.NoError(t, SaveProfile(person, true))
+	answerFile := filepath.Join(t.TempDir(), "answer.json")
+	_, err = invoke(t, "", "get", "--profile", "agent", "--capsule-id", answerID, "--raw", "--output", answerFile)
+	require.NoError(t, err)
+	approval := filepath.Join(t.TempDir(), "approval.json")
+	_, err = invoke(t, "", "record", "answer", "--profile", "person", "--check", answerFile, "--allow", "--reason", "ok", "--out", approval)
+	require.NoError(t, err)
+
+	// With no operator the valid approval is refused for that reason and is
+	// not spent: it still runs the action once the operator is given.
+	setAgentOperator(t, "")
+	_, err = rig.act(t, "--approval", approval)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Contains(t, SafeError(err), "--operator")
+	assert.Equal(t, 0, rig.ran(t))
+	result, err = rig.act(t, "--approval", approval, "--operator", "ops@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, "allow_by_human", result["decision"])
+	assert.Equal(t, 1, rig.ran(t))
+}
+
+func TestRecordAnswerWithoutAnOperatorIsRefusedBeforeSealing(t *testing.T) {
+	_ = newCheckRig(t, nil)
+	setAgentOperator(t, "")
+	out := filepath.Join(t.TempDir(), "approval.json")
+	_, err := invoke(t, "", "record", "answer", "--profile", "agent", "--check", "unused.json", "--allow", "--reason", "ok", "--out", out)
+	require.ErrorIs(t, err, ErrInput)
+	assert.Contains(t, SafeError(err), "record answer needs an operator")
+	assert.Contains(t, SafeError(err), "--operator")
+	_, statErr := os.Stat(out)
+	assert.True(t, os.IsNotExist(statErr))
+}
