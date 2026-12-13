@@ -508,10 +508,10 @@ func TestHTTPAskProxyChoiceIsPerRequest(t *testing.T) {
 	r := newHTTPResponder(t, goodManifest, reply200(nil))
 	client := httpAskClient()
 	// GET goes to the proxy (a 407), the direct POST to the same address is refused.
-	ex := httpDo(t.Context(), client, http.MethodGet, "http://"+addr+"/x", "", nil, "application/json")
+	ex := httpDo(t.Context(), client, http.MethodGet, "http://"+addr+"/x", "", nil, "application/json", nil)
 	require.NoError(t, ex.err)
 	assert.Equal(t, http.StatusProxyAuthRequired, ex.status)
-	ex = httpDo(t.Context(), client, http.MethodPost, "http://"+addr+"/x", "application/json", strings.NewReader("{}"), "application/json")
+	ex = httpDo(t.Context(), client, http.MethodPost, "http://"+addr+"/x", "application/json", strings.NewReader("{}"), "application/json", nil)
 	require.Error(t, ex.err, "a direct dial to a private address is refused")
 	_ = r
 }

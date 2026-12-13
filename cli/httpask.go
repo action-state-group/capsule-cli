@@ -133,10 +133,22 @@ var httpAskClient = func() *http.Client {
 
 // do sends one request and reads at most maxHTTPReplyBytes of the body. A
 // transport failure is returned in err and is not a reply.
-func httpDo(ctx context.Context, client *http.Client, method, target, media string, body io.Reader, accept string) httpExchange {
+func httpDo(ctx context.Context, client *http.Client, method, target, media string, body io.Reader, accept string, signer *httpSigner) httpExchange {
+	var sent []byte
+	if signer != nil && body != nil {
+		// The digest covers exactly the bytes sent.
+		var err error
+		if sent, err = io.ReadAll(body); err != nil {
+			return httpExchange{err: err}
+		}
+		body = bytes.NewReader(sent)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return httpExchange{err: err}
+	}
+	if signer != nil {
+		signer.sign(req, sent)
 	}
 	if media != "" {
 		req.Header.Set("Content-Type", media)
@@ -325,7 +337,7 @@ func httpMediaFlag(c *cobra.Command) (string, error) {
 func manifestRequestURL(ctx context.Context, client *http.Client, origin *url.URL, allowPrivate bool) (target string, drafts, profiles []string, err error) {
 	u := *origin
 	u.Path, u.RawQuery = wellKnownManifest, ""
-	ex := httpDo(ctx, client, http.MethodGet, u.String(), "", nil, evidencerequest.MediaTypeJSON)
+	ex := httpDo(ctx, client, http.MethodGet, u.String(), "", nil, evidencerequest.MediaTypeJSON, nil)
 	if ex.err != nil {
 		return "", nil, nil, Hint(ErrNoAnswer, "the manifest could not be read: "+ex.err.Error())
 	}
@@ -418,6 +430,15 @@ func httpAskCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		signer, err := newHTTPSigner(c)
+		if err != nil {
+			return err
+		}
+		if signer != nil {
+			if err := requireNonce(octets); err != nil {
+				return err
+			}
+		}
 		if err := outputIsNew(output); err != nil {
 			return err
 		}
@@ -443,7 +464,7 @@ func httpAskCommand() *cobra.Command {
 			if deadline.IsZero() {
 				rep.Notes = append(rep.Notes, "the request has no deadline: the wait closes at your own timeout")
 			}
-			ex := httpDo(ctx, client, http.MethodPost, target, media, bytes.NewReader(octets), media)
+			ex := httpDo(ctx, client, http.MethodPost, target, media, bytes.NewReader(octets), media, signer)
 			if ex.status == http.StatusAccepted {
 				// A 202 is not a reply and records nothing (draft, "Pending
 				// and Polling"). The status resource is read once after the
@@ -461,6 +482,9 @@ func httpAskCommand() *cobra.Command {
 			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
+			if signer == nil && ex.status == http.StatusUnauthorized {
+				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
+			}
 			if rep.Status == httpPending {
 				rep.Notes = append(rep.Notes, "nothing arrived in the reply position: the request is still pending; record `request --absent-until` only once the window has closed")
 			}
@@ -474,6 +498,7 @@ func httpAskCommand() *cobra.Command {
 	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json, which `request --response` reads")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http; a configured HTTP(S) proxy is always reachable")
+	f.String("signing-key", "", signKeyHelp)
 	return cmd
 }
 
@@ -491,6 +516,12 @@ func httpPollCommand() *cobra.Command {
 			return InputError("--location (the URL `http ask` printed), --request (the request that was sent) and --output (a file that does not exist yet) are required")
 		}
 		octets, deadline, err := requestOf(requestPath, media)
+		if err != nil {
+			return err
+		}
+		// The status GET is signed under the key that signed the POST; the
+		// --location the operator names is the only URL the signature goes to.
+		signer, err := newHTTPSigner(c)
 		if err != nil {
 			return err
 		}
@@ -518,7 +549,7 @@ func httpPollCommand() *cobra.Command {
 			// GET sent while the window is open is not the final read, however
 			// late its answer arrives.
 			final := !deadline.IsZero() && time.Now().After(deadline)
-			ex := httpDo(ctx, httpAskClient(), http.MethodGet, location, "", nil, media)
+			ex := httpDo(ctx, httpAskClient(), http.MethodGet, location, "", nil, media, signer)
 			if ex.status == http.StatusNoContent && ex.err == nil {
 				rep.Status, rep.HTTPStatus, rep.Why = httpPending, ex.status, "HTTP 204: still pending"
 				if !final {
@@ -531,6 +562,9 @@ func httpPollCommand() *cobra.Command {
 			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
+			if signer == nil && ex.status == http.StatusUnauthorized {
+				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
+			}
 			return finishHTTP(c, rep)
 		})
 	}}
@@ -541,5 +575,6 @@ func httpPollCommand() *cobra.Command {
 	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http")
+	f.String("signing-key", "", signKeyHelp)
 	return cmd
 }

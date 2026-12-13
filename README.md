@@ -1428,6 +1428,23 @@ A 202 defers the answer: `http ask` prints the `location`, and `http poll --requ
 a reply there is the outcome of the exchange. Plain `http` and private hosts need
 `--allow-private-network`; a configured proxy is always reachable.
 
+A responder that requires requester authentication (Evidence Request -04, "Requester
+Authentication") needs a signed request: add `--signing-key SEED_FILE`, the Ed25519 seed
+`capsulectl key generate` writes, to `http ask` and `http poll`. The POST carries an RFC 9421
+HTTP Message Signature over `@method`, `@target-uri` and `Content-Digest`, and the poll's status GET
+a signature over `@method` and `@target-uri` under the same key; `keyid` is the public key in hex.
+A signed request must carry a `nonce` (`http ask` refuses one without, before sending). The
+signature and `Content-Digest` are headers of that one request: they are never part of the
+request file or its digest. `http ask` follows no redirect and no `Location`, and the poll's
+signature goes only to the `--location` you name, so a responder never receives a signature meant for
+another. A 401, 403 or 407 is still not a reply. Without the flag nothing is signed.
+
+```
+capsulectl key generate --output requester.seed
+capsulectl http ask --request request.json --origin https://seller.example --signing-key requester.seed --output answer.json
+capsulectl http poll --request request.json --location URL --signing-key requester.seed --output answer.json
+```
+
 ### Ask for evidence over a Nostr mailbox
 
 A node with no listener of its own can still be asked: its commitment names a Nostr
