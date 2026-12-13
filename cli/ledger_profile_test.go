@@ -718,20 +718,12 @@ func TestLedgerPostgresSelectOnly(t *testing.T) {
 
 // The plugins of the commands that were core commands working on files alone
 // (contract, discover, judge, calibration, map, settlement) are not stopped by
-// a ledger profile named with --profile; any other plugin, and a plugin of
-// another vendor that takes one of their names, still is.
+// a ledger profile named with --profile; any other plugin still is.
 func TestLedgerDoesNotStopTheOfflineCommandPlugins(t *testing.T) {
 	root := pluginRoot(t)
-	own := strings.ReplaceAll(firstPartyLauncher("judge"), `"vendor":"action-state-group"`, `"vendor":"`+ownVendor+`"`)
-	launcher := writeLauncher(t, root, "capsulectl-judge", own, 0o755)
+	writeLauncher(t, root, "capsulectl-judge", firstPartyLauncher("judge"), 0o755)
 	newLedger(t)
 	code, out, errOut := runCapsulectl(t, "judge", "pin", "--profile", "led")
 	assert.Equal(t, 0, code, "%s%s", out, errOut)
 	assert.Contains(t, out, "ran capsulectl-judge: pin")
-
-	require.NoError(t, os.Remove(launcher))
-	writeLauncher(t, root, "capsulectl-judge", firstPartyLauncher("judge"), 0o755) // vendor "action-state-group"
-	code, out, errOut = runCapsulectl(t, "judge", "pin", "--profile", "led")
-	assert.Equal(t, 2, code, "%s%s", out, errOut)
-	assert.Contains(t, out+errOut, "read-only ledger")
 }

@@ -381,15 +381,14 @@ func ledgerGet(ctx context.Context, t *Target, id string) (artifact.Record, erro
 // never read or wrote a profile's log (they check or fold the files they are
 // given), so a ledger profile named by --profile or the environment does not
 // stop them now that they run as plugins.
-// ownVendor is the vendor the plugins built from this repository report.
-const ownVendor = "Action State Group"
-
-// A plugin of another vendor that takes one of these names is still refused.
+// The match is by the name the plugin reports, as every plugin check here is: a
+// plugin on a trusted root already runs with the user's permissions, so this
+// guard stops a mistaken command, not a hostile plugin.
 var ledgerOfflinePlugins = map[string]bool{"contract": true, "discover": true, "judge": true, "calibration": true, "map": true, "settlement": true}
 
 // ledgerOfflinePlugin reports whether c is the placeholder of one of them.
 func ledgerOfflinePlugin(c *cobra.Command) bool {
-	return ledgerOfflinePlugins[c.Annotations[pluginAnnotation]] && c.Annotations[pluginVendorAnnotation] == ownVendor
+	return ledgerOfflinePlugins[c.Annotations[pluginAnnotation]]
 }
 
 // guardLedger refuses, on a ledger profile, every command that writes, every
