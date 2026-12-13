@@ -62,7 +62,7 @@ jobs:
       - name: The light pre-push check selects the right tests
         run: bash scripts/check-light-packages.sh
       - name: The contract case library's pins name the engine's files
-        # cli/testdata/contract/cases/SOURCE.json against the public
+        # contractplugin/testdata/contract/cases/SOURCE.json against the public
         # capsule-engine commit it names (capsule-cli#658).
         run: bash scripts/check-contract-source.sh
       - name: No shared module is behind or off the release set
@@ -75,7 +75,9 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Check the rendered skill files match spec.yaml
-        run: go run ./cmd/skillgen --check
+        run: |
+          go run ./cmd/skillgen --check
+          go run ./cmd/skillgen --check --spec skills/capsulectl-discover/spec.yaml --skill-md skills/capsulectl-discover/SKILL.md --agents-md skills/capsulectl-discover/AGENTS.md
       - name: Build CLI
         run: make build
 

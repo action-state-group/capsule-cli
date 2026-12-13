@@ -55,11 +55,11 @@ skill:
 
 # Verbatim: "call only the verbs listed in this file; validate a contract;
 # run `discover` against a scope file supplied by the operator; request
-# evidence; verify a bundle; open a result."
+# evidence; verify a bundle; open a result." The clauses naming `contract
+# validate` and `discover` left with those commands, which ship as plugins
+# (capsule-cli#837; PM ruling on capsule-cli#742): the rest is unchanged.
 may:
   - call only the verbs listed in this file
-  - validate a contract
-  - "run `discover` against a scope file supplied by the operator"
   - request evidence
   - verify a bundle
   - open a result
@@ -86,7 +86,6 @@ must_never:
 approval_points:
   - Stop and ask a human before the first witness registration from a new key.
   - Stop and ask a human before any publish operation.
-  - "Stop and ask a human before `discover` traverses a root not already authorized by the scope file."
   - Stop and ask a human whenever a command fails because of a licence, plugin, or authorization requirement.
 
 # Verbatim.
@@ -354,41 +353,6 @@ five_verbs_elsewhere: |-
 # into references/expert.md, and by name into the skill file, which the
 # first `may` item ("call only the verbs listed in this file") needs.
 expert_verbs:
-  - name: contract validate
-    args:
-      - "FILE --schema PATH_OR_URL"
-      - "FILE --schema PATH_OR_URL --json"
-    when: >-
-      Check a caller-supplied document against a JSON Schema before
-      accepting, forwarding or acting on it. `contract validate` uses no
-      built-in schema; --schema always names the caller's.
-    emits: (no capsule — this is the local validation the evidence policy names explicitly)
-    emission_mode: not-consequential
-
-  - name: contract diff
-    args:
-      - "A B"
-      - "A B --schema PATH_OR_URL --json"
-    when: >-
-      Before adopting a new version of an Evidence Contract, see whether the
-      change is breaking (evidence that satisfied A may not satisfy B, or a
-      claim against A no longer names a requirement of B) and why. Exit 1
-      means breaking; results evaluated against A must be re-evaluated.
-    emits: (no capsule — comparing two local files is a check, not a consequential action)
-    emission_mode: not-consequential
-
-  - name: discover
-    args:
-      - "--profile NAME --scope FILE --seal-output FILE"
-      - "--profile NAME --scope FILE --effects --seal-output FILE"
-      - "--profile NAME --scope FILE --format table|json --seal-output FILE"
-    when: >-
-      Build a read-only inventory of OTel/MCP/gateway/CI/repo config (or, with
-      --effects, an effect-boundary map) strictly within the roots an operator
-      named in --scope. Never invents a scope; refuses to run without one.
-    emits: discover-scan/v1 (plain) or discover-effects-scan/v1 (--effects)
-    emission_mode: self-sealing
-
   - name: plugin ls
     args: []
     when: >-

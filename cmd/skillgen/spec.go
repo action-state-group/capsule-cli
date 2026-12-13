@@ -21,6 +21,9 @@ import (
 type SkillMeta struct {
 	Name        string `yaml:"name" json:"name"`
 	Description string `yaml:"description" json:"description"`
+	// Plugin names the plugin (capsulectl-<name>) that ships the skill's verbs;
+	// set, the skill renders in the plugin shape.
+	Plugin string `yaml:"plugin,omitempty" json:"plugin,omitempty"`
 }
 
 // Verb is one entry in the skill's action surface. EmissionMode names which

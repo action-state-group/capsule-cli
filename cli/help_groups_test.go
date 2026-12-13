@@ -41,13 +41,13 @@ func helpSections(t *testing.T, out string) []helpSection {
 	return sections
 }
 
-var coreRootRecord = []string{"emit", "publish", "record", "result", "seal"}
-var coreRootVerify = []string{"settlement", "verify"}
+var coreRootRecord = []string{"emit", "publish", "record", "seal"}
+var coreRootVerify = []string{"verify"}
 var coreRootShow = []string{"disclose", "get", "permalink"}
 
 func coreRootExpert(extra ...string) []string {
-	names := []string{"bundle", "calibration", "cll", "commitment", "completion", "contract", "countersign",
-		"discover", "doctor", "help", "judge", "key", "mailbox", "map", "plugin", "profile", "store"}
+	names := []string{"bundle", "cll", "commitment", "completion", "countersign",
+		"doctor", "help", "key", "mailbox", "plugin", "profile", "store"}
 	names = append(names, extra...)
 	slices.Sort(names)
 	return names
@@ -151,7 +151,6 @@ func TestMixedVerbParentsGroupTheirOwnHelp(t *testing.T) {
 		"countersign": {{"Ask:", []string{"request"}}, {"Verify:", []string{"verify"}}},
 		"mailbox":     {{"Ask:", []string{"ask", "inbox", "poll", "reply"}}, {"Expert:", []string{"key"}}},
 		// A parent of one verb keeps cobra's plain list.
-		"result":  {{"Available Commands:", []string{"build"}}},
 		"profile": {{"Available Commands:", []string{"create", "list", "retire", "show", "update"}}},
 	}
 	for parent, want := range cases {

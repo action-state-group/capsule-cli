@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -55,4 +56,9 @@ func checkpointedStore(t *testing.T, key ed25519.PrivateKey, logID string) (mapA
 	_, err = runner.RunOnce(t.Context(), time.Now().UTC())
 	require.NoError(t, err)
 	return store, log, rec.CapsuleID
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

@@ -141,6 +141,12 @@ func delegateLog(c *cobra.Command, p Profile, args []string) (bool, error) {
 // runInLogOwner runs c's command line in the plugin that owns p, unless this
 // process has its backend, and reports whether it did.
 func runInLogOwner(c *cobra.Command, p Profile, args []string) (bool, error) {
+	return runInLogOwnerLine(c, p, func() []string { return CommandLine(c, args) })
+}
+
+// runInLogOwnerLine is runInLogOwner with the command line built by line, only
+// when the owner is to run it.
+func runInLogOwnerLine(c *cobra.Command, p Profile, line func() []string) (bool, error) {
 	if backendFor(p) != nil {
 		return false, nil
 	}
@@ -149,7 +155,7 @@ func runInLogOwner(c *cobra.Command, p Profile, args []string) (bool, error) {
 		// command in the owner again would start this process again.
 		return true, InputError(fmt.Sprintf("capsulectl-%s keeps the log of profile %s but registers no backend for it, so this command cannot run on it", runningPlugin, p.Name))
 	}
-	return true, ForwardToPlugin(c, p.LogOwner(), CommandLine(c, args))
+	return true, ForwardToPlugin(c, p.LogOwner(), line())
 }
 
 // runningPlugin is the name of the plugin this process is (NewPluginCommand),
@@ -429,4 +435,66 @@ func replaceCommands(root *cobra.Command, cmds []*cobra.Command) {
 // not a capsule-cli-result.
 func writePlainJSON(c *cobra.Command, v any) error {
 	return json.NewEncoder(c.OutOrStdout()).Encode(v)
+}
+
+// DescribePlugin sets what a plugin's root is described as in the command list
+// and at the head of its own --help, above the heading NewPluginCommand wrote.
+func DescribePlugin(root *cobra.Command, text string) {
+	root.Short = text
+	root.Long = text + "\n\n" + root.Long
+}
+
+// NewPluginCommandFor is the tree of a plugin that is one command: `capsulectl
+// <name> ARGS` runs cmd with ARGS at the launcher's root, since the host passes
+// everything after the plugin's name through. cmd's flags, arguments and
+// run function move onto the root.
+func NewPluginCommandFor(meta PluginMetadata, cmd *cobra.Command) *cobra.Command {
+	root := NewPluginCommand(meta)
+	root.Short = cmd.Short
+	// The root's own help is the command's: what it does, and its argument,
+	// which Cobra's usage line (the launcher's name) does not show.
+	root.Long = FirstNonEmpty(cmd.Long, cmd.Short)
+	if _, usage, ok := strings.Cut(cmd.Use, " "); ok {
+		root.Long = "Usage: capsulectl " + cmd.Name() + " " + usage + " [flags]\n\n" + root.Long
+	}
+	if cmd.Args != nil {
+		// The argument check names its command and usage from cmd.Use ("map
+		// CONTRACT"), not from the launcher root's "capsulectl-map".
+		check := cmd.Args
+		root.Args = func(_ *cobra.Command, args []string) error { return check(cmd, args) }
+	}
+	// The root takes cmd's positional arguments, so a subcommand name there
+	// would be taken for a command: a file called `profile` or `help`. It has
+	// no subcommands at all: the handshake is answered from RunE, for its one
+	// exact call, and the help flag is the way to ask for help.
+	var handshake *cobra.Command
+	for _, sub := range root.Commands() {
+		if sub.Name() == "cli-plugin-metadata" {
+			handshake = sub
+		}
+		root.RemoveCommand(sub)
+	}
+	// The host's call is `capsulectl-<name> cli-plugin-metadata`, no flags: with a
+	// flag the argument is the command's own (a file of that name).
+	isHandshake := func(c *cobra.Command, args []string) bool {
+		return handshake != nil && len(args) == 1 && args[0] == "cli-plugin-metadata" && c.Flags().NFlag() == 0
+	}
+	if check := root.Args; check != nil {
+		root.Args = func(c *cobra.Command, args []string) error {
+			if isHandshake(c, args) {
+				return nil
+			}
+			return check(c, args)
+		}
+	}
+	run := cmd.RunE
+	root.RunE = func(c *cobra.Command, args []string) error {
+		if isHandshake(c, args) {
+			return handshake.RunE(c, nil)
+		}
+		return run(c, args)
+	}
+	root.Flags().AddFlagSet(cmd.Flags())
+	root.CompletionOptions.DisableDefaultCmd = true
+	return root
 }

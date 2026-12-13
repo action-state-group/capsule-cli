@@ -9,7 +9,7 @@ import (
 // generator renders is the thin, tool-calling shape (see skills/SKILL-SPEC.md),
 // so the boundary statement is identical for all of them and does not belong
 // in the per-skill spec.
-const boundaryPreamble = "This skill may call verbs, validate a contract, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below."
+const boundaryPreamble = "This skill may call verbs, request evidence, verify a bundle, or open a result — nothing else. It never reasons about business meaning, and never invents a workflow beyond the verb surface below."
 
 func escapeCell(s string) string {
 	s = strings.ReplaceAll(s, "\\", "\\\\")
@@ -144,10 +144,15 @@ func fiveVerbsSection(spec Spec) string {
 		b.WriteString("\n" + spec.FiveVerbsElsewhere + "\n")
 	}
 	if len(spec.ExpertVerbs) > 0 {
-		fmt.Fprintf(&b, "\n**Expert verbs.** %s are verbs of this file too, but are\n"+
-			"not taught here: read [references/expert.md](references/expert.md), which\n"+
-			"keeps each one's instructions, before you call one. The guardrails above bind\n"+
-			"them as they bind the four.\n", verbNames(spec.ExpertVerbs))
+		is, be, them := "are verbs", "are", "them as they bind the four"
+		its, one := "each one's instructions", "one"
+		if len(spec.ExpertVerbs) == 1 {
+			is, be, them = "is a verb", "is", "it as they bind the four"
+			its, one = "its instructions", "it"
+		}
+		fmt.Fprintf(&b, "\n**Expert verbs.** %s %s of this file too, but %s not taught here: read\n"+
+			"[references/expert.md](references/expert.md), which keeps %s, before you call %s.\n"+
+			"The guardrails above bind %s.\n", verbNames(spec.ExpertVerbs), is, be, its, one, them)
 	}
 	return b.String()
 }
@@ -223,6 +228,9 @@ func referenceSection(spec Spec) string {
 
 // body is the part SKILL.md and AGENTS.md share after their wrappers.
 func body(spec Spec) string {
+	if spec.Skill.Plugin != "" {
+		return pluginBody(spec)
+	}
 	var b strings.Builder
 	b.WriteString(boundaryPreamble)
 	b.WriteString("\n\n## Guardrails\n\n")
@@ -280,4 +288,21 @@ func renderSkillMD(spec Spec) string {
 // spec edit changes both files together.
 func renderAgentsMD(spec Spec) string {
 	return fmt.Sprintf("# %s agent skill\n\n%s\n\n", spec.Skill.Name, spec.Skill.Description) + body(spec)
+}
+
+// pluginBody is the shape of a plugin's skill: it names the plugin that ships
+// its verbs, carries its guardrails, tables its verbs and points at the base
+// skill for everything else. It teaches none of the base skill's four verbs.
+func pluginBody(spec Spec) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "This skill covers the commands of the `%s` plugin, not of the base `capsulectl`. The plugin is installed by the operator, never by you: when `capsulectl plugin ls` does not list it, or a command here is unknown, stop and show the user the command to run (`capsulectl plugin install ./%s`). The base skill, [capsulectl](../capsulectl/SKILL.md), says how to record, ask, verify and show; its guardrails bind this skill too, except that its list of the verbs it may call does not cover this skill's: the commands in the table below, and the may line, are this skill's own.", spec.Skill.Plugin, spec.Skill.Plugin)
+	b.WriteString("\n\n## Guardrails\n\n")
+	b.WriteString(guardrailsSection(spec))
+	b.WriteString("\n## Commands\n\n")
+	b.WriteString(fiveVerbTable(spec.Verbs))
+	b.WriteString("\n## Capsule emission\n\n")
+	b.WriteString(modeBullets(spec.Verbs))
+	b.WriteString("\n## Reference\n\n")
+	b.WriteString("- [skills/SKILL-SPEC.md](https://github.com/action-state-group/capsule-cli/blob/main/skills/SKILL-SPEC.md) — the spec format this skill's `spec.yaml` is written against, and the regeneration contract that keeps this file and `AGENTS.md` byte-identical to what it renders.\n")
+	return b.String()
 }

@@ -13,24 +13,31 @@ COMMIT="${2:?full commit sha}"
 OUT="${3:?output directory}"
 PKG=github.com/action-state-group/capsule-cli/cli
 TARGETS=(linux/amd64 linux/arm64 darwin/arm64)
+PLUGINS=(presentation judge calibration contract discover map result settlement)
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+built=()  # the files this run writes: SHA256SUMS lists only these
 ldflags="-s -w -buildid= -X $PKG.CLIVersion=$VERSION -X $PKG.CLICommit=$COMMIT"
 for target in "${TARGETS[@]}"; do
   os=${target%/*} arch=${target#*/}
   GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags "$ldflags" -o "$OUT/capsulectl-$VERSION-$os-$arch" ./cmd/capsulectl
-  # The page renderer is the presentation plugin (cmd/capsulectl-presentation),
-  # built from the same commit and ldflags so its core_version matches.
-  GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-    -ldflags "$ldflags" -o "$OUT/capsulectl-presentation-$VERSION-$os-$arch" ./cmd/capsulectl-presentation
+  built+=("capsulectl-$VERSION-$os-$arch")
+  # The page renderer and the commands outside the base verbs are plugins
+  # (cmd/capsulectl-<name>), built from the same commit and ldflags so each
+  # core_version matches.
+  for plugin in "${PLUGINS[@]}"; do
+    GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+      -ldflags "$ldflags" -o "$OUT/capsulectl-$plugin-$VERSION-$os-$arch" ./cmd/capsulectl-"$plugin"
+    built+=("capsulectl-$plugin-$VERSION-$os-$arch")
+  done
 done
 
 cd "$OUT"
 if command -v sha256sum >/dev/null; then
-  sha256sum capsulectl-"$VERSION"-* capsulectl-presentation-"$VERSION"-* > SHA256SUMS
+  sha256sum "${built[@]}" > SHA256SUMS
 else
-  shasum -a 256 capsulectl-"$VERSION"-* capsulectl-presentation-"$VERSION"-* > SHA256SUMS
+  shasum -a 256 "${built[@]}" > SHA256SUMS
 fi
 cat SHA256SUMS

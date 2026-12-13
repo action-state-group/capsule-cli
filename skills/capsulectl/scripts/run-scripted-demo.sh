@@ -5,7 +5,7 @@ set -euo pipefail
 # ../spec.yaml against a throwaway sqlite profile in a temp directory,
 # proving its evidence policy, not just that capsules exist:
 #
-#   - the CONSEQUENTIAL actions (discover, publish, cll append, record
+#   - the CONSEQUENTIAL actions (discover, a plugin command; publish, cll append, record
 #     action, disclose) each map to a capsule (sealed or persisted);
 #   - the NOT-CONSEQUENTIAL actions (verify, contract validate, contract
 #     diff, plugin ls, cll list, get, bundle) run and produce no capsule at all --
@@ -28,13 +28,19 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 export XDG_CONFIG_HOME="$work/config"
-export CAPSULECTL_PLUGIN_ROOTS="$work/empty-plugin-root"
+export CAPSULECTL_PLUGIN_ROOTS="$work/plugin-root"
 mkdir -p "$XDG_CONFIG_HOME" "$CAPSULECTL_PLUGIN_ROOTS"
+chmod 755 "$CAPSULECTL_PLUGIN_ROOTS"
 
 start_epoch=$(date +%s)
 
 bin="$work/capsulectl"
 (cd "$repo_root" && go build -o "$bin" ./cmd/capsulectl)
+# `discover` and `contract` are plugins, not base verbs: build the two this
+# script runs from this checkout onto its own plugin root.
+for plugin in discover contract; do
+  (cd "$repo_root" && go build -o "$CAPSULECTL_PLUGIN_ROOTS/capsulectl-$plugin" "./cmd/capsulectl-$plugin")
+done
 
 profile=demo
 seed="$work/signing.hex"

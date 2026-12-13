@@ -163,8 +163,8 @@ type Profile struct {
 	// document) a deal check evaluates to decide which of the agent's own
 	// picks pause, pinned by its digest (SHA-256 of its JCS bytes): a check
 	// refuses a predicate that no longer matches. None configured: every
-	// pick pauses. Setting it is the user's (deal init or profile update
-	// --materiality): it is policy, never the agent's to change.
+	// pick pauses. Setting it is the user's (through the deal plugin): it is
+	// policy, never the agent's to change.
 	Materiality struct {
 		Predicate string `yaml:"predicate,omitempty" mapstructure:"predicate"`
 		Digest    string `yaml:"digest,omitempty" mapstructure:"digest"`
@@ -247,9 +247,9 @@ func (r ProfileRulesRole) PinnedDigests() []string {
 	return nil
 }
 
-// withDigests stores a set the way the flat pin does: one digest alone in
+// WithDigests stores a set the way the flat pin does: one digest alone in
 // DefinitionDigest, two or more in DefinitionDigests.
-func (r ProfileRulesRole) withDigests(digests []string) ProfileRulesRole {
+func (r ProfileRulesRole) WithDigests(digests []string) ProfileRulesRole {
 	if len(digests) == 1 {
 		r.DefinitionDigest = digests[0]
 	} else {
@@ -690,9 +690,8 @@ func profileCommands() *cobra.Command {
 		f.StringSlice("trusted-key", nil, "Trusted producer public key hex (repeatable)")
 		f.StringSlice("trusted-cose-key", nil, "Trusted producer COSE_Key hex, ML-DSA only (repeatable)")
 		f.StringSlice("checkpoint-trusted-key", nil, "Trusted checkpoint signer public key hex (repeatable)")
-		f.String("materiality", "", "A deal profile's materiality predicate (a materiality-predicate/v0 JSON file, or builtin:neutral), pinned by its digest; empty to remove it (every agent pick then pauses). Policy: the user's to set, never the agent's")
 		f.String("wording", "", "The wording pack this profile speaks with: an aac.wording-pack/v0 JSON file, pinned by its SHA-256; a pack that lacks a key of the core's built-in pack or of the plugin's is pinned with a notice and the whole built-in pack is used until the pack is updated; empty to go back to the built-in neutral pack")
-		f.String("rules-checker", "", "A deal profile's external rules checker: a JSON file {\"command\": [\"/absolute/path\", \"arg\", ...], \"timeout\": \"10s\", \"definition_digest\": \"...\", \"kind\": \"deal\"} (or \"definition_digests\": [\"...\", ...], a set of rulesets any of which it may report; \"roles\": {\"buyer\": {\"pack\": \"...\", \"definition_digest\": \"...\"}, \"seller\": {...}} pins a pack per deal role, the flat digests staying the default for a role not listed; restate every role, since the file replaces the whole pin), \"kind\" states the pack's kind (admission, live, after_the_fact, deal or conduct; only a deal pack's id and digest are shared with a counterparty), its executable under a trusted plugin root and pinned by its SHA-256; empty to remove it. Add \"protocol\": \"check-plugin/v0\" to pin a check plugin instead (docs/CHECK-PLUGIN.md; run by `record action`; optional \"approver_keys\": [hex Ed25519 keys whose signed answer may resume an ask_human check] and \"send_payload\": true to send the payload, not only its digest, to the plugin; it takes no kind, digests or roles). Policy: the user's to set, never the agent's")
+		f.String("rules-checker", "", "A check plugin run behind `record action`: a JSON file {\"protocol\": \"check-plugin/v0\", \"command\": [\"/absolute/path\", \"arg\", ...], \"timeout\": \"10s\", \"approver_keys\": [hex Ed25519 keys whose signed answer may resume an ask_human check], \"send_payload\": true to send the payload, not only its digest, to the plugin}, its executable under a trusted plugin root and pinned by its SHA-256 (docs/CHECK-PLUGIN.md); empty to remove it. A deal rules checker (no protocol) is pinned by the deal plugin. Policy: the user's to set, never the agent's")
 		secrets := map[string]string{"mysql-password": "credentials.password", "signing-key": "signing", "checkpoint-signing-key": "checkpoint.signing", "checkpoint-token": "checkpoint.token", "token": "credentials.token"}
 		for flag := range secrets {
 			f.String(flag, "", "Literal secret; prefer file/env reference")
@@ -855,12 +854,6 @@ func profileCommands() *cobra.Command {
 						return e
 					}
 					p.Countersign.Directory = abs
-				}
-			}
-			if c.Flags().Changed("materiality") {
-				path, _ := c.Flags().GetString("materiality")
-				if e := PinMateriality(&p, path); e != nil {
-					return e
 				}
 			}
 			if c.Flags().Changed("rules-checker") {

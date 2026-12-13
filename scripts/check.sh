@@ -71,6 +71,7 @@ step vet
 go vet ./...
 step rendered skill files match spec.yaml
 go run ./cmd/skillgen --check
+go run ./cmd/skillgen --check --spec skills/capsulectl-discover/spec.yaml --skill-md skills/capsulectl-discover/SKILL.md --agents-md skills/capsulectl-discover/AGENTS.md
 step build
 make build
 

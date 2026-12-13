@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-contract-source.sh -- cli/testdata/contract/cases/SOURCE.json names the
+# check-contract-source.sh -- contractplugin/testdata/contract/cases/SOURCE.json names the
 # capsule-engine commit the Evidence Contract case library and the embedded
 # contract schema were copied from, with the digests of its SHA256SUMS and its
 # schema. TestContractCaseLibraryMatchesPinnedSource and
@@ -16,7 +16,7 @@ if (($# > 0)); then
   exit 2
 fi
 
-source_json=cli/testdata/contract/cases/SOURCE.json
+source_json=contractplugin/testdata/contract/cases/SOURCE.json
 field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$source_json" "$1"; }
 repo=$(field repo)
 commit=$(field commit)

@@ -102,3 +102,38 @@ func TestCheckMovedPathsFailMode(t *testing.T) {
 	assert.Equal(t, 2, exit.ExitCode(), string(out))
 	assert.Contains(t, string(out), "git grep failed")
 }
+
+// The base package's dependency check: package cli names no capsule-viewer
+// package and no other capsule-cli package (the plugins and the deal pieces
+// build on cli, never the reverse), and a clean list passes.
+func TestCheckNeutralDepsFlagsNonBaseDependenciesOfTheBasePackage(t *testing.T) {
+	const prefix = "github.com/action-state-group/"
+	for name, tc := range map[string]struct {
+		deps string
+		fail string
+	}{
+		"clean":       {deps: prefix + "capsule-cli/cli\n" + prefix + "agent-action-capsule/go/canonical\n"},
+		"viewer":      {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-viewer/go/emitter\n", fail: "depends on capsule-viewer"},
+		"dealcheck":   {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli/dealcheck\n", fail: "non-base package " + prefix + "capsule-cli/dealcheck"},
+		"module root": {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli\n", fail: "non-base package " + prefix + "capsule-cli"},
+		"settlement":  {deps: prefix + "capsule-cli/cli\n" + prefix + "capsule-cli/settlement\n", fail: "non-base package " + prefix + "capsule-cli/settlement"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := scriptRepo(t, "check-neutral-deps.sh", map[string]string{"go.mod": "module example\n"})
+			bin := t.TempDir()
+			deps := filepath.Join(bin, "deps.txt")
+			require.NoError(t, os.WriteFile(deps, []byte(tc.deps), 0o644))
+			stub := "#!/bin/sh\ncase \"$*\" in\n*-test*) echo " + prefix + "capsule-cli ;;\n*) cat " + deps + " ;;\nesac\n"
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "go"), []byte(stub), 0o755))
+			cmd := exec.Command("bash", filepath.Join(dir, "scripts", "check-neutral-deps.sh"))
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if tc.fail == "" {
+				require.NoError(t, err, string(out))
+				return
+			}
+			require.Error(t, err, string(out))
+			assert.Contains(t, string(out), tc.fail)
+		})
+	}
+}

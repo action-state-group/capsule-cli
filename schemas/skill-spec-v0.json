@@ -22,6 +22,11 @@
           "type": "string",
           "minLength": 1,
           "description": "One-line summary of what the skill does and when to use it; becomes the rendered SKILL.md frontmatter `description`."
+        },
+        "plugin": {
+          "type": "string",
+          "pattern": "^capsulectl-[a-z][a-z0-9-]*$",
+          "description": "Set only on a plugin's skill: the plugin that ships its verbs, as `capsulectl-<name>`. The skill then renders in the plugin shape (guardrails, the verb table, the install line), without the base skill's four-verb teaching."
         }
       }
     },

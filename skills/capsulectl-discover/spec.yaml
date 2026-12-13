@@ -1,0 +1,50 @@
+# Semantic spec for the capsulectl-discover skill, validated against
+# ../../schemas/skill-spec-v0.json and rendered (never hand-edited) into
+# SKILL.md and AGENTS.md by `go run ./cmd/skillgen --spec
+# skills/capsulectl-discover/spec.yaml ...`. It is the skill of the plugin
+# that ships `discover` (capsule-cli#837): the two human-ruled `discover`
+# guardrails moved here word for word from the base skill, as the PM ruled on
+# capsule-cli#742
+# (https://github.com/action-state-group/capsule-cli/pull/742#issuecomment-7494394770).
+# `skill.plugin` makes the renderer emit the plugin shape. The `must_never`
+# lines and the evidence policy are the base skill's, unchanged, because they
+# bound `discover` too.
+spec_version: skill-spec/v0
+skill:
+  name: capsulectl-discover
+  description: >-
+    Run the capsulectl discover plugin: a read-only inventory of config
+    inside the roots an operator named in a scope file, never to widen that
+    scope.
+  plugin: capsulectl-discover
+
+may:
+  - "run `discover` against a scope file supplied by the operator"
+
+must_never:
+  - create or modify a scope file, Evidence Contract, or licence
+  - transmit data off-machine without first showing exactly what will be transmitted
+
+approval_points:
+  - "Stop and ask a human before `discover` traverses a root not already authorized by the scope file."
+
+# Verbatim.
+evidence_policy: >-
+  Every consequential action taken by this skill must produce an evidence
+  record. If evidence generation fails, report `evidence unavailable`, stop
+  before the next consequential action, and do not infer that the
+  underlying action failed to occur.
+
+verbs:
+  - name: discover
+    five_verb: record
+    args:
+      - "--profile NAME --scope FILE --seal-output FILE"
+      - "--profile NAME --scope FILE --effects --seal-output FILE"
+      - "--profile NAME --scope FILE --format table|json --seal-output FILE"
+    when: >-
+      Build a read-only inventory of OTel/MCP/gateway/CI/repo config (or, with
+      --effects, an effect-boundary map) strictly within the roots an operator
+      named in --scope. Never invents a scope; refuses to run without one.
+    emits: discover-scan/v1 (plain) or discover-effects-scan/v1 (--effects)
+    emission_mode: self-sealing

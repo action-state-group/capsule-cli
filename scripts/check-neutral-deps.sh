@@ -34,14 +34,22 @@ if grep -n evidencebook go.mod; then
   echo "::error::the core go.mod requires evidencebook"
   bad=1
 fi
-# The base verbs' package carries no page runtime: capsule-viewer is the
-# presentation plugin's (capsule-cli#719), though the module still requires it.
+# The base verbs' package (record, ask, verify, show and the plugin host)
+# carries no non-base code and no page runtime: capsule-viewer is the
+# presentation plugin's (capsule-cli#719), and every other capsule-cli package
+# (the plugins' judge, contractplugin, resultplugin, settlementplugin,
+# presentationplugin, settlement and the deal pieces in dealcheck) builds on
+# cli, never the other way round (capsule-cli#837, #838).
 if ! cli_deps=$(go list -deps ./cli); then
   echo "::error::go list failed; the cli package's dependencies could not be read"
   exit 1
 fi
 if printf '%s\n' "$cli_deps" | grep -q '^github.com/action-state-group/capsule-viewer/'; then
   echo "::error::package cli depends on capsule-viewer: the page renderer belongs in presentationplugin"
+  bad=1
+fi
+if printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | grep -q .; then
+  printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | sed 's/^/::error::package cli depends on non-base package /'
   bad=1
 fi
 exit "$bad"

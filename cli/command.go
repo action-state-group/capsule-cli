@@ -282,6 +282,11 @@ func Hint(class error, message string) error { return &hintError{class: class, m
 // ..."). The root itself keeps its name.
 func refusedCommand(c *cobra.Command) string {
 	if !c.HasParent() {
+		// A single-command plugin's root is its command: `discover`, not
+		// `capsulectl discover`, after the program's own "capsulectl:".
+		if runningPlugin != "" {
+			return strings.TrimPrefix(c.CommandPath(), "capsulectl ")
+		}
 		return c.CommandPath()
 	}
 	// A plugin's root is named by its display name in the path ("capsulectl
@@ -365,7 +370,7 @@ func SafeError(err error) string {
 		return ""
 	}
 	var fileErr *InputFileError
-	var schemaErr *schemaLoadError
+	var summary *summaryError
 	var hintErr *hintError
 	switch {
 	case errors.As(err, &hintErr):
@@ -381,9 +386,10 @@ func SafeError(err error) string {
 		// nothing sensitive and distinguishes a missing input file from a
 		// profile/configuration problem.
 		return fileErr.Error()
-	case errors.As(err, &schemaErr):
-		// --schema is likewise caller-typed, not a profile secret.
-		return schemaErr.Error()
+	case errors.As(err, &summary):
+		// A plugin's own outcome, already reported in full; only its
+		// one-line summary is left to print.
+		return summary.Error()
 	case errors.Is(err, artifact.ErrUntrustedSigner):
 		return "producer is not authorized by the profile trusted_keys"
 	case errors.Is(err, ErrInput):
@@ -414,15 +420,8 @@ func SafeError(err error) string {
 		return ErrPaused.Error()
 	case errors.Is(err, ErrRefused):
 		return ErrRefused.Error()
-	case errors.Is(err, ErrBreaking):
-		// Like ErrSchemaInvalid: `contract diff` already printed the changes.
-		return ErrBreaking.Error()
 	case errors.Is(err, ErrNoAnswer):
 		return ErrNoAnswer.Error()
-	case errors.Is(err, ErrSchemaInvalid):
-		// The detailed per-issue report was already printed by `contract
-		// validate` itself; this is only the trailing summary line.
-		return ErrSchemaInvalid.Error()
 	default:
 		return "operation failed; check input, selected profile, permissions and service availability (sensitive details suppressed)"
 	}
@@ -507,11 +506,6 @@ func buildTree(discover bool, extra []*cobra.Command) (*cobra.Command, []string)
 	root.AddCommand(mailboxCommands())
 	root.AddCommand(bundleCommands()...)
 	root.AddCommand(countersignCommands())
-	root.AddCommand(contractCommands())
-	root.AddCommand(judgeCommands())
-	root.AddCommand(calibrationCommands())
-	root.AddCommand(resultCommand())
-	root.AddCommand(settlementCommands())
 	store := &cobra.Command{Use: "store", Short: "Initialize the profile's artifact and CLL store"}
 	init := &cobra.Command{Use: "init", Short: "Create the store's artifact tables and CLL log; writes nothing to the profile", Args: NoArgs, RunE: func(c *cobra.Command, _ []string) (err error) {
 		p, e := Selected(c)
@@ -850,8 +844,6 @@ func buildTree(discover bool, extra []*cobra.Command) (*cobra.Command, []string)
 	appendCmd.Flags().String("capsule", "", "Verified artifact.Record file; persisted first only when artifact storage is configured")
 	logs.AddCommand(appendCmd)
 	addCheckpointCommands(logs)
-	root.AddCommand(discoverCommand())
-	root.AddCommand(mapCommand())
 	root.AddCommand(NarrateByOutcome(doctorCommand(), doctorNarration))
 	root.AddCommand(pluginGroup())
 	if discover && !isPluginManagement(root, os.Args[1:]) {
@@ -904,3 +896,17 @@ func buildTree(discover bool, extra []*cobra.Command) (*cobra.Command, []string)
 func ownedStoreMissHint(p Profile, id string) string {
 	return "the artifact store holds no capsule " + id + "; this profile's store is kept by the " + p.LogOwner() + " plugin, whose own commands read its records (see `capsulectl " + p.LogOwner() + " --help`)"
 }
+
+// RefusedCommand names c in a refusal, for a plugin's argument checks.
+func RefusedCommand(c *cobra.Command) string { return refusedCommand(c) }
+
+// summaryError is an outcome a plugin has already reported in full (a
+// breaking `contract diff`, an invalid `contract validate`): SafeError prints
+// its text as written and the exit code is the wrapped error's.
+type summaryError struct{ err error }
+
+func (e *summaryError) Error() string { return e.err.Error() }
+func (e *summaryError) Unwrap() error { return e.err }
+
+// Summary marks err as such an outcome.
+func Summary(err error) error { return &summaryError{err: err} }
