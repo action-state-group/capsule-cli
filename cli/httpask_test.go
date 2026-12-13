@@ -991,10 +991,11 @@ func TestHTTPSignedTargetUsesTheASCIIHostNetHTTPWrites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://xn--bcher-kva.example:8443/x?q=1", targetURI(u))
 	for in, want := range map[string]string{
-		"https://plain.example/x":    "https://plain.example/x",
-		"https://Seller.Example./x":  "https://Seller.Example./x", // an ASCII name keeps its case, as net/http writes it
-		"https://www.GÖPHER.com:9/x": "https://www.xn--GPHER-1oa.com:9/x",
-		"https://[::1]:8443":         "https://[::1]:8443/",
+		"https://plain.example/x":            "https://plain.example/x",
+		"https://Seller.Example./x":          "https://Seller.Example./x", // an ASCII name keeps its case, as net/http writes it
+		"https://www.GÖPHER.com:9/x":         "https://www.xn--GPHER-1oa.com:9/x",
+		"http://[fe80::1%25en0]:8080/status": "http://[fe80::1]:8080/status", // the zone is dropped, as on the wire
+		"https://[::1]:8443":                 "https://[::1]:8443/",
 	} {
 		u, err := url.Parse(in)
 		require.NoError(t, err, in)

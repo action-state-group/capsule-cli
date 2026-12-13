@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
@@ -81,6 +83,15 @@ func requireNonce(request []byte) error {
 func targetURI(u *url.URL) string {
 	t := *u
 	t.Fragment, t.RawFragment, t.User = "", "", nil
+	// net/http drops an IPv6 zone from the Host it writes (the zone only
+	// picks the interface to dial), so it is not part of the signed target.
+	if h := t.Hostname(); strings.Contains(h, "%") {
+		bare := h[:strings.IndexByte(h, '%')]
+		t.Host = "[" + bare + "]"
+		if port := u.Port(); port != "" {
+			t.Host = net.JoinHostPort(bare, port)
+		}
+	}
 	// The Host net/http writes: its own conversion (an all-ASCII name is kept
 	// as typed, case included; only a non-ASCII one is made Punycode).
 	if h, err := httpguts.PunycodeHostPort(t.Host); err == nil {
