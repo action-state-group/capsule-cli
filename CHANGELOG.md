@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.1.14
+
+- **Added:** a plugin can declare a checker for the card of a served `standard_history/1`, `/3`, `/4` or `/5` answer (`history_checkers` in the `cli-plugin/v1` handshake, invoked as `history-check <token>`), and `verify --history` takes the card's decision from it. A checker loads only from the built-in plugin roots. A card whose checker answers not_checked, fails, hangs, answers invalidly or oversize, or lost its trust, whose token two launchers declare, or whose declaration the core cannot read, is not accepted, with nothing failed (exit 3). A token no plugin declares is still checked by the built-in check, so output does not change. See docs/PLUGINS.md, History checkers. (#833)
+
+### Fixed
+
+- `record action` and `record answer` refuse a profile with no operator before any check plugin runs, any command starts or any approval is read, naming `--operator` and the profile's operator, instead of failing at sealing with a message about `--request` ([#835](https://github.com/action-state-group/capsule-cli/issues/835)).
+- An unknown command of an installed plugin (one built with this release's `cli` package) says the command is unknown and lists the plugin's commands, instead of telling the user to install the plugin ([#824](https://github.com/action-state-group/capsule-cli/issues/824)).
+
 ## v0.1.13
 
 - **Fixed:** building two command trees at once (`NewCommandWith`) no longer races on the
