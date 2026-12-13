@@ -178,7 +178,7 @@ func pluginVerbsHint(root *cobra.Command) string {
 	if len(verbs) == 0 {
 		return "; " + root.DisplayName() + " has no commands"
 	}
-	return "; " + root.DisplayName() + " has: " + strings.Join(verbs, ", ")
+	return "; " + root.DisplayName() + " commands: " + strings.Join(verbs, ", ")
 }
 
 // flagError names the flag a command line got wrong, never its value.

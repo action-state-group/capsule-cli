@@ -745,7 +745,7 @@ func TestRecordActionWithoutAnOperatorIsRefusedBeforeAnythingRuns(t *testing.T) 
 			_, err = rig.act(t)
 			require.ErrorIs(t, err, ErrInput)
 			assert.Contains(t, SafeError(err), "--operator")
-			assert.Contains(t, SafeError(err), "profile agent --operator NAME")
+			assert.Contains(t, SafeError(err), `profile "agent" with capsulectl profile update --profile agent --operator NAME`)
 			assert.NotContains(t, SafeError(err), "--request")
 			assert.Equal(t, 0, rig.ran(t), "COMMAND did not start")
 			_, statErr := os.Stat(stdin)
@@ -770,6 +770,13 @@ func TestRecordActionWithoutAnOperatorAndNoPinIsRefusedBeforeTheCommand(t *testi
 	require.ErrorIs(t, err, ErrInput)
 	assert.Contains(t, SafeError(err), "--operator")
 	assert.Equal(t, 0, rig.ran(t), "COMMAND did not start")
+
+	// The command line the message suggests runs, and then the action does.
+	_, err = invoke(t, "", "profile", "update", "--profile", "agent", "--operator", "ops@example.com")
+	require.NoError(t, err)
+	_, err = rig.act(t)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rig.ran(t))
 }
 
 func TestRecordActionApprovalWithoutAnOperatorIsRefusedBeforeItIsSpent(t *testing.T) {

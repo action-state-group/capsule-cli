@@ -1423,8 +1423,8 @@ func TestAnUnknownVerbOfAnInstalledPluginListsItsVerbs(t *testing.T) {
 	assert.Equal(t, 2, ExitCode(err))
 	msg := SafeError(err)
 	assert.Contains(t, msg, `unknown command "open-ledger"`)
-	assert.Contains(t, msg, "capsulectl ledger has: ")
-	assert.Contains(t, msg, "capsulectl ledger has: history, open, request;")
+	assert.Contains(t, msg, "capsulectl ledger commands: ")
+	assert.Contains(t, msg, "capsulectl ledger commands: history, open, request;")
 	assert.NotContains(t, msg, "plugin install")
 	assert.NotContains(t, msg, "audit", "a hidden verb is not listed")
 	assert.Contains(t, msg, "run `capsulectl ledger --help`")
@@ -1436,7 +1436,7 @@ func TestAnUnknownVerbOfAnInstalledPluginListsItsVerbs(t *testing.T) {
 	require.Error(t, e)
 	msg = SafeError(unknownCommandError(root, "capsulectl-ledger", e))
 	assert.NotContains(t, msg, "OPEN")
-	assert.Contains(t, msg, "capsulectl ledger has: history, open")
+	assert.Contains(t, msg, "capsulectl ledger commands: history, open")
 	assert.NotContains(t, msg, "plugin install")
 }
 
@@ -1448,7 +1448,7 @@ func TestAnUnknownVerbThroughTheRealLauncherListsTheVerbs(t *testing.T) {
 		out, err := invoke(t, "", "presentation", word)
 		require.Error(t, err, out)
 		assert.Equal(t, 2, ExitCode(err), out)
-		assert.Contains(t, out, "capsulectl presentation has: build, list;")
+		assert.Contains(t, out, "capsulectl presentation commands: build, list;")
 		assert.NotContains(t, out, "plugin install")
 	}
 }
