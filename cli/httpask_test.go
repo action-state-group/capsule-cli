@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -843,7 +844,7 @@ func TestHTTPPollWaitKeepsTheExistingClassificationOnEveryRead(t *testing.T) {
 		assert.Len(t, r.readTimes(), 2, "no GET after the 401")
 		notes := strings.Join(rep.Notes, " ")
 		assert.Contains(t, notes, "final read is still due")
-		assert.Contains(t, notes, "--signing-key")
+		assert.Contains(t, notes, "--signing-key-file")
 	})
 	t.Run("a 404 on the post-window read is the final read's outcome, not still due", func(t *testing.T) {
 		clock := fakePollClock(t, pollWindowStart)
@@ -879,7 +880,7 @@ func TestHTTPPollWaitSignsEveryRead(t *testing.T) {
 		_, _ = w.Write(answer)
 	}))
 	t.Cleanup(srv.Close)
-	rep, err := f.run(t, "poll", "--location", srv.URL+"/s", "--wait", "--signing-key", seedPath)
+	rep, err := f.run(t, "poll", "--location", srv.URL+"/s", "--wait", "--signing-key-file", seedPath)
 	require.NoError(t, err)
 	assert.Equal(t, httpAnswered, rep.Status)
 	assert.Equal(t, []string{"true", "true", "true"}, verdicts)
@@ -965,7 +966,7 @@ func TestHTTPSigningKeyFlagGivenEmptyIsRefusedNotSentUnsigned(t *testing.T) {
 	f := newHTTPAskFixture(t)
 	r := newSignedResponder(t, "", nil, false)
 	for _, verb := range []string{"ask", "poll"} {
-		args := []string{verb, "--signing-key", ""}
+		args := []string{verb, "--signing-key-file", ""}
 		if verb == "ask" {
 			args = append(args, "--origin", r.URL)
 		} else {
@@ -973,7 +974,7 @@ func TestHTTPSigningKeyFlagGivenEmptyIsRefusedNotSentUnsigned(t *testing.T) {
 		}
 		_, err := f.run(t, args[0], args[1:]...)
 		require.Error(t, err, verb)
-		assert.Contains(t, err.Error(), "--signing-key is empty", verb)
+		assert.Contains(t, err.Error(), "--signing-key-file is empty", verb)
 	}
 	assert.Empty(t, r.log(), "nothing was sent")
 }
@@ -1028,4 +1029,48 @@ func TestHTTPPollWaitFinalReadThatGotAStatusBeforeTheInterruptIsNotStillDue(t *t
 	require.NoError(t, pollWait(ctx, rep, "http://status.invalid/s", evidencerequest.MediaTypeJSON, f.output, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), time.Time{}, 8, nil))
 	assert.Equal(t, 404, rep.HTTPStatus)
 	assert.NotContains(t, strings.Join(rep.Notes, " "), "still due", "the final read got its answer")
+}
+
+func TestHTTPPollWaitRetriesADroppedConnectionBeforeTheWindowCloses(t *testing.T) {
+	clock := fakePollClock(t, pollWindowStart)
+	f := newHTTPAskFixture(t)
+	answer := answerFor(t, f.key, f.octets)
+	drop := func(w http.ResponseWriter) { // close the connection with no response
+		hj, _, _ := w.(http.Hijacker).Hijack()
+		_ = hj.Close()
+	}
+	r := newStatusResponder(t, clock, drop, drop, answer200(answer))
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+	require.NoError(t, err)
+	assert.Equal(t, httpAnswered, rep.Status)
+	assert.Len(t, r.readTimes(), 3, "two dropped connections were retried, and count toward the cap")
+}
+
+func TestHTTPPollWaitDroppedConnectionOnTheFinalReadEndsTheRun(t *testing.T) {
+	clock := fakePollClock(t, time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)) // the window has closed
+	f := newHTTPAskFixture(t)
+	drop := func(w http.ResponseWriter) { hj, _, _ := w.(http.Hijacker).Hijack(); _ = hj.Close() }
+	r := newStatusResponder(t, clock, drop)
+	rep, err := f.run(t, "poll", "--location", r.URL, "--wait")
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, httpPending, rep.Status)
+	assert.Len(t, r.readTimes(), 1)
+}
+
+func TestHTTPUnsignedPollHintsAtSigningOn401And403And404(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			f := newHTTPAskFixture(t)
+			clock := fakePollClock(t, pollWindowStart)
+			r := newStatusResponder(t, clock, statusOnly(code))
+			rep, err := f.run(t, "poll", "--location", r.URL)
+			require.ErrorIs(t, err, ErrPartial)
+			assert.Contains(t, strings.Join(rep.Notes, " "), "--signing-key-file")
+		})
+	}
+	f := newHTTPAskFixture(t)
+	r := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) { w.WriteHeader(http.StatusNotFound) })
+	rep, err := f.run(t, "ask", "--origin", r.URL)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.NotContains(t, strings.Join(rep.Notes, " "), "--signing-key-file", "a 404 on the POST is a wrong URL more than missing auth")
 }

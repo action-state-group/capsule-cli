@@ -502,8 +502,8 @@ func httpAskCommand() *cobra.Command {
 			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
-			if signer == nil && ex.status == http.StatusUnauthorized {
-				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
+			if signer == nil && (ex.status == http.StatusUnauthorized || ex.status == http.StatusForbidden) {
+				rep.Notes = append(rep.Notes, signatureHint(ex.status))
 			}
 			if rep.Status == httpPending {
 				rep.Notes = append(rep.Notes, "nothing arrived in the reply position: the request is still pending; record `request --absent-until` only once the window has closed")
@@ -518,7 +518,7 @@ func httpAskCommand() *cobra.Command {
 	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json, which `request --response` reads")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http; a configured HTTP(S) proxy is always reachable")
-	f.String("signing-key", "", signKeyHelp)
+	f.String("signing-key-file", "", signKeyHelp)
 	return cmd
 }
 
@@ -608,8 +608,8 @@ func httpPollCommand() *cobra.Command {
 			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
-			if signer == nil && ex.status == http.StatusUnauthorized {
-				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
+			if signer == nil && needsSignatureHint(ex.status) {
+				rep.Notes = append(rep.Notes, signatureHint(ex.status))
 			}
 			return finishHTTP(c, rep)
 		})
@@ -621,7 +621,7 @@ func httpPollCommand() *cobra.Command {
 	f.String("output", "", "Required: write the reply bytes here (a file that must not exist yet); record them with `request --response`")
 	f.String("media-type", evidencerequest.MediaTypeJSON, "The request's media type; only application/json")
 	f.Bool("allow-private-network", false, "Reach loopback, private and link-local hosts, and plain http")
-	f.String("signing-key", "", signKeyHelp)
+	f.String("signing-key-file", "", signKeyHelp)
 	f.Bool("wait", false, "Keep reading the status resource, never before the time the responder's Retry-After states and with exponential backoff and jitter without one, up to --max-retries, then take the final read after the window closes")
 	f.String("not-before", "", "With --wait: RFC 3339 time before which not to read (the `retry_after` `http ask` printed for the 202)")
 	f.Int("max-retries", 8, "With --wait: the most reads that find nothing yet before this run stops and leaves the final read to you")
@@ -671,6 +671,17 @@ func parseRetryAfter(v string, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// needsSignatureHint: an unauthenticated requester can be told "no" with a
+// 401, or with a 403 or 404 (a responder that took a signed POST "answers no
+// other GET" of its status resource).
+func needsSignatureHint(code int) bool {
+	return code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusNotFound
+}
+
+func signatureHint(code int) string {
+	return fmt.Sprintf("HTTP %d: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key-file SEED_FILE", code)
+}
+
 const stillDue = "the final read is still due: read the status resource once after the window closes (`http poll`), and record `request --absent-until` only after it"
 
 // pollWait is `http poll --wait` (Evidence Request -04, "Pending and
@@ -713,14 +724,20 @@ func pollWait(ctx context.Context, rep *httpAskReport, location, media, output s
 			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
+		case ex.err != nil && ex.status == 0 && ctx.Err() == nil && !final:
+			// A transport failure before the window closes is retried like a
+			// 204 (it counts toward the cap): unattended polling outlives a
+			// dropped connection.
+			rep.Status, rep.Why = httpPending, "no response: "+ex.err.Error()
 		default:
-			// A transport failure or any other status ends this run: it is
-			// not a reply, and polling a 401 or a 404 again changes nothing.
+			// Any other status ends this run: it is not a reply, and polling
+			// a 401 or a 404 again changes nothing. A transport failure on the
+			// final read, or after an interrupt, ends it too.
 			if err := fillReply(rep, ex, media, output); err != nil {
 				return err
 			}
-			if signer == nil && ex.status == http.StatusUnauthorized {
-				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
+			if signer == nil && needsSignatureHint(ex.status) {
+				rep.Notes = append(rep.Notes, signatureHint(ex.status))
 			}
 			// A final read the interrupt stopped before it was sent is still due.
 			if !final || (ctx.Err() != nil && ex.status == 0) {

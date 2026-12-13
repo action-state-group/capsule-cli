@@ -184,7 +184,7 @@ func TestHTTPSignedAskIsAcceptedAndCarriesANonce(t *testing.T) {
 	seedPath, _, keyid := seedFile(t, 7)
 	r := newSignedResponder(t, keyid, answerFor(t, f.key, f.octets), false)
 
-	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.NoError(t, err)
 	assert.Equal(t, httpAnswered, rep.Status)
 	assert.Equal(t, []string{"POST ok"}, r.log())
@@ -201,7 +201,7 @@ func TestHTTPUnsignedAskSendsNoSignatureAndIsNotAReply(t *testing.T) {
 	rep, err := f.run(t, "ask", "--origin", r.URL)
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, httpPending, rep.Status, "a 401 challenge is not a reply")
-	assert.Contains(t, strings.Join(rep.Notes, " "), "--signing-key", "an unsigned ask that meets a 401 is told how to sign")
+	assert.Contains(t, strings.Join(rep.Notes, " "), "--signing-key-file", "an unsigned ask that meets a 401 is told how to sign")
 	require.Len(t, r.log(), 1)
 	assert.Contains(t, r.log()[0], "refused: no signature of the required form", "no flag, no signature header")
 }
@@ -212,7 +212,7 @@ func TestHTTPSignedAskWithAnUnknownKeyIsNotAReply(t *testing.T) {
 	_, _, other := seedFile(t, 9)
 	r := newSignedResponder(t, other, answerFor(t, f.key, f.octets), false)
 
-	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, httpPending, rep.Status)
 	assert.Equal(t, []string{"POST refused: key not known"}, r.log())
@@ -230,7 +230,7 @@ func TestHTTPSignedAskRefusesARequestWithoutANonceBeforeSending(t *testing.T) {
 	seedPath, _, keyid := seedFile(t, 7)
 	r := newSignedResponder(t, keyid, nil, false)
 
-	_, err = f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	_, err = f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nonce")
 	assert.Empty(t, r.log(), "nothing was sent")
@@ -241,13 +241,13 @@ func TestHTTPSigningKeyMustBeAnOwnerOnlySeedAndNeverEchoesIt(t *testing.T) {
 	seedPath, _, _ := seedFile(t, 7)
 	require.NoError(t, os.Chmod(seedPath, 0o644))
 	r := newSignedResponder(t, "", nil, false)
-	_, err := f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	_, err := f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.Error(t, err)
 	assert.Empty(t, r.log())
 
 	bad := filepath.Join(t.TempDir(), "bad")
 	require.NoError(t, os.WriteFile(bad, []byte("not-a-seed"), 0o600))
-	_, err = f.run(t, "ask", "--origin", r.URL, "--signing-key", bad)
+	_, err = f.run(t, "ask", "--origin", r.URL, "--signing-key-file", bad)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "not-a-seed")
 	assert.Empty(t, r.log())
@@ -259,7 +259,7 @@ func TestHTTPSignedAskThenSignedPollOfADeferredAnswer(t *testing.T) {
 	wrongPath, _, _ := seedFile(t, 9)
 	r := newSignedResponder(t, keyid, answerFor(t, f.key, f.octets), true)
 	// the status resource answers with the reply once its GET verifies
-	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.ErrorIs(t, err, ErrPartial, "a 202 is not a reply")
 	require.Equal(t, r.URL+"/evidence/status", rep.Location)
 
@@ -268,11 +268,11 @@ func TestHTTPSignedAskThenSignedPollOfADeferredAnswer(t *testing.T) {
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, httpPending, rep.Status)
 	// the wrong key's GET is refused too
-	rep, err = f.run(t, "poll", "--location", r.URL+"/evidence/status", "--signing-key", wrongPath)
+	rep, err = f.run(t, "poll", "--location", r.URL+"/evidence/status", "--signing-key-file", wrongPath)
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, httpPending, rep.Status)
 
-	rep, err = f.run(t, "poll", "--location", r.URL+"/evidence/status", "--signing-key", seedPath)
+	rep, err = f.run(t, "poll", "--location", r.URL+"/evidence/status", "--signing-key-file", seedPath)
 	require.NoError(t, err)
 	assert.Equal(t, httpAnswered, rep.Status)
 	log := r.log()
@@ -297,7 +297,7 @@ func TestHTTPSignedAskNeverSendsTheSignatureToALocationItDidNotName(t *testing.T
 		w.Header().Set("Location", foreign.URL+"/evidence/status")
 		w.WriteHeader(http.StatusAccepted)
 	})
-	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.ErrorIs(t, err, ErrPartial)
 	assert.Equal(t, foreign.URL+"/evidence/status", rep.Location, "reported, never followed")
 	assert.Empty(t, foreign.log(), "ask follows no Location: the foreign host saw nothing")
@@ -314,7 +314,7 @@ func TestHTTPSignedTargetIsTheRequestAsTransmitted(t *testing.T) {
 			f := newHTTPAskFixture(t)
 			seedPath, _, keyid := seedFile(t, 7)
 			r := newSignedResponder(t, keyid, answerFor(t, f.key, f.octets), false)
-			rep, err := f.run(t, "ask", "--request-url", r.URL+suffix, "--signing-key", seedPath)
+			rep, err := f.run(t, "ask", "--request-url", r.URL+suffix, "--signing-key-file", seedPath)
 			require.NoError(t, err, rep.Why)
 			assert.Equal(t, []string{"POST ok"}, r.log())
 			want := r.URL + suffix
@@ -363,7 +363,7 @@ func TestHTTPSignedRefusalIsAReplyButAChallengeIsNot(t *testing.T) {
 	seedPath, _, keyid := seedFile(t, 7)
 	refusal := answerFor(t, f.key, f.octets)
 	r := newSignedResponder(t, keyid, refusal, false)
-	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key", seedPath)
+	rep, err := f.run(t, "ask", "--origin", r.URL, "--signing-key-file", seedPath)
 	require.NoError(t, err)
 	assert.Equal(t, httpAnswered, rep.Status)
 	written, err := os.ReadFile(f.output)
@@ -373,7 +373,7 @@ func TestHTTPSignedRefusalIsAReplyButAChallengeIsNot(t *testing.T) {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
 			g := newHTTPAskFixture(t)
 			c := newHTTPResponder(t, goodManifest, func(w http.ResponseWriter, _ []byte) { w.WriteHeader(code) })
-			rep, err := g.run(t, "ask", "--origin", c.URL, "--signing-key", seedPath)
+			rep, err := g.run(t, "ask", "--origin", c.URL, "--signing-key-file", seedPath)
 			require.ErrorIs(t, err, ErrPartial)
 			assert.Equal(t, httpPending, rep.Status)
 		})

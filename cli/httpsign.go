@@ -44,16 +44,16 @@ type httpSigner struct {
 }
 
 // signKeyHelp is the flag text of both verbs.
-const signKeyHelp = "Sign the request as Evidence Request -04 requires (an RFC 9421 HTTP Message Signature) with this Ed25519 seed file, as `key generate` writes it; the request must carry a nonce. `http poll` signs the status GET under the same key, and the signature goes only to the --location you name"
+const signKeyHelp = "A seed file (as `key generate` writes it, not a hex key): sign the request as Evidence Request -04 requires (an RFC 9421 HTTP Message Signature) with this Ed25519 key; the request must carry a `nonce` member. `http poll` signs the status GET under the same key, and the signature goes only to the --location you name"
 
-// newHTTPSigner reads --signing-key (an Ed25519 seed file, as `key generate`
+// newHTTPSigner reads --signing-key-file (an Ed25519 seed file, as `key generate`
 // writes it: owner-only). No flag means no signature and an unchanged request.
 func newHTTPSigner(c *cobra.Command) (*httpSigner, error) {
-	path, _ := c.Flags().GetString("signing-key")
+	path, _ := c.Flags().GetString("signing-key-file")
 	if path == "" {
-		if c.Flags().Changed("signing-key") {
+		if c.Flags().Changed("signing-key-file") {
 			// An empty variable in a script must not send an unsigned request.
-			return nil, InputError("--signing-key is empty: name the seed file, or leave the flag out to send the request unsigned")
+			return nil, InputError("--signing-key-file is empty: name the seed file, or leave the flag out to send the request unsigned")
 		}
 		return nil, nil
 	}
@@ -72,7 +72,7 @@ func newHTTPSigner(c *cobra.Command) (*httpSigner, error) {
 func requireNonce(request []byte) error {
 	check := evidencerequest.ParseRequest(evidencerequest.Message{Octets: request, MediaType: evidencerequest.MediaTypeJSON})
 	if check.Reason != "" || check.Request.Nonce == "" {
-		return InputError("--signing-key signs the request, and a signed request must carry a `nonce`: set one when you build the request")
+		return InputError("--signing-key-file signs the request, and a signed request must carry a `nonce`: add a `nonce` member (any fresh string) to the request JSON")
 	}
 	return nil
 }
