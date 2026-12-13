@@ -990,6 +990,41 @@ func TestHTTPSignedTargetUsesTheASCIIHostNetHTTPWrites(t *testing.T) {
 	u, err := url.Parse("https://bücher.example:8443/x?q=1")
 	require.NoError(t, err)
 	assert.Equal(t, "https://xn--bcher-kva.example:8443/x?q=1", targetURI(u))
-	u, _ = url.Parse("https://plain.example/x")
-	assert.Equal(t, "https://plain.example/x", targetURI(u))
+	for in, want := range map[string]string{
+		"https://plain.example/x":    "https://plain.example/x",
+		"https://Seller.Example./x":  "https://Seller.Example./x", // an ASCII name keeps its case, as net/http writes it
+		"https://www.GÖPHER.com:9/x": "https://www.xn--GPHER-1oa.com:9/x",
+		"https://[::1]:8443":         "https://[::1]:8443/",
+	} {
+		u, err := url.Parse(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, targetURI(u), in)
+	}
+}
+
+type cancelOnReadBody struct{ cancel func() }
+
+func (b cancelOnReadBody) Read([]byte) (int, error) { b.cancel(); return 0, context.Canceled }
+func (cancelOnReadBody) Close() error               { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestHTTPPollWaitFinalReadThatGotAStatusBeforeTheInterruptIsNotStillDue(t *testing.T) {
+	fakePollClock(t, time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)) // the window has closed
+	f := newHTTPAskFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	old := httpAskClient
+	httpAskClient = func() *http.Client {
+		return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			// the 404 arrives, then the interrupt cuts the body read
+			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: cancelOnReadBody{cancel}}, nil
+		})}
+	}
+	t.Cleanup(func() { httpAskClient = old })
+	rep := &httpAskReport{}
+	require.NoError(t, pollWait(ctx, rep, "http://status.invalid/s", evidencerequest.MediaTypeJSON, f.output, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), time.Time{}, 8, nil))
+	assert.Equal(t, 404, rep.HTTPStatus)
+	assert.NotContains(t, strings.Join(rep.Notes, " "), "still due", "the final read got its answer")
 }

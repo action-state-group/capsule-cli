@@ -723,7 +723,7 @@ func pollWait(ctx context.Context, rep *httpAskReport, location, media, output s
 				rep.Notes = append(rep.Notes, "HTTP 401: the responder may require a signed request (Evidence Request -04 \"Requester Authentication\"): add --signing-key SEED_FILE")
 			}
 			// A final read the interrupt stopped before it was sent is still due.
-			if !final || ctx.Err() != nil {
+			if !final || (ctx.Err() != nil && ex.status == 0) {
 				rep.Notes = append(rep.Notes, stillDue)
 			}
 			return nil

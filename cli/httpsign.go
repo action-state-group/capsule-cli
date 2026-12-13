@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,7 +13,7 @@ import (
 
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 	"github.com/spf13/cobra"
-	"golang.org/x/net/idna"
+	"golang.org/x/net/http/httpguts"
 )
 
 // This file is the requester authentication of the HTTP API: Evidence Request
@@ -82,13 +81,10 @@ func requireNonce(request []byte) error {
 func targetURI(u *url.URL) string {
 	t := *u
 	t.Fragment, t.RawFragment, t.User = "", "", nil
-	// The Host net/http writes is the ASCII form of an internationalized name.
-	if h, err := idna.Lookup.ToASCII(t.Hostname()); err == nil && h != t.Hostname() {
-		port := t.Port()
+	// The Host net/http writes: its own conversion (an all-ASCII name is kept
+	// as typed, case included; only a non-ASCII one is made Punycode).
+	if h, err := httpguts.PunycodeHostPort(t.Host); err == nil {
 		t.Host = h
-		if port != "" {
-			t.Host = net.JoinHostPort(h, port)
-		}
 	}
 	if t.Path == "" && t.RawPath == "" {
 		t.Path = "/"
