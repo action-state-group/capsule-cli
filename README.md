@@ -498,6 +498,18 @@ is fixed before anyone countersigns. A viewer, and `countersign verify`, reports
 a countersignature by the declared key as not independent. A profile with no
 signing key declares none.
 
+`countersign verify` reports a countersignature as `not_independent`, with
+`"independent": false`, when its signer key is a trusted producer key, the
+declared producer key, or a key that signed a record in the Bundle (Ed25519: a countersigner's
+key is Ed25519, so a record signed with another algorithm never matches). Any other signer's key is not
+tied to a record key, which is not a finding of independence: its report has no
+`independent` member (read `state`: on a `resolved` or `unresolved_signer`
+report the member is absent because the key is not tied to a record key, never
+because it is independent; an `invalid` or `unverified` entry omits it too, as
+no matching ran) and its `detail` reads "signed by a key not
+tied to any record key in this Bundle". A countersignature by a different key of
+the same party is not caught by key matching.
+
 `countersign verify` resolves each signer against the countersigner directory
 named by `--directory`, which is required. It takes an HTTPS URL or a local
 file, holding either a bare array of rows (`[{"name": ..., "key_ids": [...]}]`)
