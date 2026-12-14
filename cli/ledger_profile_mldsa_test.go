@@ -139,6 +139,13 @@ func TestLedgerTrustsMLDSARecordsUnderListedKeys(t *testing.T) {
 	_, err := ledgerRaw(t, ed)
 	assert.Error(t, err)
 
+	// Only an Ed25519 key listed: both ML-DSA signers are untrusted.
+	trustLedger(t, records, "ed25519")
+	code, v, all = verifyLed(t)
+	assert.Equal(t, 3, code, all)
+	assert.Empty(t, v["failed"], all)
+	assert.Equal(t, []string{mldsa65, mldsa87}, refused(v, "could_not_check"), all)
+
 	// The stored producer_public_key grants an unlisted signer nothing: the
 	// record is not checked, never failed, and get refuses it.
 	trustLedger(t, records, "mldsa87", "ed25519")
