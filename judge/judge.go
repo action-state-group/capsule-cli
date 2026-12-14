@@ -386,19 +386,66 @@ func readHumanRatings(path string) ([]humanRatingRecord, error) {
 }
 
 type calibrationPinSummary struct {
-	JudgePinDigest      string `json:"judge_pin_digest"`
-	EvaluatedCount      int    `json:"evaluated_count"`
-	RatedCount          int    `json:"rated_count"`
-	AgreementCount      int    `json:"agreement_count"`
-	AgreementRateMicros *int64 `json:"agreement_rate_micros,omitempty"`
+	JudgePinDigest string `json:"judge_pin_digest"`
+	EvaluatedCount int    `json:"evaluated_count"`
+	RatedCount     int    `json:"rated_count"`
+	// ScoredCount is the n that AgreementCount is "of": the rated pairs where
+	// every available label is met or not_met. The other rated pairs fall in
+	// exactly one of the three counts below, so
+	// RatedCount = ScoredCount + NotEvaluableCount + OutOfScopeCount +
+	// UnrecognizedLabelCount and no pair disappears from the summary.
+	ScoredCount            int    `json:"scored_count"`
+	AgreementCount         int    `json:"agreement_count"`
+	NotEvaluableCount      int    `json:"not_evaluable_count"`
+	OutOfScopeCount        int    `json:"out_of_scope_count"`
+	UnrecognizedLabelCount int    `json:"unrecognized_label_count"`
+	AgreementRateMicros    *int64 `json:"agreement_rate_micros,omitempty"`
+}
+
+type pairKind int
+
+const (
+	pairScored pairKind = iota
+	pairNotEvaluable
+	pairOutOfScope
+	pairUnrecognized
+)
+
+// classifyPair decides how a rated pair counts, from the report verdict and
+// the rating label when the rating carries one (a bare agrees_with_judge
+// carries none, so the verdict alone decides). Steven's ruling: agreement is
+// scored only where both sides are met or not_met; not_evaluable and
+// out_of_scope pairs are separate counts. The counts are disjoint, so a pair
+// holding both kinds is a not_evaluable pair, and a known excluded label
+// decides even when the other side is unrecognized.
+func classifyPair(verdict, ratingLabel string) pairKind {
+	kind := pairScored
+	for _, label := range []string{verdict, ratingLabel} {
+		var k pairKind
+		switch label {
+		case "", "met", "not_met":
+			continue
+		case "not_evaluable":
+			k = pairNotEvaluable
+		case "out_of_scope":
+			k = pairOutOfScope
+		default:
+			k = pairUnrecognized
+		}
+		if kind == pairScored || k < kind {
+			kind = k
+		}
+	}
+	return kind
 }
 
 // summarizeCalibration folds a report set + a human-rating set into k of n
-// agreement per judge_pin_digest -- the Go port of
+// agreement per judge_pin_digest, scored only on met/not_met pairs (see
+// classifyPair) -- the Go port of
 // capsule_judge.calibration.compute_judge_calibration_stats, adapted from
 // scanning a ledger (that function's source) to reading two files (this
 // verb needs no book). agreement_rate_micros is omitted, never zero, when
-// rated_count is 0: an unmeasured judge is a different, honest state from a
+// scored_count is 0: an unmeasured judge is a different, honest state from a
 // judge measured at 0% agreement -- the same rule the ported function's own
 // tests assert (test_no_judgments_yet_is_all_unmeasured,
 // test_unadjudicated_judgments_leave_agreement_rate_unmeasured).
@@ -409,7 +456,7 @@ func summarizeCalibration(reports []evaluationReportRecord, ratings []humanRatin
 	}
 
 	type tally struct {
-		evaluated, rated, agreement int
+		evaluated, rated, scored, agreement, notEvaluable, outOfScope, unrecognized int
 	}
 	byPin := make(map[string]*tally)
 	var order []string
@@ -426,6 +473,18 @@ func summarizeCalibration(reports []evaluationReportRecord, ratings []humanRatin
 			continue
 		}
 		t.rated++
+		switch classifyPair(report.Verdict, rating.Rating) {
+		case pairNotEvaluable:
+			t.notEvaluable++
+			continue
+		case pairOutOfScope:
+			t.outOfScope++
+			continue
+		case pairUnrecognized:
+			t.unrecognized++
+			continue
+		}
+		t.scored++
 		agrees := false
 		if rating.AgreesWithJudge != nil {
 			agrees = *rating.AgreesWithJudge
@@ -441,10 +500,12 @@ func summarizeCalibration(reports []evaluationReportRecord, ratings []humanRatin
 	for _, pin := range order {
 		t := byPin[pin]
 		summary := calibrationPinSummary{
-			JudgePinDigest: pin, EvaluatedCount: t.evaluated, RatedCount: t.rated, AgreementCount: t.agreement,
+			JudgePinDigest: pin, EvaluatedCount: t.evaluated, RatedCount: t.rated, ScoredCount: t.scored,
+			AgreementCount: t.agreement, NotEvaluableCount: t.notEvaluable, OutOfScopeCount: t.outOfScope,
+			UnrecognizedLabelCount: t.unrecognized,
 		}
-		if t.rated > 0 {
-			rate := rateMicros(t.agreement, t.rated)
+		if t.scored > 0 {
+			rate := rateMicros(t.agreement, t.scored)
 			summary.AgreementRateMicros = &rate
 		}
 		summaries = append(summaries, summary)
@@ -459,7 +520,7 @@ type calibrationSummarizeResult struct {
 func calibrationSummarizeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "summarize REPORTS_FILE RATINGS_FILE",
-		Short: "Fold an evaluation-report/v1 set and a human-rating/v1 set into k-of-n agreement per judge_pin_digest",
+		Short: "Fold an evaluation-report/v1 set and a human-rating/v1 set into k-of-n agreement per judge_pin_digest (scored_count pairs; not_evaluable, out_of_scope and unrecognized-label pairs are separate counts)",
 		Args:  twoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			reports, e := readReportSet(args[0])

@@ -452,6 +452,112 @@ func TestCalibrationSummarizeRatingLabelComparedToVerdict(t *testing.T) {
 	assert.EqualValues(t, 1000000, pin["agreement_rate_micros"])
 }
 
+// TestCalibrationSummarizePairKinds covers each pair kind of Steven's ruling
+// (ops evidence-network 857f8a4a): agreement is scored only where both sides
+// are met or not_met; not_evaluable and out_of_scope pairs are separate
+// counts, disjoint, and nothing disappears (rated = sum of the four).
+func TestCalibrationSummarizePairKinds(t *testing.T) {
+	tr, fl := true, false
+	cases := []struct {
+		name       string
+		verdict    string
+		rating     string
+		agrees     *bool
+		kind       string
+		agreement  int
+		wantAgreed bool
+	}{
+		{"met/met", "met", "met", nil, "scored", 1, true},
+		{"met/not_met", "met", "not_met", nil, "scored", 0, false},
+		{"not_met/not_met", "not_met", "not_met", nil, "scored", 1, true},
+		{"not_evaluable report, met rating", "not_evaluable", "met", nil, "not_evaluable", 0, false},
+		{"met report, not_evaluable rating", "met", "not_evaluable", nil, "not_evaluable", 0, false},
+		{"not_evaluable both", "not_evaluable", "not_evaluable", nil, "not_evaluable", 0, false},
+		{"out_of_scope report, met rating", "out_of_scope", "met", nil, "out_of_scope", 0, false},
+		{"met report, out_of_scope rating", "met", "out_of_scope", nil, "out_of_scope", 0, false},
+		{"out_of_scope both", "out_of_scope", "out_of_scope", nil, "out_of_scope", 0, false},
+		{"not_evaluable vs out_of_scope counts as not_evaluable", "not_evaluable", "out_of_scope", nil, "not_evaluable", 0, false},
+		{"out_of_scope vs not_evaluable counts as not_evaluable", "out_of_scope", "not_evaluable", nil, "not_evaluable", 0, false},
+		{"unrecognized rating label", "met", "unsure", nil, "unrecognized", 0, false},
+		{"unrecognized vs not_evaluable counts as not_evaluable", "not_evaluable", "unsure", nil, "not_evaluable", 0, false},
+		{"unrecognized report verdict", "weird", "met", nil, "unrecognized", 0, false},
+		{"bool only, scored verdict, agrees", "met", "", &tr, "scored", 1, true},
+		{"bool only, scored verdict, disagrees", "not_met", "", &fl, "scored", 0, false},
+		{"bool only, not_evaluable verdict", "not_evaluable", "", &tr, "not_evaluable", 0, false},
+		{"bool only, out_of_scope verdict", "out_of_scope", "", &tr, "out_of_scope", 0, false},
+		{"label out_of_scope wins over agrees_with_judge true", "met", "out_of_scope", &tr, "out_of_scope", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reports := []map[string]any{{"case_id": "c", "judge_pin_digest": "pin-a", "verdict": tc.verdict}}
+			rating := map[string]any{"case_id": "c"}
+			if tc.rating != "" {
+				rating["rating"] = tc.rating
+			}
+			if tc.agrees != nil {
+				rating["agrees_with_judge"] = *tc.agrees
+			}
+			out, e := invoke(t, "", "calibration", "summarize",
+				writeJSONFile(t, "reports.json", reports), writeJSONFile(t, "ratings.json", []map[string]any{rating}))
+			require.NoError(t, e)
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			pin := asObject(t, asObjectList(t, result["pins"])[0])
+			counts := map[string]int{"scored": 0, "not_evaluable": 0, "out_of_scope": 0, "unrecognized": 0}
+			counts[tc.kind] = 1
+			assert.EqualValues(t, 1, pin["evaluated_count"])
+			assert.EqualValues(t, 1, pin["rated_count"])
+			assert.EqualValues(t, counts["scored"], pin["scored_count"])
+			assert.EqualValues(t, counts["not_evaluable"], pin["not_evaluable_count"])
+			assert.EqualValues(t, counts["out_of_scope"], pin["out_of_scope_count"])
+			assert.EqualValues(t, counts["unrecognized"], pin["unrecognized_label_count"])
+			assert.EqualValues(t, tc.agreement, pin["agreement_count"])
+			rate, present := pin["agreement_rate_micros"]
+			if tc.kind == "scored" {
+				require.True(t, present)
+				assert.EqualValues(t, tc.agreement*1_000_000, rate)
+			} else {
+				assert.False(t, present, "a pin with no scored pair reports no rate, never 0%% or 1 of 1")
+			}
+		})
+	}
+}
+
+// TestCalibrationSummarizeMixedPairsReconcile checks the counts add up and
+// the rate uses scored_count as n, not rated_count, with an unrated report
+// left out of rated_count.
+func TestCalibrationSummarizeMixedPairsReconcile(t *testing.T) {
+	reports := []map[string]any{
+		{"case_id": "1", "judge_pin_digest": "pin-a", "verdict": "met"},
+		{"case_id": "2", "judge_pin_digest": "pin-a", "verdict": "met"},
+		{"case_id": "3", "judge_pin_digest": "pin-a", "verdict": "not_evaluable"},
+		{"case_id": "4", "judge_pin_digest": "pin-a", "verdict": "out_of_scope"},
+		{"case_id": "5", "judge_pin_digest": "pin-a", "verdict": "met"},
+		{"case_id": "6", "judge_pin_digest": "pin-a", "verdict": "met"},
+	}
+	ratings := []map[string]any{
+		{"case_id": "1", "rating": "met"},
+		{"case_id": "2", "rating": "not_met"},
+		{"case_id": "3", "rating": "not_evaluable"},
+		{"case_id": "4", "rating": "met"},
+		{"case_id": "5", "rating": "unsure"},
+	}
+	out, e := invoke(t, "", "calibration", "summarize",
+		writeJSONFile(t, "reports.json", reports), writeJSONFile(t, "ratings.json", ratings))
+	require.NoError(t, e)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	pin := asObject(t, asObjectList(t, result["pins"])[0])
+	assert.EqualValues(t, 6, pin["evaluated_count"])
+	assert.EqualValues(t, 5, pin["rated_count"])
+	assert.EqualValues(t, 2, pin["scored_count"])
+	assert.EqualValues(t, 1, pin["agreement_count"])
+	assert.EqualValues(t, 1, pin["not_evaluable_count"])
+	assert.EqualValues(t, 1, pin["out_of_scope_count"])
+	assert.EqualValues(t, 1, pin["unrecognized_label_count"])
+	assert.EqualValues(t, 500000, pin["agreement_rate_micros"])
+}
+
 // TestCalibrationSummarizeScopedPerJudgePinDigest uses deliberately
 // asymmetric data per pin -- pin-a has 3 evaluated cases, only 2 rated, 1 of
 // those an agreement (partially rated: evaluated_count > rated_count > 0,
