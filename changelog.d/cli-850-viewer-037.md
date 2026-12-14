@@ -1,0 +1,1 @@
+- Bump capsule-viewer/go to v0.37.0 (#850).

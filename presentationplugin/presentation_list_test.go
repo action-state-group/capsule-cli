@@ -412,3 +412,41 @@ func TestPresentationListNamesThePagesContractReportModule(t *testing.T) {
 		})
 	}
 }
+
+// capsule-viewer v0.37.0 dropped the Outcomes and Compliance page modules, so
+// the sealed reports of fixtures 4 and 5 resolve to the generic Result page,
+// and the page still carries their extension blocks as the sealed bundle has
+// them (the viewer shows an extension it does not read as not interpreted).
+func TestPresentationListResolvesALegacyReportExtensionToTheResultPage(t *testing.T) {
+	pluginRoot(t)
+	for fixture, extension := range map[string]string{"4-monthly-outcome": "outcome-report/v1", "5-monthly-compliance": "eu-ai-act-compliance/v1"} {
+		t.Run(fixture, func(t *testing.T) {
+			bundle := filepath.Join("testdata/presentation", fixture, "bundle.json")
+			stdout, err := invoke(t, "", "presentation", "list", "--bundle", bundle)
+			require.NoError(t, err, stdout)
+			l := decodeList(t, stdout)
+			require.NotNil(t, l.Selected)
+			assert.Equal(t, "aac.builtin.result/v0", l.Selected["id"])
+			out := presentationOut(t)
+			stdout, err = invoke(t, "", "presentation", "build", "--bundle", bundle, "--out", out)
+			require.NoError(t, err, stdout)
+			assert.Equal(t, "written", decodeBuild(t, stdout).Page)
+			page, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Contains(t, string(page), `"`+extension+`"`)
+			binary := os.Getenv("CAPSULECTL_CHROME")
+			if binary == "" {
+				return
+			}
+			// The page, opened in Chrome, shows the extension as carried and
+			// not read: the viewer has no module for it any more.
+			opened := startHeadlessChrome(t, binary).open(t, "file://"+out, presentationViews[1])
+			var semantics []string
+			opened.eval(t, `[...document.querySelectorAll("[data-extension-id][data-semantics]")].filter((r) => r.dataset.extensionId === "`+extension+`").map((r) => r.dataset.semantics)`, &semantics)
+			require.NotEmpty(t, semantics, "the verification page lists the extension")
+			for _, s := range semantics {
+				assert.NotEqual(t, "interpreted", s)
+			}
+		})
+	}
+}

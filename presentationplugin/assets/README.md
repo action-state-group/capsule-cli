@@ -19,9 +19,9 @@ changes which plugin manifests are accepted.
 
 ## Built-in page manifests
 
-`builtin/builtin-*.json` are agent-action-capsule's
-`schemas/examples/presentation-manifest-v0/builtin-*.json` at the same commit,
-copied unmodified: the six page modules the page runtime
+`builtin/builtin-*.json` are capsule-viewer's
+`go/presentation/builtin/builtin-*.json` at the release `go.mod` pins,
+copied unmodified: the five page modules the page runtime
 (capsule-viewer's `go/pageruntime`) registers by default. `capsulectl presentation build` checks the plugin
 modules it puts in a page against them (presentation contract section 4.5),
 after leaving out every module whose audiences exclude the page's.

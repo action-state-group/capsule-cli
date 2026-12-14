@@ -46,8 +46,8 @@ var presentationRuntime = struct {
 	Version          string   `json:"version"`
 }{[]string{"aac.presentation-api/v0"}, "0.1.0"}
 
-// The page registry's built-in manifests, agent-action-capsule's
-// schemas/examples/presentation-manifest-v0/builtin-*.json (see
+// The page registry's built-in manifests, capsule-viewer's
+// go/presentation/builtin/builtin-*.json (see
 // presentationplugin/assets/README.md).
 //
 //go:embed assets/builtin/*.json

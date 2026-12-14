@@ -281,10 +281,10 @@ func TestPresentationBuildRefusesADuplicateIdAndADeadManifest(t *testing.T) {
 }
 
 // The two checks over AAC's own vectors (schemas/examples/
-// presentation-manifest-v0 at the pinned commit): the built-ins and the
-// examples are each unambiguous; the negative pair is ambiguous though
-// their priorities differ; removing any one of the four forbids that keep
-// the built-ins apart makes a pair; the unsupported-API example is refused
+// presentation-manifest-v0 at the pinned commit) and the viewer's built-ins:
+// the built-ins and the examples are each unambiguous; the negative pair is
+// ambiguous though their priorities differ; removing the forbid that keeps
+// the evaluation-summary graph apart from the Result page makes a pair; the unsupported-API example is refused
 // as presentation_api_unsupported, and a copy needing a later runtime as
 // runtime_too_old.
 func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
@@ -297,7 +297,7 @@ func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
 	}
 	builtins, err := BuiltinPresentationManifests()
 	require.NoError(t, err)
-	require.Len(t, builtins, 7)
+	require.Len(t, builtins, 5)
 	assert.NoError(t, StaticPresentationCheck(builtins))
 	var examples []map[string]interface{}
 	for _, name := range []string{"example-composition-aware", "example-declarative-outcome", "example-declarative-rules", "example-generic-fallback", "example-unilateral"} {
@@ -311,11 +311,7 @@ func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
 	assert.Equal(t, "ambiguous", r.Reason)
 
 	for _, drop := range []struct{ id, field, token string }{
-		{"aac.builtin.result-compliance/v0", "extensions", "outcome-report/v1"},
-		{"aac.builtin.result/v0", "extensions", "outcome-report/v1"},
-		{"aac.builtin.result/v0", "extensions", "eu-ai-act-compliance/v1"},
 		{"aac.builtin.evaluation-summary-graph/v0", "profiles", "result_version:evidence-result-v0"},
-		{"aac.builtin.result-outcome-report/v0", "profiles", "spec_version:report/v1"},
 	} {
 		mutated, err := BuiltinPresentationManifests()
 		require.NoError(t, err)
@@ -372,10 +368,8 @@ func TestThePresentationRuntimeDeclarationIsTheRuntimes(t *testing.T) {
 		"builtin-evaluation-summary-graph.json": "0747d86864c685d90e7dd9456bc8b378ff17dd5d2be9fa2f03a939f1ed00489b",
 		"builtin-no-aggregate.json":             "0ea7853f0bdc957c772cd019d3de78b525352c3ec61a427e1f0238c7495f0ee6",
 		"builtin-report-rows.json":              "b224a61b5494ba50e7b07b01d752972f1b46173deef17ffc46e608e286a81358",
-		"builtin-result-compliance.json":        "7be762df73c93510c8011608f3595b27c9ab2861f9e28fb68e66a399f86831ec",
 		"builtin-result-contract-report.json":   "94cec81a3f63cd8507abb8e5d9d3bcbe69bfc4d0cd2ceda6fb9ca28d0fe9a1e4",
-		"builtin-result-outcome-report.json":    "6c15efd773dd13075fe23ffc204eb2540594765b47b6ee42a1280d9b30511547",
-		"builtin-result.json":                   "5a92f4b1c595488b48fb6b5db3ccd9f69e9d6eb10b41431cf0f3d1471a293650",
+		"builtin-result.json":                   "c6e1add04d8e188c98b6593c6e5388c3a77fec63dd53f829fdafaead6c9fe8ff",
 	}
 	entries, err := builtinPresentationFS.ReadDir("assets/builtin")
 	require.NoError(t, err)
