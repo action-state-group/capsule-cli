@@ -387,7 +387,7 @@ capsulectl book reconcile --profile NAME --period day|week --counterparty BOOK_I
 capsulectl judge pin FILE
 capsulectl judge drift pin FILE_A FILE_B
 capsulectl judge drift reports FILE_A FILE_B
-capsulectl calibration summarize REPORTS_FILE RATINGS_FILE
+capsulectl calibration summarize REPORTS_FILE RATINGS_FILE   # per judge pin: rated_count = scored_count + not_evaluable_count + out_of_scope_count + unrecognized_label_count; agreement is scored only on met/not_met pairs
 capsulectl deal init|open|note|check|close|report|countersign|audit-host|tick --profile NAME [...]   # audit-host was `deal reconcile`, which still runs it with a warning for one release
 capsulectl deal settlement --profile NAME --deal ID [--leg LEG.json ...] [--object OCTETS ...] [--payer-key HEX ...] [--payee-key HEX ...]   # a deal's own legs with the buyer's
 capsulectl settlement status --leg LEG.json [--leg ...] [--object OCTETS ...] [--payer-key HEX ...] [--payee-key HEX ...]   # settlement legs, checked offline
