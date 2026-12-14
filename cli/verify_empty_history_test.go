@@ -161,6 +161,9 @@ func TestVerifyBundleEmptyHistoryWithOtherShortfallsIsNotNoHistory(t *testing.T)
 			result, err := verifyBundleValue(t, value)
 			assert.Equal(t, "INCOMPLETE", result["verdict"])
 			assert.Equal(t, 3, ExitCode(err))
+			if name == "checkpoint is a string" || name == "checkpoint is null" {
+				assert.NotContains(t, result, "history", "a malformed checkpoint is not shown as no history")
+			}
 			assert.NotContains(t, result["say"], "no history")
 			assert.NotContains(t, SafeError(err), "no history")
 		})
