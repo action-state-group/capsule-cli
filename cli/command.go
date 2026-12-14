@@ -369,6 +369,7 @@ func SafeError(err error) string {
 		// The plugin said it on stderr already.
 		return ""
 	}
+	var noHistory errNoHistory
 	var fileErr *InputFileError
 	var summary *summaryError
 	var hintErr *hintError
@@ -404,6 +405,11 @@ func SafeError(err error) string {
 		return "history checks out but answers no request"
 	case errors.As(err, new(errChecksNotRun)):
 		return "history checks could not run: a key was not given"
+	case errors.As(err, &noHistory):
+		if noHistory.since != "" {
+			return "no history since " + noHistory.since
+		}
+		return "no history"
 	case errors.Is(err, ErrPartial):
 		return ErrPartial.Error()
 	case errors.Is(err, ErrBundleInvalid):
