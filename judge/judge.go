@@ -416,7 +416,9 @@ const (
 // carries none, so the verdict alone decides). Steven's ruling: agreement is
 // scored only where both sides are met or not_met; not_evaluable and
 // out_of_scope pairs are separate counts. The counts are disjoint, so a pair
-// holding both kinds is a not_evaluable pair, and a known excluded label
+// holding both kinds is a not_evaluable pair (priority not_evaluable, then
+// out_of_scope, then unrecognized; agrees_with_judge only decides agreement
+// for a pair that is scored), and a known excluded label
 // decides even when the other side is unrecognized.
 func classifyPair(verdict, ratingLabel string) pairKind {
 	kind := pairScored
@@ -520,7 +522,7 @@ type calibrationSummarizeResult struct {
 func calibrationSummarizeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "summarize REPORTS_FILE RATINGS_FILE",
-		Short: "Fold an evaluation-report/v1 set and a human-rating/v1 set into k-of-n agreement per judge_pin_digest (scored_count pairs; not_evaluable, out_of_scope and unrecognized-label pairs are separate counts)",
+		Short: "Fold an evaluation-report/v1 set and a human-rating/v1 set into k-of-n agreement per judge_pin_digest, scored only on met or not_met pairs; other pairs are counted separately",
 		Args:  twoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			reports, e := readReportSet(args[0])

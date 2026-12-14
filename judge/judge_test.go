@@ -459,33 +459,34 @@ func TestCalibrationSummarizeRatingLabelComparedToVerdict(t *testing.T) {
 func TestCalibrationSummarizePairKinds(t *testing.T) {
 	tr, fl := true, false
 	cases := []struct {
-		name       string
-		verdict    string
-		rating     string
-		agrees     *bool
-		kind       string
-		agreement  int
-		wantAgreed bool
+		name      string
+		verdict   string
+		rating    string
+		agrees    *bool
+		kind      string
+		agreement int
 	}{
-		{"met/met", "met", "met", nil, "scored", 1, true},
-		{"met/not_met", "met", "not_met", nil, "scored", 0, false},
-		{"not_met/not_met", "not_met", "not_met", nil, "scored", 1, true},
-		{"not_evaluable report, met rating", "not_evaluable", "met", nil, "not_evaluable", 0, false},
-		{"met report, not_evaluable rating", "met", "not_evaluable", nil, "not_evaluable", 0, false},
-		{"not_evaluable both", "not_evaluable", "not_evaluable", nil, "not_evaluable", 0, false},
-		{"out_of_scope report, met rating", "out_of_scope", "met", nil, "out_of_scope", 0, false},
-		{"met report, out_of_scope rating", "met", "out_of_scope", nil, "out_of_scope", 0, false},
-		{"out_of_scope both", "out_of_scope", "out_of_scope", nil, "out_of_scope", 0, false},
-		{"not_evaluable vs out_of_scope counts as not_evaluable", "not_evaluable", "out_of_scope", nil, "not_evaluable", 0, false},
-		{"out_of_scope vs not_evaluable counts as not_evaluable", "out_of_scope", "not_evaluable", nil, "not_evaluable", 0, false},
-		{"unrecognized rating label", "met", "unsure", nil, "unrecognized", 0, false},
-		{"unrecognized vs not_evaluable counts as not_evaluable", "not_evaluable", "unsure", nil, "not_evaluable", 0, false},
-		{"unrecognized report verdict", "weird", "met", nil, "unrecognized", 0, false},
-		{"bool only, scored verdict, agrees", "met", "", &tr, "scored", 1, true},
-		{"bool only, scored verdict, disagrees", "not_met", "", &fl, "scored", 0, false},
-		{"bool only, not_evaluable verdict", "not_evaluable", "", &tr, "not_evaluable", 0, false},
-		{"bool only, out_of_scope verdict", "out_of_scope", "", &tr, "out_of_scope", 0, false},
-		{"label out_of_scope wins over agrees_with_judge true", "met", "out_of_scope", &tr, "out_of_scope", 0, false},
+		{"met/met", "met", "met", nil, "scored", 1},
+		{"met/not_met", "met", "not_met", nil, "scored", 0},
+		{"not_met/not_met", "not_met", "not_met", nil, "scored", 1},
+		{"not_evaluable report, met rating", "not_evaluable", "met", nil, "not_evaluable", 0},
+		{"met report, not_evaluable rating", "met", "not_evaluable", nil, "not_evaluable", 0},
+		{"not_evaluable both", "not_evaluable", "not_evaluable", nil, "not_evaluable", 0},
+		{"out_of_scope report, met rating", "out_of_scope", "met", nil, "out_of_scope", 0},
+		{"met report, out_of_scope rating", "met", "out_of_scope", nil, "out_of_scope", 0},
+		{"out_of_scope both", "out_of_scope", "out_of_scope", nil, "out_of_scope", 0},
+		{"not_evaluable vs out_of_scope counts as not_evaluable", "not_evaluable", "out_of_scope", nil, "not_evaluable", 0},
+		{"out_of_scope vs not_evaluable counts as not_evaluable", "out_of_scope", "not_evaluable", nil, "not_evaluable", 0},
+		{"unrecognized rating label", "met", "unsure", nil, "unrecognized", 0},
+		{"unrecognized vs not_evaluable counts as not_evaluable", "not_evaluable", "unsure", nil, "not_evaluable", 0},
+		{"out_of_scope vs unrecognized counts as out_of_scope", "out_of_scope", "unsure", nil, "out_of_scope", 0},
+		{"unrecognized vs out_of_scope counts as out_of_scope", "weird", "out_of_scope", nil, "out_of_scope", 0},
+		{"unrecognized report verdict", "weird", "met", nil, "unrecognized", 0},
+		{"bool only, scored verdict, agrees", "met", "", &tr, "scored", 1},
+		{"bool only, scored verdict, disagrees", "not_met", "", &fl, "scored", 0},
+		{"bool only, not_evaluable verdict", "not_evaluable", "", &tr, "not_evaluable", 0},
+		{"bool only, out_of_scope verdict", "out_of_scope", "", &tr, "out_of_scope", 0},
+		{"label out_of_scope wins over agrees_with_judge true", "met", "out_of_scope", &tr, "out_of_scope", 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
