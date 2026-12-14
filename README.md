@@ -1897,21 +1897,25 @@ URL says `tls=false` (MySQL) or an `sslmode` other than `verify-full`
 
 `verify` grades each entry by its record's class. An entry is not reported as
 changed merely because it is unsigned or nothing here can read it: that exits 3
-(could not check) at worst. The exception is a signed ML-DSA record whose key is
-not in `--trusted-cose-key`, which exits 1 (below). Only a signed capsule counts as verified evidence:
-`records_passed` counts those, and `not_verified_evidence` counts the
-`unsigned_capsule` and `entry` records apart, with how many passed their checks
-(`checks_ok`). Padding records are counted under `entry`. A log entry with no record, a record that does not match its id, or a
-checkpoint stamp whose signed statement does not hold exits 1. With
-`--trusted-key` on the profile, a record signed by another key could not be
-checked. A profile with either `--trusted-key` or `--trusted-cose-key` admits
-only the signers it names. An ML-DSA record's key comes only from
-`--trusted-cose-key`, so one signed by a key the list does not hold exits 1, and
-a profile without the list cannot read ML-DSA records. That exit 1 does not
-mean the record changed, even though the report says the file was: the ledger
-reader cannot yet tell a signer the profile does not list from a bad signature
-([capsule-cli#809](https://github.com/action-state-group/capsule-cli/issues/809)).
-`get` refuses such a record too. Every command that writes, `cll checkpoint` and plugin commands are
+(could not check) at worst. The exception is an ML-DSA record whose stored key
+was purged and whose signer is not listed, which exits 1 (below). Only a signed
+capsule counts as verified evidence: `records_passed` counts those, and
+`not_verified_evidence` counts the `unsigned_capsule` and `entry` records apart,
+with how many passed their checks (`checks_ok`). Padding records are counted
+under `entry`. A log entry with no record, a record that does not match its id,
+or a checkpoint stamp whose signed statement does not hold exits 1.
+
+A profile with either `--trusted-key` or `--trusted-cose-key` admits only the
+signers it names, `--trusted-cose-key` naming the ML-DSA ones: a record signed
+by any other key could not be checked, and `get` refuses it. With neither, any
+signer is admitted. An ML-DSA record names its key only by thumbprint, so the
+reader resolves it with the public key the ledger stored beside the record; that
+key authorizes nothing. A stored key that does not verify its record exits 1. If
+the stored key was purged, only a listed key can resolve the signature. Without
+one the record exits 1, although that does not show it changed
+([capsule-evidence#881](https://github.com/action-state-group/capsule-evidence/issues/881)),
+and `get` refuses that purged-key record too. Every command that writes,
+`cll checkpoint` and plugin commands are
 refused on a `ledger` profile.
 
 ## Artifact-only and CLL-only profiles

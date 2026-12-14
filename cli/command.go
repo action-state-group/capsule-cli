@@ -392,7 +392,7 @@ func SafeError(err error) string {
 		// one-line summary is left to print.
 		return summary.Error()
 	case errors.Is(err, artifact.ErrUntrustedSigner):
-		return "producer is not authorized by the profile trusted_keys"
+		return "producer is not authorized by the profile trusted_keys or trusted_cose_keys"
 	case errors.Is(err, ErrInput):
 		return ErrInput.Error()
 	case errors.Is(err, ErrConflict):
