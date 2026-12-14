@@ -228,13 +228,14 @@ func TestLedgerPurgedStoredKeyNeedsTheListedKey(t *testing.T) {
 	id := records["mldsa65"].CapsuleID
 	editStoredKey(t, dir, id, nil)
 	trustLedger(t, records, "mldsa65", "mldsa87", "ed25519")
-	_, v, all := verifyLed(t)
+	code, v, all := verifyLed(t)
+	assert.Equal(t, 3, code, all) // the originals only
 	assert.Empty(t, refused(v, "failed"), all)
 	assert.Empty(t, refused(v, "could_not_check"), all)
 	// Unlisted, nothing can resolve the signature, and the library reports
 	// that as an invalid envelope.
 	trustLedger(t, records, "mldsa87", "ed25519")
-	code, v, all := verifyLed(t)
+	code, v, all = verifyLed(t)
 	assert.Equal(t, 1, code, all)
 	assert.Equal(t, []string{id}, refused(v, "failed"), all)
 }
