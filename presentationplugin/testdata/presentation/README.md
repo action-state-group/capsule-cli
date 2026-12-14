@@ -54,6 +54,9 @@ copied here, where the core's tests read it.
 | `8-seller-buyer-copy` | a deal where the user sells (`party_role: seller`, typed records): the agent's statements of condition (which the user ordered, so a `represent` check passes) and refund terms (a `represent` check the user approved in their words), an offer, the buyer's recorded acceptance and the commit; the buyer's shared copy opens the agent's statements, labelled by class and checked against their sealed commitments, and none of the user's own | `deal report --share counterparty --html` (its `bundle.json` is the bundle the page carries) | written |
 | `9-seller-later-evidence` | a seller's own Receipt (`x-deal-v0`, typed records, audience `keep`) after the close, from the deal plugin's `testdata/deal/seller-later-evidence`: its condition and refund-terms statements go through `represent` checks as in fixture 8, the sale closes with the delivery's due date carried, then two later `evidence` records chain `confirms` to the close. The carrier's scan is checked and resolves the due date (`resolves_obligation`); the buyer's refund request (source `buyer_refund_request`, so its line says what it is) is a claim, so unverified, about the agent's refund-terms statement. Each shows under the close with its tier (Seller PRD §5.4, exit criterion 9) | `deal report --html` | written |
 
+
+The goldens are the archived pages of the earlier pin. Since capsule-viewer v0.37.0 removed the Outcomes and Compliance page modules, `presentation list` resolves fixtures 4 and 5 to `aac.builtin.result/v0` and a rebuilt page draws the generic Result page, so a rebuild of either differs from its golden beyond the two changes above (`TestPresentationListResolvesALegacyReportExtensionToTheResultPage`).
+
 ## What these fixtures found
 
 - **Fixture 3 got no page at first.** It was then agent-action-capsule's composed/v1
@@ -125,8 +128,8 @@ What `presentation build` shows, against these goldens (built through other comm
 | `1-rules-comparison` | yes | |
 | `2-unilateral-receipt` | no: `build-snapshot.json` | The golden is `deal report --html`, with the deal view (`capsulectl.deal-view/v0`), the deal plugin's presentation module. With no plugin module installed, `presentation list` and `presentation build` resolve the bundle to `aac.builtin.no-aggregate/v0` (`TestPresentationPassADealWithoutTheDealView`), so the page falls back. The page has no `data-sealed="x-deal-v0"` and shows the no-aggregate notice, in about a fifth of the golden's words. The evidence identifiers and `data-verify` are the golden's. |
 | `3-bilateral-composed` | yes | |
-| `4-monthly-outcome` | yes, less the card | `book report build` stamps `report-card/v1` into the bundle, and `presentation build` packages the bundle as given. Two things differ: the bundle digest, and the card's extension row (`report-card/v1 covered Covered by the file's fingerprint; not interpreted by this page's checks`). The test derives build's snapshot from the golden by exactly those two changes. |
-| `5-monthly-compliance` | yes, less the card | As fixture 4. |
+| `4-monthly-outcome` | yes, less the card (at the earlier pin; see below) | `book report build` stamps `report-card/v1` into the bundle, and `presentation build` packages the bundle as given. Two things differ: the bundle digest, and the card's extension row (`report-card/v1 covered Covered by the file's fingerprint; not interpreted by this page's checks`). The test derives build's snapshot from the golden by exactly those two changes. |
+| `5-monthly-compliance` | yes, less the card (at the earlier pin; see below) | As fixture 4. |
 | `6-generic-fallback` | yes | |
 | `6-generic-fallback-unknown-extension` | yes | The extension row reads "Covered by the file's fingerprint; not interpreted by this page's checks", which the test asserts. |
 | `7-receipt-declared-rules` | no: `build-snapshot.json` | As fixture 2. |
