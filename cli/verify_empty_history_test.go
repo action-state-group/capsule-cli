@@ -32,6 +32,10 @@ func verifyBundleValue(t *testing.T, value map[string]interface{}) (map[string]i
 	return verifyWithDirectory(t, path, "")
 }
 
+func signedTime(t *testing.T) string {
+	return emptyHistoryBundles(t)["signed"]["checkpoint"].(map[string]interface{})["timestamp"].(string)
+}
+
 func TestVerifyBundleReportsEmptyHistoryAsNoHistory(t *testing.T) {
 	bundles := emptyHistoryBundles(t)
 	signed := func() map[string]interface{} { return emptyHistoryBundles(t)["signed"] }
@@ -60,10 +64,9 @@ func TestVerifyBundleReportsEmptyHistoryAsNoHistory(t *testing.T) {
 			say, _ := result["say"].(string)
 			text := SafeError(err)
 			if c.name == "signed checkpoint" {
-				since, _ := history["since"].(string)
-				require.NotEmpty(t, since, "the signed checkpoint dates the history")
-				assert.Contains(t, say, "This file shows no history since 20")
-				assert.Contains(t, text, "no history since 20")
+				assert.Equal(t, signedTime(t), history["since"], "the signed checkpoint's own time")
+				assert.Equal(t, "This file shows no history since 2026-10-02.", say)
+				assert.Equal(t, "no history since 2026-10-02", text)
 			} else {
 				assert.NotContains(t, history, "since", "an unsigned checkpoint's own claimed time is never shown")
 				assert.Equal(t, c.say, say)
@@ -91,6 +94,7 @@ func TestVerifyBundleEmptyHistoryFailuresStayFailures(t *testing.T) {
 			result, err := verifyBundleValue(t, value)
 			assert.Equal(t, "INVALID", result["verdict"])
 			assert.Equal(t, 1, ExitCode(err))
+			assert.NotContains(t, result, "history", "a failed Bundle shows no history")
 			assert.NotContains(t, SafeError(err), "no history")
 			assert.NotContains(t, result["say"], "no history")
 		})
@@ -111,4 +115,54 @@ func TestVerifyBundleOtherBundlesCarryNoHistoryMember(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	result, _ := verifyWithDirectory(t, path, "")
 	assert.NotContains(t, result, "history")
+}
+
+// An empty-history Bundle with anything more than the shortfalls an empty
+// history always has keeps the generic incomplete reading: its checkpoint is
+// signed but no key covers it, its checkpoint is not an object, or it carries
+// a composed/v1 member that is itself incomplete.
+func TestVerifyBundleEmptyHistoryWithOtherShortfallsIsNotNoHistory(t *testing.T) {
+	rawCose, err := os.ReadFile(filepath.Join("testdata", "parent-log-witness", "mldsa-checkpoint.json"))
+	require.NoError(t, err)
+	var fixture struct {
+		Cose string `json:"cose"`
+	}
+	require.NoError(t, json.Unmarshal(rawCose, &fixture))
+	uncovered := emptyHistoryBundles(t)["signed"]
+	uncovered["checkpoint"].(map[string]interface{})["cose"] = fixture.Cose
+	notAnObject := func(checkpoint interface{}) map[string]interface{} {
+		value := emptyHistoryBundles(t)["no_checkpoint"]
+		value["checkpoint"] = checkpoint
+		return value
+	}
+	composedRaw, err := os.ReadFile(filepath.Join("testdata", "composed-v1-vectors.json"))
+	require.NoError(t, err)
+	var composedDoc struct {
+		Cases []struct {
+			ID        string                 `json:"id"`
+			Container map[string]interface{} `json:"container"`
+		} `json:"cases"`
+	}
+	require.NoError(t, json.Unmarshal(composedRaw, &composedDoc))
+	withComposed := emptyHistoryBundles(t)["signed"]
+	for _, c := range composedDoc.Cases {
+		if c.ID == "agree" {
+			withComposed["extensions"] = c.Container["extensions"]
+		}
+	}
+	require.Contains(t, withComposed, "extensions")
+	for name, value := range map[string]map[string]interface{}{
+		"checkpoint no key covers":   uncovered,
+		"checkpoint is a string":     notAnObject("broken"),
+		"checkpoint is null":         notAnObject(nil),
+		"incomplete composed member": withComposed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := verifyBundleValue(t, value)
+			assert.Equal(t, "INCOMPLETE", result["verdict"])
+			assert.Equal(t, 3, ExitCode(err))
+			assert.NotContains(t, result["say"], "no history")
+			assert.NotContains(t, SafeError(err), "no history")
+		})
+	}
 }

@@ -206,7 +206,9 @@ func onlyEmptyHistoryShortfalls(claims []aacbundle.ClaimResult) bool {
 		if c.Status == "pass" && len(c.Findings) == 0 {
 			continue
 		}
-		if c.Status != "withheld" {
+		// A withheld claim with no finding is some other member's (a composed
+		// member, a served refusal, an extension reader) not shown.
+		if c.Status != "withheld" || len(c.Findings) == 0 {
 			return false
 		}
 		for _, f := range c.Findings {
@@ -421,7 +423,11 @@ func assessBundle(value map[string]interface{}, result aacbundle.VerificationRes
 	if env != nil {
 		// Assigned last, so the containing bundle's reading wins over a
 		// composed member's.
-		env.noHistory = result.History != nil && verdict == "INCOMPLETE" && onlyEmptyHistoryShortfalls(claims)
+		// A checkpoint that is present but not an object is malformed, which AAC
+		// reads as an absent one: it is not shown as no history.
+		_, stated := value["checkpoint"]
+		_, object := value["checkpoint"].(map[string]interface{})
+		env.noHistory = result.History != nil && verdict == "INCOMPLETE" && (!stated || object) && onlyEmptyHistoryShortfalls(claims)
 	}
 
 	digest := ""
@@ -447,7 +453,8 @@ func assessBundle(value map[string]interface{}, result aacbundle.VerificationRes
 	// Printed only for a well-formed empty-history Bundle, so no other
 	// bundle's output changes. since is AAC's: the checkpoint's own time only
 	// when its signature verifies.
-	if result.History != nil {
+	// A failed Bundle (a broken checkpoint signature, say) shows no history.
+	if result.History != nil && verdict != "INVALID" {
 		history := map[string]any{"state": result.History.State}
 		if result.History.Since != nil {
 			history["since"] = *result.History.Since
