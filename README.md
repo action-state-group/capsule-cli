@@ -1105,7 +1105,7 @@ inclusion through cll-go. It does not prove producer signatures or business trut
 No trusted external prefix/time is inferred merely from a self-consistent checkpoint.
 
 `verify --bundle BUNDLE.json` checks an Evidence Bundle (`evidence-bundle/v2`,
-draft-mih-zhang-agent-disclosure-bundle-01) offline. It needs no network, and
+draft-mih-zhang-agent-disclosure-bundle-03) offline. It needs no network, and
 no profile or key unless a record is signed with ML-DSA
 ([ML-DSA records in a bundle](#mldsa-records-in-a-bundle)). It checks:
 
@@ -1121,13 +1121,11 @@ no profile or key unless a record is signed with ML-DSA
 
 The verdict also applies parts of AAC's strict reading, which goes beyond Disclosure Bundle -01: the record and producer-signature checks; for a `producer-selected` bundle (a selection -01 does not define; -03 §6.2 does), the strict interval coverage and per-record membership; and the strict `category_coverage` check. A bundle whose `category_coverage` member fails `category_coverage_form` or `category_coverage_signature` prints `INVALID`, as AAC's strict verifier does, and the report lists the member's five properties. `verify --bundle` supplies no category sets, Evidence Request or record categories, so `category_coverage_set_registered`, `category_coverage_request` and `category_coverage_consistency` are not decided here (they print `NOT_PRESENT`, `INCONCLUSIVE` or `NOT_CHECKED`) and never change the verdict.
 The output names the reading in `checked_against`:
-`{"checks": "aac-strict", "bundle_draft": "draft-mih-zhang-agent-disclosure-bundle-01"}`.
+`{"checks": "aac-strict", "bundle_draft": "draft-mih-zhang-agent-disclosure-bundle-03"}`.
 These are the only values today, and the set is closed; a new value is a new release note.
-The posted revision of the draft is -03. `verify --bundle` does not yet meet it: it
-reports an empty-history Bundle (-03 §3.1) as `INVALID`
-([agent-action-capsule#925](https://github.com/action-state-group/agent-action-capsule/issues/925)),
-so it still names -01. `composed/v1` (below) is already checked as -03 §8.2
-describes, apart from an empty-history member.
+The posted revision of the draft is -03, and `verify --bundle` meets it for the empty-history Bundle (-03 §3.1):
+a well-formed one is not `INVALID`. Its verdict is `INCOMPLETE` (exit 3, so a script that takes only exit 0 as clean still refuses it), the report carries `"history": {"state": "none", "since": "<checkpoint time>"}` (`since` only when the checkpoint's signature verifies), and the line a reader sees says "This file shows no history since <date>." (or "This file shows no history." for a Bundle with no checkpoint or no `cose`). A broken or null `cose`, or a root, certificate or disclosures on an empty history, still fails. A profile that pins a wording pack from before this release falls back to the built-in pack as a whole (`profile update --wording` pins the new one).
+A parent-log-witness checkpoint that no key covers (`checkpoint_unverified`) makes the verdict `INCOMPLETE`, as it does in AAC's strict reading. `composed/v1` (below) is checked as -03 §8.2 describes.
 Each member bundle of a `composed/v1` block carries the same `checked_against`.
 
 It prints each claim's status and the bundle digest. A `composed/v1` extension is verified
