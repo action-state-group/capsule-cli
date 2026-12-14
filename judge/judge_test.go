@@ -452,8 +452,8 @@ func TestCalibrationSummarizeRatingLabelComparedToVerdict(t *testing.T) {
 	assert.EqualValues(t, 1000000, pin["agreement_rate_micros"])
 }
 
-// TestCalibrationSummarizePairKinds covers each pair kind of Steven's ruling
-// (ops evidence-network 857f8a4a): agreement is scored only where both sides
+// TestCalibrationSummarizePairKinds covers each pair kind of the rule in #702:
+// agreement is scored only where both sides
 // are met or not_met; not_evaluable and out_of_scope pairs are separate
 // counts, disjoint, and nothing disappears (rated = sum of the four).
 func TestCalibrationSummarizePairKinds(t *testing.T) {

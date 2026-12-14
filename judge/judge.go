@@ -413,7 +413,7 @@ const (
 
 // classifyPair decides how a rated pair counts, from the report verdict and
 // the rating label when the rating carries one (a bare agrees_with_judge
-// carries none, so the verdict alone decides). Steven's ruling: agreement is
+// carries none, so the verdict alone decides). The rule (#702): agreement is
 // scored only where both sides are met or not_met; not_evaluable and
 // out_of_scope pairs are separate counts. The counts are disjoint, so a pair
 // holding both kinds is a not_evaluable pair (priority not_evaluable, then
