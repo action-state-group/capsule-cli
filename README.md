@@ -470,9 +470,11 @@ carries its bundle in the link and takes no `--html`.
 **Pages need the `presentation` plugin.** The core carries no page runtime: it
 hands every `--html` line, and `presentation build` and `presentation list`,
 to `capsulectl-presentation` (built from this repository's
-`cmd/capsulectl-presentation`, released beside capsulectl as
-`capsulectl-presentation-<version>-<os>-<arch>`). Install it once from the same
-release as capsulectl: save the release's
+`cmd/capsulectl-presentation`, released from this repository as
+`capsulectl-presentation-<version>-<os>-<arch>`). Install it once beside the
+capsulectl release it was built for (`capsulectl plugin install` refuses a plugin
+built for another release). The plugin has its own version number; its release
+notes name the capsulectl release it was built for. From that plugin release, save the
 `capsulectl-presentation-<version>-<os>-<arch>` file as `capsulectl-presentation`,
 then `capsulectl plugin install ./capsulectl-presentation`.
 Without it, `--html` refuses before it reads anything, writes a file or records

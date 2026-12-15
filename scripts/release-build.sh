@@ -12,6 +12,16 @@ VERSION="${1:?version, e.g. v0.1.0}"
 COMMIT="${2:?full commit sha}"
 OUT="${3:?output directory}"
 PKG=github.com/action-state-group/capsule-cli/cli
+# The result and presentation plugins are built against the released capsulectl
+# core (go.mod pins it), not against this repository's cli package, so their
+# handshake core_version is that release: capsule-evidence's own release build
+# sets the same bare version (v0.1.17) on the same variable. The plugin's own
+# release and commit go in PluginVersion and PluginCommit; the core's commit is
+# not known here, so CLICommit stays unset.
+CORE_MOD=github.com/action-state-group/capsule-evidence/capsulectl
+CORE_PKG=$CORE_MOD/cli
+CORE_PLUGINS=" presentation result "
+CORE_VERSION=$(go list -m -f '{{.Version}}' "$CORE_MOD")
 TARGETS=(linux/amd64 linux/arm64 darwin/arm64)
 PLUGINS=(presentation judge calibration contract discover map result settlement)
 
@@ -26,10 +36,15 @@ for target in "${TARGETS[@]}"; do
   built+=("capsulectl-$VERSION-$os-$arch")
   # The page renderer and the commands outside the base verbs are plugins
   # (cmd/capsulectl-<name>), built from the same commit and ldflags so each
-  # core_version matches.
+  # core_version matches; presentation and result carry the capsulectl core
+  # release they are built against instead.
   for plugin in "${PLUGINS[@]}"; do
+    pluginflags=$ldflags
+    if [[ "$CORE_PLUGINS" == *" $plugin "* ]]; then
+      pluginflags="-s -w -buildid= -X $CORE_PKG.CLIVersion=$CORE_VERSION -X $CORE_PKG.PluginVersion=$VERSION -X $CORE_PKG.PluginCommit=$COMMIT"
+    fi
     GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-      -ldflags "$ldflags" -o "$OUT/capsulectl-$plugin-$VERSION-$os-$arch" ./cmd/capsulectl-"$plugin"
+      -ldflags "$pluginflags" -o "$OUT/capsulectl-$plugin-$VERSION-$os-$arch" ./cmd/capsulectl-"$plugin"
     built+=("capsulectl-$plugin-$VERSION-$os-$arch")
   done
 done

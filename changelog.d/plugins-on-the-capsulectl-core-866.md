@@ -1,0 +1,3 @@
+### Changed (plugins): the result and presentation plugins are built against the released capsulectl core
+
+`capsulectl-result` and `capsulectl-presentation` now import `capsule-evidence/capsulectl/cli` (v0.1.17) instead of this repository's `cli` package, and `scripts/release-build.sh` sets that package's `CLIVersion` to the pinned capsulectl release. Their handshake `core_version` is therefore that capsulectl release, so `capsulectl plugin install` accepts them beside the released capsulectl with no `--allow-version-mismatch`. The other plugins and capsule-cli's own `capsulectl` are built as before. ([#866](https://github.com/action-state-group/capsule-cli/issues/866))

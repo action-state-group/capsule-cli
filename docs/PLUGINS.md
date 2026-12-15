@@ -294,7 +294,11 @@ another root.
 - The handshake's `version` stays free text on the wire.
 - **Plugins that embed the core.** A plugin built from this repository's host
   package carries the core release it embeds, its `core_version`, which is
-  expected to equal the core's. A plugin that declares none is not checked:
+  expected to equal the core's. The result and presentation plugins are built
+  against the released capsulectl core (capsule-evidence/capsulectl/cli) and
+  scripts/release-build.sh sets its `CLIVersion` to the capsulectl release this
+  repository's `go.mod` pins, so their `core_version` is that release. A plugin
+  that declares none is not checked:
   - `plugin install` refuses a mismatch on a release core unless
     `--allow-version-mismatch` is given.
   - A development core does not check it.

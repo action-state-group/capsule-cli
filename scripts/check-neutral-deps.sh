@@ -11,6 +11,7 @@ neutral=(
   github.com/action-state-group/agent-action-capsule/go
   github.com/action-state-group/capsule-cli
   github.com/action-state-group/capsule-evidence/go
+  github.com/action-state-group/capsule-evidence/capsulectl
   github.com/action-state-group/capsule-viewer/go
   github.com/action-state-group/checkpointed-local-log/go
 )

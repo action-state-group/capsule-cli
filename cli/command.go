@@ -157,7 +157,7 @@ func unknownCommandError(root *cobra.Command, name string, err error) error {
 	}
 	if word == "presentation" {
 		// The page renderer's own commands (capsule-cli#719).
-		msg += "; presentation build and list are the presentation plugin's: install it with `capsulectl plugin install ./capsulectl-presentation` (the capsulectl-presentation file of the release that carries this capsulectl)"
+		msg += "; presentation build and list are the presentation plugin's: install it with `capsulectl plugin install ./capsulectl-presentation` (the capsulectl-presentation file built for this capsulectl release)"
 		return InputError(msg + "; " + help)
 	}
 	msg += "; a plugin's verb needs its plugin: `capsulectl plugin ls` lists the installed ones and `capsulectl plugin install ./<plugin file>` installs one"

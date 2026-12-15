@@ -2,7 +2,7 @@ package presentationplugin
 
 import (
 	"encoding/json"
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 	"os"
 	"path/filepath"
 	"strings"
