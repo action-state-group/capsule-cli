@@ -13,10 +13,10 @@
       "module": "github.com/action-state-group/agent-action-capsule/go"
     },
     {
-      "component": "capsule-emit-go",
+      "component": "capsule-evidence-go",
       "kind": "gomod",
       "file": "go.mod",
-      "module": "github.com/action-state-group/capsule-emit/go"
+      "module": "github.com/action-state-group/capsule-evidence/go"
     },
     {
       "component": "capsule-viewer-go",
@@ -46,6 +46,10 @@
   ],
   "ignore": [
     {
+      "path": ".github/workflows/release.yml",
+      "reason": "names the capsulectl core module only to print the release it is built against in the release notes; the release set holds no pin for that module"
+    },
+    {
       "path": "action.yml",
       "reason": "builds capsulectl from this checkout; names agent-action-capsule only in input help and a link"
     },
@@ -68,6 +72,10 @@
     {
       "path": "scripts/pr-capsule-seal.sh",
       "reason": "names agent-action-capsule verify in an output comment"
+    },
+    {
+      "path": "scripts/release-build.sh",
+      "reason": "reads the capsulectl core release from go.mod to set the result and presentation plugins' core_version; the release set holds no pin for that module"
     }
   ],
   "vendored": {

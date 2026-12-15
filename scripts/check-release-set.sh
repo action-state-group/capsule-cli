@@ -19,7 +19,7 @@ if (($# > 0)); then
 fi
 
 repo=action-state-group/evidencebook
-checker=306e256e4ddd57a13f9521c2ee3718204b219460
+checker=5d2db0cc3c8c4f9cb7e807609d84c8c30df8fab9
 
 set_no=$(sed -n 's/^release_set=\([0-9][0-9]*\)$/\1/p' release-set.pin)
 if [[ -z "$set_no" ]]; then
