@@ -87,7 +87,7 @@ type Input struct {
 	Candidates []cosekey.Key
 	// Policy maps a sealer role (payer, payee) to the hex keys the verifier
 	// accepts for it: an Ed25519 public key, or an ML-DSA key's hex SHA-256
-	// COSE Key Thumbprint (the form Result.Keys names it by). Nil means no key policy: the
+	// COSE Key Thumbprint (the form Result.Keys names it by; for an ML-DSA-87 key, its SHA-384 one too). Nil means no key policy: the
 	// sealer_not_authorized_for_role check is not performed, and each leg's
 	// authenticated key is still reported for the caller's own policy (§3).
 	Policy map[string][]string

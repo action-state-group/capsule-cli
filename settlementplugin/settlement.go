@@ -54,7 +54,7 @@ func AddSettlementStatusFlags(cmd *cobra.Command) {
 	cmd.Flags().StringArray("object", nil, "A wrapped object's exact octets (repeatable), matched to wrapped entries by SHA-256; used to read the x402 scheme and to detect re-signing")
 	cmd.Flags().StringArray("payer-key", nil, "A key accepted for the payer (repeatable), in lowercase hex: an Ed25519 public key (64 characters), or the COSE Key Thumbprint of an ML-DSA key (SHA-256, 64 characters; for ML-DSA-87 also SHA-384, 96)")
 	cmd.Flags().StringArray("payee-key", nil, "A key accepted for the payee (repeatable), in lowercase hex: an Ed25519 public key (64 characters), or the COSE Key Thumbprint of an ML-DSA key (SHA-256, 64 characters; for ML-DSA-87 also SHA-384, 96)")
-	cmd.Flags().StringArray("candidate-key-file", nil, "A public COSE_Key file (CBOR) of an ML-DSA-65 or ML-DSA-87 signer, so that signer's legs can be verified (repeatable). An ML-DSA leg names its key only by thumbprint; an Ed25519 leg carries its key and needs no file. This sets no key policy: use --payer-key/--payee-key for that")
+	cmd.Flags().StringArray("candidate-key-file", nil, "A public COSE_Key file (CBOR) of an ML-DSA-65 or ML-DSA-87 signer, so that signer's legs can be verified (repeatable). An ML-DSA leg names its key only by thumbprint, so without this file it reads envelope_key_unresolved; an Ed25519 leg carries its key and needs no file. This sets no key policy: use --payer-key/--payee-key for that")
 }
 
 // settlementInput is the verifier's input: the given legs and objects, then
