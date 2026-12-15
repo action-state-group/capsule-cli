@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/action-state-group/capsule-cli/cli"
 	"regexp"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	"github.com/action-state-group/capsule-cli/cli"
 	"github.com/action-state-group/capsule-cli/settlement"
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/spf13/cobra"
@@ -51,8 +52,9 @@ func runSettlementStatus(c *cobra.Command, _ []string) error {
 func AddSettlementStatusFlags(cmd *cobra.Command) {
 	cmd.Flags().StringArray("leg", nil, "A leg record file (repeatable): an artifact.Record or a bare Capsule with an inline signature and key_id")
 	cmd.Flags().StringArray("object", nil, "A wrapped object's exact octets (repeatable), matched to wrapped entries by SHA-256; used to read the x402 scheme and to detect re-signing")
-	cmd.Flags().StringArray("payer-key", nil, "An Ed25519 public key (hex) accepted for the payer (repeatable)")
-	cmd.Flags().StringArray("payee-key", nil, "An Ed25519 public key (hex) accepted for the payee (repeatable)")
+	cmd.Flags().StringArray("payer-key", nil, "A key accepted for the payer (repeatable), 64 lowercase hex characters: an Ed25519 public key, or the SHA-256 COSE Key Thumbprint of an ML-DSA key")
+	cmd.Flags().StringArray("payee-key", nil, "A key accepted for the payee (repeatable), 64 lowercase hex characters: an Ed25519 public key, or the SHA-256 COSE Key Thumbprint of an ML-DSA key")
+	cmd.Flags().StringArray("candidate-key-file", nil, "A public COSE_Key file (CBOR) of an ML-DSA-65 or ML-DSA-87 signer, to verify that signer's legs under (repeatable): an ML-DSA envelope names its key only by thumbprint, an Ed25519 one carries its key and needs no file; it changes no key policy, so pass --payer-key/--payee-key for that")
 }
 
 // settlementInput is the verifier's input: the given legs and objects, then
@@ -84,9 +86,21 @@ func SettlementInput(c *cobra.Command, legs []settlement.Leg, held map[string][]
 	for flag, keys := range map[string][]string{"--payer-key": payerKeys, "--payee-key": payeeKeys} {
 		for _, key := range keys {
 			if !publicKeyHexPattern.MatchString(key) {
-				return settlement.Input{}, cli.InputError(flag + " must be a 32-byte Ed25519 public key in lowercase hex (64 characters)")
+				return settlement.Input{}, cli.InputError(flag + " must be an Ed25519 public key or an ML-DSA key's SHA-256 COSE Key Thumbprint, in lowercase hex (64 characters)")
 			}
 		}
+	}
+	candidatePaths, _ := c.Flags().GetStringArray("candidate-key-file")
+	for _, path := range candidatePaths {
+		octets, err := cli.ReadInput(path)
+		if err != nil {
+			return settlement.Input{}, err
+		}
+		key, err := cosekey.Parse(octets)
+		if err != nil {
+			return settlement.Input{}, cli.InputError("--candidate-key-file " + path + ": " + err.Error())
+		}
+		in.Candidates = append(in.Candidates, key)
 	}
 	if len(payerKeys) > 0 || len(payeeKeys) > 0 {
 		in.Policy = map[string][]string{settlement.RolePayer: payerKeys, settlement.RolePayee: payeeKeys}
