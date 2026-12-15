@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var publicKeyHexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var publicKeyHexPattern = regexp.MustCompile(`^([0-9a-f]{64}|[0-9a-f]{96})$`)
 
 // settlementCommands is `capsulectl settlement`: the settlement leg records of
 // draft-mih-agent-settlement-records-00, read and checked offline.
@@ -52,9 +52,9 @@ func runSettlementStatus(c *cobra.Command, _ []string) error {
 func AddSettlementStatusFlags(cmd *cobra.Command) {
 	cmd.Flags().StringArray("leg", nil, "A leg record file (repeatable): an artifact.Record or a bare Capsule with an inline signature and key_id")
 	cmd.Flags().StringArray("object", nil, "A wrapped object's exact octets (repeatable), matched to wrapped entries by SHA-256; used to read the x402 scheme and to detect re-signing")
-	cmd.Flags().StringArray("payer-key", nil, "A key accepted for the payer (repeatable), 64 lowercase hex characters: an Ed25519 public key, or the SHA-256 COSE Key Thumbprint of an ML-DSA key")
-	cmd.Flags().StringArray("payee-key", nil, "A key accepted for the payee (repeatable), 64 lowercase hex characters: an Ed25519 public key, or the SHA-256 COSE Key Thumbprint of an ML-DSA key")
-	cmd.Flags().StringArray("candidate-key-file", nil, "A public COSE_Key file (CBOR) of an ML-DSA-65 or ML-DSA-87 signer, to verify that signer's legs under (repeatable): an ML-DSA envelope names its key only by thumbprint, an Ed25519 one carries its key and needs no file; it changes no key policy, so pass --payer-key/--payee-key for that")
+	cmd.Flags().StringArray("payer-key", nil, "A key accepted for the payer (repeatable), in lowercase hex: an Ed25519 public key (64 characters), or the COSE Key Thumbprint of an ML-DSA key (SHA-256, 64 characters; for ML-DSA-87 also SHA-384, 96)")
+	cmd.Flags().StringArray("payee-key", nil, "A key accepted for the payee (repeatable), in lowercase hex: an Ed25519 public key (64 characters), or the COSE Key Thumbprint of an ML-DSA key (SHA-256, 64 characters; for ML-DSA-87 also SHA-384, 96)")
+	cmd.Flags().StringArray("candidate-key-file", nil, "A public COSE_Key file (CBOR) of an ML-DSA-65 or ML-DSA-87 signer, so that signer's legs can be verified (repeatable). An ML-DSA leg names its key only by thumbprint; an Ed25519 leg carries its key and needs no file. This sets no key policy: use --payer-key/--payee-key for that")
 }
 
 // settlementInput is the verifier's input: the given legs and objects, then
@@ -86,7 +86,7 @@ func SettlementInput(c *cobra.Command, legs []settlement.Leg, held map[string][]
 	for flag, keys := range map[string][]string{"--payer-key": payerKeys, "--payee-key": payeeKeys} {
 		for _, key := range keys {
 			if !publicKeyHexPattern.MatchString(key) {
-				return settlement.Input{}, cli.InputError(flag + " must be an Ed25519 public key or an ML-DSA key's SHA-256 COSE Key Thumbprint, in lowercase hex (64 characters)")
+				return settlement.Input{}, cli.InputError(flag + " must be an Ed25519 public key or an ML-DSA key's COSE Key Thumbprint, in lowercase hex (64 characters, or 96 for an ML-DSA-87 SHA-384 thumbprint)")
 			}
 		}
 	}

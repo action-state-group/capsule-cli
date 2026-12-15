@@ -97,6 +97,20 @@ func TestAnMLDSA87LegWithASHA384KidIsNamedByTheSHA256Thumbprint(t *testing.T) {
 	assertLegKeys(t, f, result, payer, payee)
 }
 
+func TestAnMLDSA87RolePolicyMayNameTheSHA384Thumbprint(t *testing.T) {
+	payer := newMLDSASigner(t, mldsa.MLDSA87(), 3, true)
+	payee := newMLDSASigner(t, mldsa.MLDSA87(), 4, true)
+	f := mldsaDeal(t, payer, payee)
+	f.in.Candidates = []cosekey.Key{payer.key, payee.key}
+	f.in.Policy = map[string][]string{
+		RolePayer: {hex.EncodeToString(cosekey.Thumbprint(payer.key, crypto.SHA384))},
+		RolePayee: {hex.EncodeToString(cosekey.Thumbprint(payee.key, crypto.SHA384))},
+	}
+	result := Verify(f.in)
+	assert.Empty(t, result.Failures)
+	assert.Equal(t, PaymentAgreed, firstPayment(result))
+}
+
 func TestAnMLDSALegNoCandidateCoversIsEnvelopeKeyUnresolved(t *testing.T) {
 	payer := newMLDSASigner(t, mldsa.MLDSA65(), 1, false)
 	payee := newMLDSASigner(t, mldsa.MLDSA65(), 2, false)

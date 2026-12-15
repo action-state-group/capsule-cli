@@ -148,6 +148,6 @@ func TestSettlementStatusCandidateKeyFileErrors(t *testing.T) {
 func TestSettlementStatusKeyPolicyHelpNamesBothKeyForms(t *testing.T) {
 	out, err := invoke(t, "", "settlement", "status", "--help")
 	require.NoError(t, err)
-	assert.Contains(t, out, "SHA-256 COSE Key Thumbprint of an ML-DSA key")
+	assert.Contains(t, out, "COSE Key Thumbprint of an ML-DSA key (SHA-256, 64 characters; for ML-DSA-87 also SHA-384, 96)")
 	assert.Contains(t, out, "--candidate-key-file")
 }

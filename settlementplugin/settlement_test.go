@@ -11,6 +11,7 @@ import (
 
 	"github.com/action-state-group/capsule-cli/settlement"
 	"github.com/action-state-group/capsule-emit/go/artifact"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -155,6 +156,14 @@ func TestSettlementStatusInputErrors(t *testing.T) {
 	args := writeSettlementCase(t, "pos-x402-one-sided-payee", nil, nil)
 	_, err = invoke(t, "", append(args, "--payer-key", "nothex")...)
 	assert.ErrorContains(t, err, "--payer-key must be")
+	_, err = invoke(t, "", append(args, "--payee-key", strings.Repeat("a", 80))...)
+	assert.ErrorContains(t, err, "--payee-key must be")
+	cmd := &cobra.Command{}
+	AddSettlementStatusFlags(cmd)
+	require.NoError(t, cmd.Flags().Set("payee-key", strings.Repeat("a", 96)))
+	in, err := SettlementInput(cmd, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{strings.Repeat("a", 96)}, in.Policy[settlement.RolePayee])
 	bad := filepath.Join(t.TempDir(), "bad.json")
 	require.NoError(t, os.WriteFile(bad, []byte(`{"capsule_id":"x","spec_version":"x","format_version":"4","signature":"zz","key_id":"x"}`), 0o600))
 	_, err = invoke(t, "", "settlement", "status", "--leg", bad)
