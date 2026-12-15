@@ -627,7 +627,7 @@ override is enabled.
 | `contractplugin/schemas/` | the embedded evidence-contract schema (a byte copy of capsule-engine's, pinned by digest) |
 | `schemas/skill-spec-v0.json` | the schema a skill spec is validated against |
 | `skills/` | the `capsulectl` skill and the `capsulectl-discover` plugin skill (both generated), with a contributor demo script; `skills/SKILL-SPEC.md` is the spec format |
-| `action.yml` | the `Seal PR Capsule` GitHub Action ([below](#github-action-seal-a-capsule-per-pull-request)); its profile is [docs/PR-CAPSULE-PROFILE.md](docs/PR-CAPSULE-PROFILE.md), and `scripts/pr-capsule-*.sh` are its steps |
+| `action.yml` | the `Seal PR Capsule` GitHub Action ([below](#github-action-seal-a-capsule-per-pull-request)); its profile is [capsulectl/docs/PR-CAPSULE-PROFILE.md in capsule-evidence](https://github.com/action-state-group/capsule-evidence/blob/main/capsulectl/docs/PR-CAPSULE-PROFILE.md), and `scripts/pr-capsule-*.sh` are its steps |
 | `docs/` | plugins, release transparency, the test-account harness, the PR capsule profile, and design notes |
 | `examples/` | a workflow file to copy: adopting the PR-capsule action |
 | `scripts/` | `test.sh` (`make test`), `release-build.sh` (the reproducible release build), the PR-capsule steps, `check-html-render.sh`, which opens the report example's page in headless Chrome (with `lib/page-checks.sh`), and the CI checks `check-neutral-deps.sh` and `check-moved-paths.sh` |
