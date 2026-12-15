@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.16
+
+### Added (plugins): the handshake carries `ledger_offline`
+
+The plugin host emits the optional `cli-plugin/v1` handshake member `ledger_offline` (boolean, omitted when false) from `PluginMetadata.LedgerOffline`, and the `contract`, `discover`, `judge`, `calibration`, `map` and `settlement` plugins declare it true: each says for itself that it never reads or writes a profile's log, so it keeps running on a ledger profile once the core stops naming plugins (capsule-evidence#903). `docs/PLUGINS.md` defines the member. This core still decides by name; an older capsulectl ignores the member. ([#861](https://github.com/action-state-group/capsule-cli/issues/861))
+
 ## v0.1.15
 
 - **Changed:** `verify --history` no longer holds back an inference-service-history answer that publishes `verdict_counts`: with agent-action-capsule `go/v0.28.0`, which reads that member, `artifact_form`, `units`, `labels`, `period_alignment` and `period_floor` are reported as the verifier decides and the answer can be ACCEPTED (agent-action-capsule#723). An inference-service-history answer whose envelope has a FAIL (for example `verification_binding`) is now NOT_ACCEPTED, exit 1, where the verifier alone accepted it.
