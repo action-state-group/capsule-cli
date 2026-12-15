@@ -24,6 +24,20 @@
 - `capsulectl http poll --wait` reads a 202's status resource until the window closes: never before the responder's `Retry-After` while it falls inside the window (one past the window is cut to a final read one second after it) (`http ask` now prints it as `retry_after`, and `--not-before` takes it), with exponential backoff and jitter without one, up to `--max-retries` (a run the cap or an interrupt stops before the window closes says the final read is still due), and takes the final read after the window. (#844)
 
 - `verify --bundle` reports a well-formed empty-history Bundle as no history, not `INVALID`: the verdict is `INCOMPLETE` (exit 3) with a `history` member, the line a reader sees says "This file shows no history since <date>." (no date when the checkpoint is unsigned or absent), and `checked_against` names draft-mih-zhang-agent-disclosure-bundle-03. A parent-log-witness checkpoint that no key covers now makes the verdict `INCOMPLETE` instead of leaving it `VALID`, and `VerifyProducedBundle` refuses a bundle whose checkpoint is unsigned or that no key covers. A profile that pins an older wording pack falls back to the built-in pack as a whole until it pins the new one. (#813, #821)
+- **Changed:** `docs/CHECK-PLUGIN.md` and `docs/PR-CAPSULE-PROFILE.md` are now pointers to the maintained copies in capsule-evidence (`capsulectl/docs/`), each with a link to the last local copy, so the two copies stop drifting. (action-state-group/capsule-evidence#882)
+
+### Fixed: a failed command's spoken line says what failed, and an untrusted signer is named
+
+- The spoken error lines no longer say "I've stopped" for a command that is not the whole run: they say that step did not finish (or was not run, or could not be recorded) and state only what that case establishes about payment and recording.
+- A record signed by a key the profile does not list is now spoken as "signed with a key that isn't on my trusted list" (or, for the profile's own signing key, "My signing key isn't on my own trusted list") instead of "Something went wrong on this device". The `error` line, exit codes and JSON members are unchanged.
+- Upgrade note: the built-in pack gains two keys (`say.error.cause.untrusted_signer`, `say.error.cause.own_key_untrusted`). A profile that pins its own wording pack without them falls back to the built-in words for everything and its results carry `"wording": "built-in"` until the pack is updated and pinned again.
+
+### Fixed: a `ledger` profile no longer reports an unlisted ML-DSA signer as a changed record
+
+- A `ledger` profile resolves an ML-DSA record's signature with the public key the ledger stored beside it. A record signed by a key the profile does not list is graded could not check (exit 3), not `failed`, and `get` refuses it as an untrusted producer.
+- A `ledger` profile with no trusted key now reads ML-DSA records.
+- Known limitation: a record whose stored key was purged, from a signer the profile does not list, is still `failed`, although that does not show it changed (capsule-evidence#881).
+- The untrusted-producer message names `trusted_cose_keys` as well as `trusted_keys` (capsule-cli#809).
 
 ## v0.1.14
 
