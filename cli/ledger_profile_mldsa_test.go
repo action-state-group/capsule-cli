@@ -160,7 +160,7 @@ func TestLedgerTrustsMLDSARecordsUnderListedKeys(t *testing.T) {
 	assert.Contains(t, out+errOut, "not authorized by the profile trusted_keys or trusted_cose_keys")
 	var spoken map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &spoken), out)
-	assert.Contains(t, spoken["say"], "This was signed by someone the profile doesn't trust, so I can't use it.")
+	assert.Contains(t, spoken["say"], "This was signed by someone who isn't on my trusted list, so I can't use it.")
 	assert.NotContains(t, spoken["say"], "Something went wrong on this device")
 
 	code, out, errOut = runCapsulectl(t, "cll", "list", "--profile", "led")
