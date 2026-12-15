@@ -391,9 +391,13 @@ as it finds any plugin, by name on a trusted root, with no vendor check: the
 trusted roots' ownership and permission checks are what keep a lookalike
 out. `verify` and `countersign verify` are never handed over.
 
-A plugin builds against capsule-cli's host package,
-`github.com/action-state-group/capsule-cli/cli`, required at a capsulectl
-release: build it in its own repository, or install its release assets.
+A plugin built for the released capsulectl core imports that core's host
+package, `github.com/action-state-group/capsule-evidence/capsulectl/cli`,
+required at a capsulectl release (the result and presentation plugins here do).
+The other plugins in this repository still build against capsule-cli's own host
+package, `github.com/action-state-group/capsule-cli/cli`, until the core
+consumption left open on #859 lands. Build a plugin in its own repository, or
+install its release assets.
 
 ## Help groups
 
