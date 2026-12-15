@@ -1,1 +1,0 @@
-- `docs/CHECK-PLUGIN.md` and `docs/PR-CAPSULE-PROFILE.md` are now pointers to the maintained copies in capsule-evidence (`capsulectl/docs/`), each with a link to the last local copy, so the two copies stop drifting. (action-state-group/capsule-evidence#882)
