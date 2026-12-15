@@ -1,3 +1,0 @@
-### Added (plugins): the handshake carries `ledger_offline`
-
-The plugin host emits the optional `cli-plugin/v1` handshake member `ledger_offline` (boolean, omitted when false) from `PluginMetadata.LedgerOffline`, and the `contract`, `discover`, `judge`, `calibration`, `map` and `settlement` plugins declare it true: each says for itself that it never reads or writes a profile's log, so it keeps running on a ledger profile once the core stops naming plugins (capsule-evidence#903). `docs/PLUGINS.md` defines the member. This core still decides by name; an older capsulectl ignores the member. ([#861](https://github.com/action-state-group/capsule-cli/issues/861))
