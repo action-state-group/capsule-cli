@@ -15,8 +15,9 @@ package settlement
 import (
 	"encoding/hex"
 	"slices"
+	"strings"
 
-	"github.com/action-state-group/agent-action-capsule/go/envelope"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	aacsettlement "github.com/action-state-group/agent-action-capsule/go/settlement"
 )
 
@@ -79,8 +80,14 @@ type Input struct {
 	// Objects are wrapped objects' octets the verifier holds, keyed by their
 	// SHA-256 in lowercase hex. A wrapped entry's own content is used too.
 	Objects map[string][]byte
-	// Policy maps a sealer role (payer, payee) to the hex Ed25519 public keys
-	// the verifier accepts for it. Nil means no key policy: the
+	// Candidates are the public COSE keys an ML-DSA leg's envelope can be
+	// verified under: such a leg names its key only by thumbprint. A leg no
+	// candidate covers is envelope_key_unresolved. They are verification
+	// material only and change no key policy.
+	Candidates []cosekey.Key
+	// Policy maps a sealer role (payer, payee) to the hex keys the verifier
+	// accepts for it: an Ed25519 public key, or an ML-DSA key's hex SHA-256
+	// COSE Key Thumbprint (the form Result.Keys names it by; for an ML-DSA-87 key, its SHA-384 one too). Nil means no key policy: the
 	// sealer_not_authorized_for_role check is not performed, and each leg's
 	// authenticated key is still reported for the caller's own policy (§3).
 	Policy map[string][]string
@@ -139,14 +146,13 @@ type Result struct {
 // reports its answer by the caller's labels.
 func Verify(in Input) Result {
 	capsules := make([]interface{}, 0, len(in.Legs))
-	keys := make([]string, len(in.Legs))
-	for i, l := range in.Legs {
-		capsules = append(capsules, wireCapsule(l, &keys[i]))
+	for _, l := range in.Legs {
+		capsules = append(capsules, wireCapsule(l))
 	}
-	aac := aacsettlement.Verify(aacsettlement.Input{Capsules: capsules, WrappedObjects: in.Objects, KeyPolicy: in.Policy})
+	aac := aacsettlement.VerifyWithKeys(aacsettlement.Input{Capsules: capsules, WrappedObjects: in.Objects, KeyPolicy: in.Policy}, in.Candidates)
 	views := make([]legView, len(in.Legs))
 	for i, l := range in.Legs {
-		views[i] = newLegView(l, capsules[i], keys[i], in)
+		views[i] = newLegView(l, capsules[i], in)
 	}
 	markUnresolved(views)
 
@@ -205,27 +211,20 @@ func Verify(in Input) Result {
 }
 
 // wireCapsule is the leg as the verifier reads it: the Capsule carrying its
-// Producer Envelope as signature (hex) and, when the envelope verifies over
-// the leg's capsule_id, the key it names as key_id (written to *key).
-func wireCapsule(l Leg, key *string) interface{} {
+// Producer Envelope as signature (hex). The verifier authenticates the
+// envelope itself and names the key it authenticates.
+func wireCapsule(l Leg) interface{} {
 	if l.Capsule == nil {
 		return nil
 	}
-	out := make(map[string]any, len(l.Capsule)+2)
+	out := make(map[string]any, len(l.Capsule)+1)
 	for name, value := range l.Capsule {
 		out[name] = value
 	}
 	delete(out, "signature")
 	delete(out, "key_id")
-	if l.Envelope == nil {
-		return out
-	}
-	out["signature"] = hex.EncodeToString(l.Envelope)
-	if id, isString := l.Capsule["capsule_id"].(string); isString {
-		if signed := envelope.Verify(id, l.Envelope); signed.OK {
-			*key = hex.EncodeToString(signed.PublicKey)
-			out["key_id"] = *key
-		}
+	if l.Envelope != nil {
+		out["signature"] = hex.EncodeToString(l.Envelope)
 	}
 	return out
 }
@@ -236,7 +235,9 @@ func wireCapsule(l Leg, key *string) interface{} {
 type legView struct {
 	label string
 	id    *string
-	// key is the hex key its envelope authenticates, "" when none.
+	// key is the hex key its envelope authenticates as the verifier names
+	// it (Result.Keys): the raw Ed25519 key, or an ML-DSA key's SHA-256 COSE
+	// Key Thumbprint; "" when none.
 	key string
 	s   map[string]any
 	// failures are its record-level failure codes and findings its
@@ -257,13 +258,13 @@ type legView struct {
 // policy, to learn which record-level codes are its own. The verifier names
 // a record by capsule_id only, so this is what tells apart two legs that
 // share one (a valid copy and a re-signed or broken copy).
-func newLegView(l Leg, wire interface{}, key string, in Input) legView {
-	v := legView{label: l.Label, key: key, failures: map[string]bool{}, findings: map[string]bool{}}
+func newLegView(l Leg, wire interface{}, in Input) legView {
+	v := legView{label: l.Label, failures: map[string]bool{}, findings: map[string]bool{}}
 	if id, isString := l.Capsule["capsule_id"].(string); isString {
 		v.id = &id
 	}
 	v.s, _ = l.Capsule["settlement"].(map[string]any)
-	alone := aacsettlement.Verify(aacsettlement.Input{Capsules: []interface{}{wire}, WrappedObjects: in.Objects, KeyPolicy: in.Policy})
+	alone := aacsettlement.VerifyWithKeys(aacsettlement.Input{Capsules: []interface{}{wire}, WrappedObjects: in.Objects, KeyPolicy: in.Policy}, in.Candidates)
 	for _, f := range alone.Failures {
 		if f.Code != "terms_ref_unresolved" {
 			v.failures[f.Code] = true
@@ -272,7 +273,16 @@ func newLegView(l Leg, wire interface{}, key string, in Input) legView {
 	for _, f := range alone.Findings {
 		v.findings[f.Code] = true
 	}
-	v.authenticated = v.id != nil && key != "" && alone.Keys[*v.id+":"+key] == key
+	// The verifier keys an authenticated record by capsule_id and key; the
+	// leg alone has at most one.
+	if v.id != nil {
+		for record, key := range alone.Keys {
+			if strings.HasPrefix(record, *v.id+":") {
+				v.key = key
+			}
+		}
+	}
+	v.authenticated = v.key != ""
 	return v
 }
 
