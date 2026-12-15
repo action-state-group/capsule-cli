@@ -11,17 +11,17 @@ import (
 
 // ContractMetadata is the handshake of the `contract` plugin.
 func ContractMetadata() cli.PluginMetadata {
-	return cli.PluginMetadata{Name: "contract", Vendor: "Action State Group", Subcommands: []string{"validate", "diff"}, OwnCommandsOnly: true}
+	return cli.PluginMetadata{Name: "contract", Vendor: "Action State Group", Subcommands: []string{"validate", "diff"}, OwnCommandsOnly: true, LedgerOffline: true}
 }
 
 // DiscoverMetadata is the handshake of the `discover` plugin.
 func DiscoverMetadata() cli.PluginMetadata {
-	return cli.PluginMetadata{Name: "discover", Vendor: "Action State Group", OwnCommandsOnly: true}
+	return cli.PluginMetadata{Name: "discover", Vendor: "Action State Group", OwnCommandsOnly: true, LedgerOffline: true}
 }
 
 // MapMetadata is the handshake of the `map` plugin.
 func MapMetadata() cli.PluginMetadata {
-	return cli.PluginMetadata{Name: "map", Vendor: "Action State Group", OwnCommandsOnly: true}
+	return cli.PluginMetadata{Name: "map", Vendor: "Action State Group", OwnCommandsOnly: true, LedgerOffline: true}
 }
 
 // ContractRoot is the contract plugin's tree: `validate` and `diff` are its

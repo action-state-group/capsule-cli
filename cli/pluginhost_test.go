@@ -236,3 +236,27 @@ func TestAPluginThatCannotStartIsNamed(t *testing.T) {
 	assert.Equal(t, 1, ExitCode(err))
 	assert.Contains(t, SafeError(err), "plugin deal could not be started")
 }
+
+// A plugin declares ledger_offline in its own handshake; one that does not
+// leaves the member out.
+func TestLedgerOfflineDeclaredThroughNewPluginCommand(t *testing.T) {
+	oldRunning := runningPlugin
+	t.Cleanup(func() { runningPlugin = oldRunning })
+	handshake := func(meta PluginMetadata) (string, pluginInfo) {
+		cmd := NewPluginCommand(meta)
+		var out strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"cli-plugin-metadata"})
+		require.NoError(t, cmd.Execute())
+		var info pluginInfo
+		require.NoError(t, json.Unmarshal([]byte(out.String()), &info))
+		return out.String(), info
+	}
+	raw, info := handshake(PluginMetadata{Name: "offline", Vendor: "Example", LedgerOffline: true})
+	assert.Contains(t, raw, `"ledger_offline":true`)
+	assert.True(t, info.LedgerOffline)
+
+	raw, info = handshake(PluginMetadata{Name: "plain", Vendor: "Example"})
+	assert.NotContains(t, raw, "ledger_offline")
+	assert.False(t, info.LedgerOffline)
+}

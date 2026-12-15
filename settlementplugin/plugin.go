@@ -7,7 +7,7 @@ import (
 
 // Metadata is the plugin's handshake: it is mounted as `capsulectl settlement`.
 func Metadata() cli.PluginMetadata {
-	return cli.PluginMetadata{Name: "settlement", Vendor: "Action State Group", Subcommands: []string{"status"}, OwnCommandsOnly: true}
+	return cli.PluginMetadata{Name: "settlement", Vendor: "Action State Group", Subcommands: []string{"status"}, OwnCommandsOnly: true, LedgerOffline: true}
 }
 
 // Root is the plugin's command tree, as cmd/capsulectl-settlement runs it: the host

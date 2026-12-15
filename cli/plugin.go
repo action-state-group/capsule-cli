@@ -436,7 +436,11 @@ type pluginInfo struct {
 	// the plugin's keys in the core's process too (narration.go
 	// profilePacks). An older capsulectl ignores the member.
 	Wording json.RawMessage `json:"wording,omitempty"`
-	path    string
+	// LedgerOffline is the plugin's own word that it never reads or writes a
+	// profile's log, so a ledger profile does not stop it. Absent or null is
+	// false. An older capsulectl ignores the member.
+	LedgerOffline bool `json:"ledger_offline,omitempty"`
+	path          string
 	// checked is the path the handshake executed. For a discovered plugin
 	// that is the resolved path the trust walk judged, and presentations
 	// load beside it; install's handshake on a file it staged itself sets it
