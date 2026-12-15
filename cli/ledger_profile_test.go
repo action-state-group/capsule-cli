@@ -16,11 +16,11 @@ import (
 	"time"
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
-	"github.com/action-state-group/capsule-emit/go/artifact"
-	"github.com/action-state-group/capsule-emit/go/artifact/artifacttest"
-	artifactmysql "github.com/action-state-group/capsule-emit/go/artifact/mysql"
-	artifactpostgres "github.com/action-state-group/capsule-emit/go/artifact/postgres"
-	artifactsqlite "github.com/action-state-group/capsule-emit/go/artifact/sqlite"
+	"github.com/action-state-group/capsule-evidence/go/artifact"
+	"github.com/action-state-group/capsule-evidence/go/artifact/artifacttest"
+	artifactmysql "github.com/action-state-group/capsule-evidence/go/artifact/mysql"
+	artifactpostgres "github.com/action-state-group/capsule-evidence/go/artifact/postgres"
+	artifactsqlite "github.com/action-state-group/capsule-evidence/go/artifact/sqlite"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	cllmysql "github.com/action-state-group/checkpointed-local-log/go/store/mysql"
 	cllpostgres "github.com/action-state-group/checkpointed-local-log/go/store/postgres"
@@ -261,7 +261,7 @@ func TestGradeDisclosureAndBackfill(t *testing.T) {
 
 	// A body left whole under another leaf is a broken binding, not opaque.
 	assert.NotEmpty(t, gradeEntry(line(id), other).failed)
-	// A backfill without the shape capsule-emit writes does not pass.
+	// A backfill without the shape capsule-evidence writes does not pass.
 	empty := `{"checkpoint_entry_digest":null,"witness":null}`
 	emptyID, err := pythonDigest([]byte(empty))
 	require.NoError(t, err)

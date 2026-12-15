@@ -16,8 +16,8 @@ import (
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/evidenceresult"
-	emit "github.com/action-state-group/capsule-emit/go"
-	"github.com/action-state-group/capsule-emit/go/artifact"
+	emit "github.com/action-state-group/capsule-evidence/go"
+	"github.com/action-state-group/capsule-evidence/go/artifact"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	"github.com/spf13/cobra"
 )

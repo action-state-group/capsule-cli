@@ -10,8 +10,8 @@ import (
 
 // effectBoundary is one row of the `discover --effects` map: one named
 // surface (an MCP tool, an OpenAPI verb, a bus topic) and its Signal-1
-// classification per docs/whats-consequential.md in capsule-emit (the
-// two-signal rule) -- see capsule_emit.connector.classify_signal_1 for the
+// classification per docs/whats-consequential.md in capsule-evidence (the
+// two-signal rule) -- see capsule_evidence.connector.classify_signal_1 for the
 // Python implementation of the SAME DOCUMENTED priority order this file
 // implements independently in Go. No shared fixture or cross-language test
 // proves the two agree on every input today -- both are unit-tested against
@@ -50,7 +50,7 @@ type mcpToolManifest struct {
 }
 
 // classifyMCPHints applies the same priority order as
-// capsule_emit.connector.classify_signal_1: destructiveHint=true always
+// capsule_evidence.connector.classify_signal_1: destructiveHint=true always
 // wins; otherwise readOnlyHint decides when present; absent both, the
 // fail-safe default is EFFECT.
 func classifyMCPHints(readOnly, destructive *bool) (classification, signal string) {

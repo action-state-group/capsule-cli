@@ -230,11 +230,11 @@ func TestVerifyBundleRefusesAWitnessDirectoryItCannotRead(t *testing.T) {
 }
 
 // TestVerifyBundleWitnessVerdictsAgreeWithThePythonVerifier: given the same
-// witness directory, capsule-emit's offline verifier reaches the same
+// witness directory, capsule-evidence's offline verifier reaches the same
 // witness status and verdict. Runs where that verifier checks witnesses
 // (crossCheckPython).
 func TestVerifyBundleWitnessVerdictsAgreeWithThePythonVerifier(t *testing.T) {
-	pythonPath := crossCheckPython(t, "import inspect\nfrom capsule_emit.evidence_file import check_evidence_file\nassert 'witness_directory' in inspect.signature(check_evidence_file).parameters")
+	pythonPath := crossCheckPython(t, "import inspect\nfrom capsule_evidence.evidence_file import check_evidence_file\nassert 'witness_directory' in inspect.signature(check_evidence_file).parameters")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestVerifyBundleWitnessVerdictsAgreeWithThePythonVerifier(t *testing.T) {
 	_, otherKey, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	script := `import json, sys
-from capsule_emit.evidence_file import check_evidence_file
+from capsule_evidence.evidence_file import check_evidence_file
 c = check_evidence_file(json.load(open(sys.argv[1])), witness_directory=json.load(open(sys.argv[2])))
 print(c.verdict, c.witness.status)`
 	emptyKeyRow := rawKeyRow(testWitness, public)
