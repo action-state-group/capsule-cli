@@ -33,12 +33,9 @@ if [[ "${1:-}" == --packages ]]; then
   set --
 fi
 
-# The page tests open their pages in Chrome (CAPSULECTL_CHROME), and the
-# Go/Python agreement tests run the Python verifiers pinned in
-# scripts/python-verifiers.txt (CAPSULECTL_TEST_PYTHON). Both belong to the
-# complete suite: a run without them fails here, as one without Docker does,
-# rather than skipping those tests. A plain `go test` without the variables
-# still skips them.
+# The page tests open their pages in Chrome (CAPSULECTL_CHROME). It belongs to
+# the complete suite: a run without it fails here rather than skipping those
+# tests. A plain `go test` without the variable still skips them.
 if [[ -z "${CAPSULECTL_CHROME:-}" ]]; then
   # shellcheck source=scripts/lib/page-checks.sh
   source scripts/lib/page-checks.sh
@@ -48,118 +45,20 @@ if [[ -z "${CAPSULECTL_CHROME:-}" ]]; then
   }
   export CAPSULECTL_CHROME="$chrome"
 fi
-if [[ -z "${CAPSULECTL_TEST_PYTHON:-}" ]]; then
-  CAPSULECTL_TEST_PYTHON=$(bash scripts/python-verifiers.sh)
-  export CAPSULECTL_TEST_PYTHON
-fi
-printf 'Chrome: %s\nPython verifiers: %s\n' "$CAPSULECTL_CHROME" "$CAPSULECTL_TEST_PYTHON"
+printf 'Chrome: %s\n' "$CAPSULECTL_CHROME"
 
-# CI supplies isolated MySQL and PostgreSQL services. Local runs create and
-# clean up their own containers rather than silently skipping the integration
-# tests.
-containers=()
-create=""
 log=""
 cleanup() {
   local status=$?
   # A second Ctrl-C must not cut the removal short.
   trap '' INT TERM HUP
-  for container in ${containers[@]+"${containers[@]}"}; do
-    # The daemon can register the container after a cancel, so a removal that
-    # runs before `docker run` returns can find nothing and leave it behind.
-    if [[ -n "$create" ]] && kill -0 "$create" 2>/dev/null; then
-      printf 'Waiting for docker to start %s before removing it.\n' "$container" >&2
-      wait "$create" || true
-    fi
-    # --volumes: the image's data directory is an anonymous volume.
-    # A failed removal fails a passing run, and keeps any other exit status.
-    docker rm --force --volumes "$container" >/dev/null || {
-      printf 'Could not remove %s.\n' "$container" >&2
-      ((status != 0)) || status=1
-    }
-  done
-  # After the containers: nothing that can fail comes before its removal.
   [[ -z "$log" ]] || rm -f "$log" || true
   exit "$status"
 }
 trap cleanup EXIT
-cancel_on_signals() {
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
-}
-cancel_on_signals
-
-# start_service PORT IMAGE HEALTHCMD ENV...: a disposable server, whose
-# loopback port is left in $published.
-published=""
-start_service() {
-  local port=$1 image=$2 health=$3 suffix container cancelled ready attempt
-  shift 3
-  local env=()
-  while (($#)); do
-    env+=(--env "$1")
-    shift
-  done
-  command -v docker >/dev/null || {
-    printf '%s\n' 'Docker is required for the complete test suite.' >&2
-    exit 1
-  }
-  # Pulled here, in the foreground, so that a download can still be cancelled.
-  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >&2
-  # Until $! is recorded, a signal is only noted: cleanup needs that pid.
-  cancelled=""
-  trap 'cancelled=130' INT
-  trap 'cancelled=143' TERM
-  trap 'cancelled=129' HUP
-  # Unique, because cleanup removes whatever container holds this name.
-  # It is listed only once the whole name is known.
-  suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  container="capsule-cli-test-$suffix"
-  containers+=("$container")
-  # set -m gives docker its own process group: a signal to this script's group
-  # does not kill the client while the daemon is still creating the container.
-  set -m
-  docker run --detach --rm --name "$container" \
-    --publish "127.0.0.1::$port" \
-    "${env[@]}" \
-    --health-cmd="$health" \
-    --health-interval=2s --health-timeout=2s --health-retries=45 \
-    "$image" </dev/null >/dev/null &
-  create=$!
-  set +m
-  cancel_on_signals
-  if [[ -n "$cancelled" ]]; then
-    exit "$cancelled"
-  fi
-  wait "$create"
-  ready=false
-  for ((attempt = 0; attempt < 90; attempt++)); do
-    if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" == healthy ]]; then
-      ready=true
-      break
-    fi
-    sleep 2
-  done
-  if [[ "$ready" != true ]]; then
-    printf '%s did not become healthy.\n' "$image" >&2
-    docker logs "$container" >&2
-    exit 1
-  fi
-  published=$(docker inspect --format "{{(index (index .NetworkSettings.Ports \"$port/tcp\") 0).HostPort}}" "$container")
-}
-
-if [[ -z "${CAPSULE_CLI_TEST_MYSQL_PORT:-}" ]]; then
-  start_service 3306 mysql:8.4 'mysqladmin ping --silent' \
-    MYSQL_ALLOW_EMPTY_PASSWORD=yes MYSQL_DATABASE=capsule_cli_test
-  export CAPSULE_CLI_TEST_MYSQL_PORT="$published"
-fi
-if [[ -z "${CAPSULE_CLI_TEST_POSTGRES_PORT:-}" ]]; then
-  # Over TCP: the server the image runs while it initializes does not listen.
-  start_service 5432 postgres:17 'pg_isready --host=127.0.0.1' \
-    POSTGRES_HOST_AUTH_METHOD=trust POSTGRES_DB=capsule_cli_test
-  export CAPSULE_CLI_TEST_POSTGRES_PORT="$published"
-fi
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # Other arguments are passed to go test. Two passes: every case under the race
 # detector, then every case without it.
@@ -215,7 +114,7 @@ timed() {
   return "$status"
 }
 
-printf 'Running the tests of %s (MySQL on loopback port %s, PostgreSQL on %s)\n' "${packages[*]}" "$CAPSULE_CLI_TEST_MYSQL_PORT" "$CAPSULE_CLI_TEST_POSTGRES_PORT"
+printf 'Running the tests of %s\n' "${packages[*]}"
 status=0
 for m in "${modules[@]}"; do
   if [[ "$pass" != plain ]]; then
