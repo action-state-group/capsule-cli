@@ -53,7 +53,7 @@ type Spec struct {
 	FiveVerbsElsewhere string `yaml:"five_verbs_elsewhere,omitempty" json:"five_verbs_elsewhere,omitempty"`
 }
 
-// compileSchema mirrors the read pattern capsule-evidence's capsulectl/cli/contract.go uses for
+// compileSchema mirrors the read pattern contractplugin/contract.go (loadSchema) uses for
 // --schema: the compiler resolves a plain filesystem path directly, no
 // custom loader needed for a local, non-URL schema.
 func compileSchema(path string) (*jsonschema.Schema, error) {
@@ -62,7 +62,7 @@ func compileSchema(path string) (*jsonschema.Schema, error) {
 }
 
 // loadSpec reads path twice by design, same as loadSchema in
-// capsulectl/cli/contract.go: once into a generic document so the compiled
+// contractplugin/contract.go: once into a generic document so the compiled
 // schema's additionalProperties:false actually catches a stray or misspelled
 // field, and once into the typed Spec the renderer walks. A YAML mapping
 // decodes into map[string]interface{} when the target is `any`, so no
