@@ -11,9 +11,11 @@ It wraps `capsule-evidence/go`, its optional artifact SDK and
 `checkpointed-local-log/go`. Plugins extend it: the first-party ones, the book
 plugin (an evidence book) and the deal plugin (a deal store), build and release
 from their own repositories ([docs/PLUGINS.md](docs/PLUGINS.md)). The core
-builds without either. Applications import the libraries, not this CLI: the
-`cli` package is the plugins' host package, with no compatibility promise
-before v1. This repository is a command-line tool, not an SDK. No
+builds without either. Applications import the libraries, not this CLI: the core is the
+[capsule-evidence `capsulectl` module](https://github.com/action-state-group/capsule-evidence/tree/main/capsulectl)
+(`capsule-evidence/capsulectl/cli`, the plugins' host package, with no
+compatibility promise before v1), which this repository imports and does not
+copy. This repository is a command-line tool, not an SDK. No
 application-specific (investigation/evaluation) semantics, database migration
 tools, selective disclosure, or implicit login/default profile are included.
 
@@ -620,12 +622,11 @@ override is enabled.
 | `cmd/capsulectl-presentation/` | the presentation plugin's entry point: the page renderer (`bundle --html`, `disclose --html`, `presentation build|list`) |
 | `presentationplugin/` | the page renderer's code, the one package that imports capsule-viewer; its built-in presentation manifests and fixtures live here |
 | `cmd/skillgen/` | the second binary: renders the agent skill from its spec ([Agent skill](#agent-skill-claude-code-and-codex)) |
-| `cli/` | every core command, and the host package the plugins build against (no compatibility promise before v1) |
 | `cmd/capsulectl-<name>/` | the entry point of the `contract`, `discover`, `map`, `judge`, `calibration`, `result` and `settlement` plugins |
 | `contractplugin/`, `judge/`, `resultplugin/`, `settlementplugin/` | the code of those plugins (`contract`, `discover` and `map` share `contractplugin/`; `judge` and `calibration` share `judge/`) |
 | `dealcheck/` | the deal-check code (materiality predicates, action records, the deal rules checker) that the deal plugin imports; temporary, out of the core |
 | `settlement/` | the settlement leg records, read and checked; public for the deal plugin until settlement verification moves to agent-action-capsule |
-| `cli/assets/` | the core's built-in wording and the plugin presentation manifest schema; the pages' browser runtime is capsule-viewer's `go/pageruntime`, in `presentationplugin/` |
+| `neutralnames/` | the repository walk test: no company plugin or community name, no private attribution in comments |
 | `contractplugin/schemas/` | the embedded evidence-contract schema (a byte copy of capsule-engine's, pinned by digest) |
 | `schemas/skill-spec-v0.json` | the schema a skill spec is validated against |
 | `skills/` | the `capsulectl` skill and the `capsulectl-discover` plugin skill (both generated), with a contributor demo script; `skills/SKILL-SPEC.md` is the spec format |
@@ -1900,7 +1901,7 @@ URL says `tls=false` (MySQL) or an `sslmode` other than `verify-full`
 `verify` grades each entry by its record's class. An entry is not reported as
 changed merely because it is unsigned or nothing here can read it: that exits 3
 (could not check) at worst. The exception is an ML-DSA record whose stored key
-was purged and whose signer is not listed, which exits 1 (below). Only a signed
+was purged and whose signer is not listed, which exits 3 (below). Only a signed
 capsule counts as verified evidence: `records_passed` counts those, and
 `not_verified_evidence` counts the `unsigned_capsule` and `entry` records apart,
 with how many passed their checks (`checks_ok`). Padding records are counted
@@ -1914,11 +1915,13 @@ signer is admitted. An ML-DSA record names its key only by thumbprint, so the
 reader resolves it with the public key the ledger stored beside the record; that
 key authorizes nothing. A stored key that does not verify its record exits 1. If
 the stored key was purged, only a listed key can resolve the signature. Without
-one the record exits 1, although that does not show it changed
+one the record exits 3 (could not check), since nothing is held against the
+signature
 ([capsule-evidence#881](https://github.com/action-state-group/capsule-evidence/issues/881)),
 and `get` refuses that purged-key record too. Every command that writes,
 `cll checkpoint` and plugin commands are
-refused on a `ledger` profile.
+refused on a `ledger` profile, except a plugin whose handshake declares
+`ledger_offline` ([docs/PLUGINS.md](docs/PLUGINS.md)).
 
 ## Artifact-only and CLL-only profiles
 

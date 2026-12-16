@@ -81,7 +81,7 @@ python3 -B .github/changelog_fragments.py check
 
 if $light; then
   step the repository walk test
-  go test -count=1 -run '^TestCoreNamesNoCompanyPlugin$' ./cli
+  go test -count=1 -run '^TestCoreNamesNoCompanyPlugin$' ./neutralnames
   step the packages this change touches
   selected=$(bash scripts/light-packages.sh --since origin/main)
   if [[ -z "$selected" ]]; then

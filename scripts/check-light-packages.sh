@@ -28,11 +28,11 @@ expect() { # changed-paths(space separated) want(space separated)
 
 # Every package for the module files.
 expect go.mod "$all"
-expect 'cli/cli_test.go go.sum' "$all"
+expect 'settlement/settlement_test.go go.sum' "$all"
 # The deepest package directory holding each file, and nothing that only
 # imports, builds or reads it.
-expect cli/cli_test.go ./cli
-expect 'settlement/testdata/vectors/cases.json cli/testdata/countersign-v1.json cli/x.go' './cli ./settlement'
+expect settlement/settlement_test.go ./settlement
+expect 'settlement/testdata/vectors/cases.json judge/testdata/x.json judge/x.go' './judge ./settlement'
 expect presentationplugin/assets/builtin/x.json ./presentationplugin
 expect cmd/skillgen/main_test.go ./cmd/skillgen
 # A file in no package directory reaches none.
@@ -40,7 +40,7 @@ expect 'README.md Makefile scripts/test.sh docs/design/x.md /review.md -x.md' ''
 
 # The walk test the light check always runs still has that name: `go test -run`
 # passes when nothing matches.
-grep -q '^func TestCoreNamesNoCompanyPlugin(' cli/neutral_names_test.go ||
+grep -q '^func TestCoreNamesNoCompanyPlugin(' neutralnames/neutral_names_test.go ||
   fail "TestCoreNamesNoCompanyPlugin is gone: update scripts/check.sh --light"
 
 # A git or go failure is a failure, not an empty selection.
@@ -76,7 +76,7 @@ got=$(echo go.mod | bash "$work/repo/scripts/light-packages.sh" | paste -sd ' ' 
 mkdir "$work/broken" "$work/fake"
 printf '#!/bin/sh\nexit 1\n' >"$work/broken/go"
 chmod +x "$work/broken/go"
-if echo cli/cli.go | PATH="$work/broken:$PATH" bash scripts/light-packages.sh >/dev/null 2>&1; then
+if echo settlement/x.go | PATH="$work/broken:$PATH" bash scripts/light-packages.sh >/dev/null 2>&1; then
   fail "a failing go list must fail"
 fi
 

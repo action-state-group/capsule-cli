@@ -289,7 +289,7 @@ func TestPresentationBuildRefusesADuplicateIdAndADeadManifest(t *testing.T) {
 // runtime_too_old.
 func TestPresentationChecksAgreeWithTheContractsVectors(t *testing.T) {
 	load := func(name string) map[string]interface{} {
-		raw, err := os.ReadFile(filepath.Join("../cli/testdata/presentation-manifests", name+".json"))
+		raw, err := os.ReadFile(filepath.Join("testdata/presentation-manifests", name+".json"))
 		require.NoError(t, err)
 		var m map[string]interface{}
 		require.NoError(t, json.Unmarshal(raw, &m))

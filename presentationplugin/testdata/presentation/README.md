@@ -7,7 +7,7 @@ carries; its banner reads a bundle with unsigned records as incomplete). evidenc
 rebuilds them for each new viewer and they are copied here then.
 
 **Here, in the core,** they are committed test data: `TestPresentationGoldensCiteWhatTheyCarry`
-and `TestPresentationFixturesVerifyOffline` (`cli/presentation_fixtures_test.go`) check what
+and `TestPresentationFixturesVerifyOffline` (`presentationplugin/presentation_fixtures_test.go`) check what
 each bundle cites and that each bundle and page verifies to its `meta.json` verdict with the
 core alone, and the `presentation build` and `list` tests read them.
 

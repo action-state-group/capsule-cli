@@ -1,7 +1,7 @@
 package dealcheck
 
 import (
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 	"os"
 	"path/filepath"
 	"strings"

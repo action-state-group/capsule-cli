@@ -292,12 +292,15 @@ another root.
 ### Versions
 
 - The handshake's `version` stays free text on the wire.
-- **Plugins that embed the core.** A plugin built from this repository's host
+- **Plugins that embed the core.** A plugin built from the core's host
   package carries the core release it embeds, its `core_version`, which is
   expected to equal the core's. The result and presentation plugins are built
-  against the released capsulectl core (capsule-evidence/capsulectl/cli) and
+  against the capsulectl core (capsule-evidence/capsulectl/cli) and
   scripts/release-build.sh sets its `CLIVersion` to the capsulectl release this
-  repository's `go.mod` pins, so their `core_version` is that release. A plugin
+  repository's `go.mod` pins, so their `core_version` is that release. While
+  `go.mod` pins a capsule-evidence commit instead of a release (a
+  pseudo-version), no capsulectl release matches it, so the script sets this
+  repository's release version, as for the other plugins. A plugin
   that declares none is not checked:
   - `plugin install` refuses a mismatch on a release core unless
     `--allow-version-mismatch` is given.
@@ -391,13 +394,11 @@ as it finds any plugin, by name on a trusted root, with no vendor check: the
 trusted roots' ownership and permission checks are what keep a lookalike
 out. `verify` and `countersign verify` are never handed over.
 
-A plugin built for the released capsulectl core imports that core's host
-package, `github.com/action-state-group/capsule-evidence/capsulectl/cli`,
-required at a capsulectl release (the result and presentation plugins here do).
-The other plugins in this repository still build against capsule-cli's own host
-package, `github.com/action-state-group/capsule-cli/cli`, until the core
-consumption left open on #859 lands. Build a plugin in its own repository, or
-install its release assets.
+A plugin imports the core's host package,
+`github.com/action-state-group/capsule-evidence/capsulectl/cli`, required at a
+capsulectl version: every plugin in this repository does, and this repository
+has no host package of its own (capsule-cli#859). Build a plugin in its own
+repository, or install its release assets.
 
 ## Help groups
 

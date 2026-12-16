@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copied from the reporter in the pull request asg-agent-team-ethan#409 cites
 # (number 932, head 89419a23bd4bf1f6d0145f2ac06a61421028b736); keep in sync. Only comments differ: the core
-# names no company plugin (cli/neutral_names_test.go), so the source's issue link is reworded.
+# names no company plugin (neutralnames/neutral_names_test.go), so the source's issue link is reworded.
 # Reports a red run on main or a nightly so it reaches a person the same day
 # (the source's issue 925): comments the run link $RUN on the one open issue titled
 # $TITLE, or opens it. The issue carries the ci-red label (the coordinator's

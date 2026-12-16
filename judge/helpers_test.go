@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 )
 
 // invoke runs the capsulectl tree with this package's groups mounted, as the
