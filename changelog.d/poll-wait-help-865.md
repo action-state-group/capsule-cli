@@ -1,0 +1,3 @@
+### Fixed (http poll): `--wait` and `--not-before` help names the limits the loop really has
+
+The help said `--wait` always waits out a `Retry-After` and takes the final read once `--max-retries` is reached. The loop does neither: a `Retry-After` (or `--not-before`) past the window is cut to just after the window, where the final read is taken, and reaching `--max-retries` while the window is open stops the run and leaves the final read to you. The README and the tests already said so; the help now agrees. No behavior change. ([#865](https://github.com/action-state-group/capsule-cli/issues/865))

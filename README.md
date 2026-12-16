@@ -7,7 +7,7 @@ or cron without writing code. The format is specified by
 [agent-action-capsule](https://github.com/action-state-group/agent-action-capsule)
 (see also [agentactioncapsule.org](https://agentactioncapsule.org)).
 
-It wraps `capsule-emit/go`, its optional artifact SDK and
+It wraps `capsule-evidence/go`, its optional artifact SDK and
 `checkpointed-local-log/go`. Plugins extend it: the first-party ones, the book
 plugin (an evidence book) and the deal plugin (a deal store), build and release
 from their own repositories ([docs/PLUGINS.md](docs/PLUGINS.md)). The core
@@ -317,7 +317,7 @@ The artifact SDK and CLL dependencies are pinned to published commits.
 replacement, or Python runtime. Do not commit machine-specific `go.work` files.
 
 This CLI was previously installed as `capsule`, which collided on `PATH` with
-the Python `capsule-emit` CLI. If you installed the old binary, remove it so the
+the Python `capsule-emit` CLI (now `capsule-evidence`). If you installed the old binary, remove it so the
 stale name does not shadow the new one:
 
 ```bash
@@ -470,9 +470,11 @@ carries its bundle in the link and takes no `--html`.
 **Pages need the `presentation` plugin.** The core carries no page runtime: it
 hands every `--html` line, and `presentation build` and `presentation list`,
 to `capsulectl-presentation` (built from this repository's
-`cmd/capsulectl-presentation`, released beside capsulectl as
-`capsulectl-presentation-<version>-<os>-<arch>`). Install it once from the same
-release as capsulectl: save the release's
+`cmd/capsulectl-presentation`, released from this repository as
+`capsulectl-presentation-<version>-<os>-<arch>`). Install it once beside the
+capsulectl release it was built for (`capsulectl plugin install` refuses a plugin
+built for another release). The plugin has its own version number; its release
+notes name the capsulectl release it was built for. From that plugin release, save the
 `capsulectl-presentation-<version>-<os>-<arch>` file as `capsulectl-presentation`,
 then `capsulectl plugin install ./capsulectl-presentation`.
 Without it, `--html` refuses before it reads anything, writes a file or records
@@ -845,7 +847,7 @@ An artifact file is the SDK's `artifact.Record` JSON: `capsule_id`, `capsule`,
 sealed bytes and exact originals. It is **not** raw Capsule JSON alone. CLL entries
 contain only the decoded 32-byte Capsule ID and ordered position/time.
 
-`verify --capsule` also reads a bare Agent Action Capsule, as capsule-emit seals
+`verify --capsule` also reads a bare Agent Action Capsule, as capsule-evidence seals
 it: the capsule's own fields with an inline `signature` (the hex COSE_Sign1
 producer envelope over `capsule_id`) and `key_id`. The file's shape is read from
 its members, never guessed, and named in the output (`shape`: `artifact-record`
@@ -1226,7 +1228,7 @@ member, a non-derivable join or an unverified refusal signature makes it
 completeness of participation.
 
 **Witness receipts.** A checkpoint can carry witness receipts
-(`checkpoint.witnesses`). With `--witness-directory WITNESSES.json` (capsule-emit's
+(`checkpoint.witnesses`). With `--witness-directory WITNESSES.json` (capsule-evidence's
 `witnesses.json` format: each row names a witness endpoint, its binding and its
 keys), each receipt is checked against the signed checkpoint under its witness's
 row by agent-action-capsule's witness receipt check, and reported under
@@ -1263,7 +1265,7 @@ Sigstore Rekor entry under the row's ECDSA P-256 key) and `scrapi`
 member, so only a failing receipt changes the verdict; a file without one is
 judged as before.
 
-Its verdicts agree with capsule-emit's offline bundle verifier, given the same
+Its verdicts agree with capsule-evidence's offline bundle verifier, given the same
 witness directory. Bundles from `capsulectl bundle` carry the checkpoint's
 signed fields and `checkpoint.cose`, and each record's producer signature
 inline.
@@ -1726,7 +1728,7 @@ except the capsule seal, and both test passes.
 No production credentials or database tunnels are used.
 
 The artifact storage SDK is maintained and tested separately in
-[capsule-emit/go](https://github.com/action-state-group/capsule-emit/tree/main/go), whose CI
+[capsule-evidence/go](https://github.com/action-state-group/capsule-evidence/tree/main/go), whose CI
 sets `CAPSULE_STORAGE_TEST_DSN` for its own isolated MySQL integration tests.
 CLI CI tests integration with the SDK version pinned in `go.mod`.
 
@@ -1871,8 +1873,8 @@ PR title or body is spliced into shell text directly.
 ## Read a ledger
 
 A `ledger` profile reads a ledger: one CLL log and one artifact store of the same
-name in one database, as capsule-emit writes it
-([ledger format](https://github.com/action-state-group/capsule-emit/blob/main/docs/ledger.md)).
+name in one database, as capsule-evidence writes it
+([ledger format](https://github.com/action-state-group/capsule-evidence/blob/main/docs/ledger.md)).
 It is read-only and needs no producer or checkpoint key.
 
 ```sh

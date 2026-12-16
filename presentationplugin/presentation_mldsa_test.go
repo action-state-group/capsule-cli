@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	emit "github.com/action-state-group/capsule-emit/go"
+	emit "github.com/action-state-group/capsule-evidence/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 )
 
 // mldsaStore is a sqlite profile "pq" trusting one ML-DSA-65 key, with one

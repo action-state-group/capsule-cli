@@ -32,7 +32,7 @@ print(h.hexdigest()[:16])' "$lock")
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/capsule-cli
 venv=$cache/python-verifiers-$key
 
-probe='import capsule_emit.evidence_file, agent_action_capsule.bundle'
+probe='import capsule_evidence.evidence_file, agent_action_capsule.bundle'
 # Fast path: a venv that runs the probe is used without locking.
 if ! "$venv/bin/python" -c "$probe" 2>/dev/null; then
   # Repair under an exclusive lock on fd 9, so one run never deletes a venv

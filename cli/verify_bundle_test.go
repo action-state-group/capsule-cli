@@ -532,14 +532,14 @@ func TestPickCrossCheckPythonFailsAnExplicitBrokenPython(t *testing.T) {
 
 // TestVerifyBundleAgreesWithThePythonVerifier: a bundle this CLI produces,
 // and the same bundle unsigned, unanchored or edited, get the same verdict
-// from capsule-emit's offline verifier (capsule_emit.evidence_file) as from
+// from capsule-evidence's offline verifier (capsule_evidence.evidence_file) as from
 // verify --bundle. scripts/test.sh runs it against the pinned verifier
 // (crossCheckPython).
 func TestVerifyBundleAgreesWithThePythonVerifier(t *testing.T) {
-	pythonPath := crossCheckPython(t, "import capsule_emit.evidence_file")
+	pythonPath := crossCheckPython(t, "import capsule_evidence.evidence_file")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	script := `import json, sys
-from capsule_emit.evidence_file import check_evidence_file
+from capsule_evidence.evidence_file import check_evidence_file
 print(check_evidence_file(json.load(open(sys.argv[1]))).verdict)`
 	cases := map[string]func(map[string]interface{}){
 		"produced": nil,
@@ -604,7 +604,7 @@ func TestVerifyBundleComparesTheTimestampAsSigned(t *testing.T) {
 
 // TestVerifyBundleCheckpointFieldsKeepTheirJSONType: a number stated as a
 // string (or a string stated as a number) is a different value, as it is
-// to capsule-emit's verifier.
+// to capsule-evidence's verifier.
 func TestVerifyBundleCheckpointFieldsKeepTheirJSONType(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	for field, retype := range map[string]func(interface{}) interface{}{

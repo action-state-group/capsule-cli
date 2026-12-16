@@ -1074,3 +1074,18 @@ func TestHTTPUnsignedPollHintsAtSigningOn401And403And404(t *testing.T) {
 	require.ErrorIs(t, err, ErrPartial)
 	assert.NotContains(t, strings.Join(rep.Notes, " "), "--signing-key-file", "a 404 on the POST is a wrong URL more than missing auth")
 }
+
+// The poll flags' help states what the loop does at its two limits, as
+// TestHTTPPollWaitTakesTheFinalReadAfterTheWindowWhateverRetryAfterSays and
+// TestHTTPPollWaitBacksOffWithJitterAndStopsAtTheCap assert it: a Retry-After or
+// --not-before past the window is cut to just after it, and the cap leaves the
+// final read to the caller.
+func TestHTTPPollWaitHelpNamesTheWindowAndTheCapLimits(t *testing.T) {
+	flags := httpPollCommand().Flags()
+	wait := flags.Lookup("wait").Usage
+	assert.Contains(t, wait, "past the window is cut to just after it")
+	assert.Contains(t, wait, "leaves the final read to you")
+	assert.Contains(t, wait, "the final read is taken just after the window closes")
+	assert.Contains(t, wait, "any status other than 204")
+	assert.Contains(t, flags.Lookup("not-before").Usage, "past the window is cut to just after it")
+}
