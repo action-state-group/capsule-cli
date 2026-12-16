@@ -1682,35 +1682,24 @@ Automated tests use isolated local services, never production.
 ```bash
 go test ./...
 go vet ./...
-CAPSULE_CLI_TEST_MYSQL_PORT=<disposable-local-port> CAPSULE_CLI_TEST_POSTGRES_PORT=<disposable-local-port> go test -race -timeout=15m ./...
+go test -race -timeout=15m ./...
 ```
 
 The repository is one module; the first-party plugins test in their own
 repositories (capsule-cli#326).
 
-Integration tests use only `127.0.0.1` and database `capsule_cli_test`, isolated
-namespaces/logs per run. Tests use testify assert/require, real emitter/artifact/CLL
-libraries and dedicated MySQL and PostgreSQL containers. Never point them at production.
+Tests use only local files and loopback, and testify assert/require with the real
+emitter/artifact/CLL libraries. Never point them at production. The MySQL and
+PostgreSQL storage tests run in capsule-evidence, which owns the storage.
 
 ## Continuous integration
 
-Run `make test` for the complete suite, including MySQL and PostgreSQL integration tests,
-under the race detector and then every case without it. Locally this requires Docker: the runner creates a temporary
-MySQL 8.4 and a PostgreSQL 17 container on random loopback ports and removes them
-when finished. CI supplies its own disposable services via
-`CAPSULE_CLI_TEST_MYSQL_PORT` and `CAPSULE_CLI_TEST_POSTGRES_PORT`. Only set
-those variables yourself for a disposable test database, never a production
-tunnel. Missing Docker or an unavailable server fails the run rather
-than skipping integration tests. The run also needs Chrome or Chromium, for the
-page tests (`CAPSULECTL_CHROME` names one; otherwise the first of
-`google-chrome`, `chromium` or macOS's Google Chrome found), and python3 with
-`venv`, for the tests that check `verify --bundle` and `countersign` reach the
-same verdicts as the Python verifiers: `scripts/python-verifiers.sh` installs
-the versions pinned in `scripts/python-verifiers.txt`, hashes required, into a
-venv under `~/.cache/capsule-cli` (`$XDG_CACHE_HOME/capsule-cli`) on the first
-run and reuses it after; delete that directory to rebuild it. A missing Chrome
-or Python fails the run too. A plain `go test ./...` without
-`CAPSULECTL_CHROME` and `CAPSULECTL_TEST_PYTHON` skips those tests.
+Run `make test` for the complete suite, under the race detector and then every
+case without it. It needs Chrome or Chromium, for the page tests
+(`CAPSULECTL_CHROME` names one; otherwise the first of `google-chrome`,
+`chromium` or macOS's Google Chrome found); a missing Chrome fails the run rather
+than skipping those tests, while a plain `go test ./...` without
+`CAPSULECTL_CHROME` skips them.
 
 GitHub Actions runs on pull requests, pushes to `main` (except ones touching
 only `docs/design/`), a 06:00 UTC nightly, with manual dispatch also available.
@@ -1720,17 +1709,16 @@ builds the report above and opens its page in headless Chrome
 verified, and a copy with one payload edited must say it failed. The
 committed presentation fixtures, deal copies among them, are verified offline
 with the core alone (`TestPresentationFixturesVerifyOffline` in `presentationplugin/`); the deal
-plugin's own checks of a shared copy run in its repository. Tests run against
-a disposable MySQL 8.4 service: every case without the race detector on every
-run, and under the race detector on pushes to `main`, the nightly and manual
-runs, not on pull requests. Locally, `make check` runs every pull request job
-except the capsule seal, and both test passes.
-`CAPSULE_CLI_TEST_MYSQL_PORT` is set so MySQL integration tests are not skipped.
-No production credentials or database tunnels are used.
+plugin's own checks of a shared copy run in its repository. Every case runs
+without the race detector on every run, and under the race detector on pushes
+to `main`, the nightly and manual runs, not on pull requests. Locally,
+`make check` runs every pull request job except the capsule seal, and both test
+passes. No production credentials or database tunnels are used.
 
 The artifact storage SDK is maintained and tested separately in
 [capsule-evidence/go](https://github.com/action-state-group/capsule-evidence/tree/main/go), whose CI
-sets `CAPSULE_STORAGE_TEST_DSN` for its own isolated MySQL integration tests.
+sets `CAPSULE_STORAGE_TEST_DSN` for its own isolated MySQL integration tests, and the
+core's tests, MySQL and PostgreSQL ones included, run in capsule-evidence too.
 CLI CI tests integration with the SDK version pinned in `go.mod`.
 
 ## GitHub Action: seal a capsule per pull request

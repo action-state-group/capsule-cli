@@ -58,8 +58,7 @@ printf '1 TestA\n1 TestB\n30 TestC\n' >"$work/repo/scripts/test-weights-plain"
 
 picks() { # pass want
   local got
-  got=$(PATH="$work/bin:$PATH" CAPSULECTL_CHROME=x CAPSULECTL_TEST_PYTHON=x \
-    CAPSULE_CLI_TEST_MYSQL_PORT=1 CAPSULE_CLI_TEST_POSTGRES_PORT=1 \
+  got=$(PATH="$work/bin:$PATH" CAPSULECTL_CHROME=x \
     CAPSULE_TEST_PASS="$1" CAPSULE_TEST_SHARD=1/2 bash "$work/repo/scripts/test.sh" |
     grep -F 'ARG ^(' | head -n 1)
   if [[ "$got" != "ARG ^($2)\$" ]]; then

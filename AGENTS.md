@@ -14,7 +14,7 @@ This repository contains capsulectl, a CLI wrapper over emit, artifact storage, 
 - Do not edit `CHANGELOG.md` in a pull request: add a fragment `changelog.d/<short-name>.md`
   holding the entry for `## Unreleased` (see `changelog.d/README.md`), so parallel pull
   requests never conflict there.
-- Before every push: `make check-light` (needs python3, and Docker and Chrome when it
+- Before every push: `make check-light` (needs python3, and Chrome when it
   runs tests). It runs the `quality` and changelog checks, the repository walk test, and
   plain and race tests of the Go packages holding a changed file (`scripts/light-packages.sh`).
   The full suite is CI's: pull requests run every case without the race detector (`test`)
