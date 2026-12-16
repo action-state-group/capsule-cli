@@ -1,3 +1,0 @@
-### Changed (build): tests that moved out with `cli/` are back, and the unused CI prerequisites are gone
-
-The real presentation plugin now runs end to end here (`presentationplugin/launcher_e2e_test.go`: `bundle --html`, the page-gate refusals, output collisions and the launcher's unknown-verb answer), the default `capsulectl` binary is scanned for company and licence words again (`neutralnames/`), and the check-plugin example, vectors and skill line have tests (`examples/check-allowlist/`, `schemas/`). `make test`, CI and the README no longer start MySQL and PostgreSQL or install the Python verifiers: no test here reads them (capsule-evidence runs the storage and verifier-agreement tests). ([#870](https://github.com/action-state-group/capsule-cli/issues/870))

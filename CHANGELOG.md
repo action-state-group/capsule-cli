@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## v0.1.17
+
+### Fixed (settlement): a leg signed with an ML-DSA key is verified once its key is given
+
+`capsulectl settlement status` and the `settlement` package now pass candidate public keys to agent-action-capsule's `VerifyWithKeys`, so an ML-DSA-65 or ML-DSA-87 leg is verified instead of reading `envelope_key_unresolved`. The new repeatable `--candidate-key-file` takes a public COSE_Key (CBOR) file and only supplies verification material. A leg's authenticated key is read from the verifier's own result: the raw Ed25519 key, or an ML-DSA key's hex SHA-256 COSE Key Thumbprint, which `--payer-key` and `--payee-key` (lowercase hex, Ed25519 invocations unchanged) now accept for an ML-DSA party, as its SHA-256 thumbprint (64 characters) or, for ML-DSA-87, its SHA-384 one (96). A leg no candidate covers still reads `envelope_key_unresolved`. ([#814](https://github.com/action-state-group/capsule-cli/issues/814))
+
+### Changed (build): capsule-cli consumes the capsule-evidence capsulectl core
+
+This repository no longer carries its own `cli/` core: `capsulectl` and every plugin (`judge`, `calibration`, `contract`, `discover`, `map`, `result`, `settlement`, `presentation`) import `github.com/action-state-group/capsule-evidence/capsulectl/cli`, pinned in `go.mod` to a capsule-evidence main commit because `http ask`, `http poll` and their signing (`httpask.go`, `httpsign.go`) are in no capsulectl release yet (`capsulectl/v0.1.17` has neither). The tests of the core moved with it (capsule-evidence runs them); the repository walk test lives on in `neutralnames/`. Commands and flags are those of the pinned capsule-evidence core. ([#859](https://github.com/action-state-group/capsule-cli/issues/859))
+
+### Changed (plugins): the result and presentation plugins are built against the released capsulectl core
+
+`capsulectl-result` and `capsulectl-presentation` now import `capsule-evidence/capsulectl/cli` (v0.1.18) instead of this repository's `cli` package, and `scripts/release-build.sh` sets that package's `CLIVersion` to the pinned capsulectl release. Their handshake `core_version` is therefore that capsulectl release, so `capsulectl plugin install` accepts them beside the released capsulectl with no `--allow-version-mismatch`. This holds while `go.mod` pins a capsulectl release tag; while it pins a capsule-evidence commit (see the core-consumption entry), the script sets this repository's release version on them instead, so the release installs as one set. The other plugins and capsule-cli's own `capsulectl` carry this repository's release version. ([#866](https://github.com/action-state-group/capsule-cli/issues/866))
+
+### Fixed (http poll): `--wait` and `--not-before` help names the limits the loop really has
+
+The help said `--wait` always waits out a `Retry-After` and takes the final read once `--max-retries` is reached. The loop does neither: a `Retry-After` (or `--not-before`) past the window is cut to just after the window, where the final read is taken, and reaching `--max-retries` while the window is open stops the run and leaves the final read to you. The README and the tests already said so; the help now agrees. No behavior change. ([#865](https://github.com/action-state-group/capsule-cli/issues/865))
+
+### Changed (deps): require agent-action-capsule go v0.31.0 and checkpointed-local-log go v0.9.0
+
+This release requires `capsule-evidence/capsulectl` v0.1.18 (the core the result and presentation plugins' handshake `core_version` reports) and `capsule-evidence/go` v0.8.1, and `capsule-viewer/go` v0.41.0.
+
+The module now requires agent-action-capsule/go v0.31.0 and checkpointed-local-log/go v0.9.0 (alg -19 receipts), for the capsulectl batch release ([evidencebook#1950](https://github.com/action-state-group/evidencebook/issues/1950)).
+
+### Changed (dependencies): capsule-cli moves to the capsule-evidence module and names
+
+capsule-cli now imports `github.com/action-state-group/capsule-evidence/go` (v0.8.1) instead of `capsule-emit/go`. The Python agreement tests run against `capsule-evidence` 0.23.0 and agent-action-capsule 0.22.0, and the docs, help and error text and comments name capsule-evidence. No command or flag changes. ([#859](https://github.com/action-state-group/capsule-cli/issues/859))
+
+### Changed (build): tests that moved out with `cli/` are back, and the unused CI prerequisites are gone
+
+The real presentation plugin now runs end to end here (`presentationplugin/launcher_e2e_test.go`: `bundle --html`, the page-gate refusals, output collisions and the launcher's unknown-verb answer), the default `capsulectl` binary is scanned for company and licence words again (`neutralnames/`), and the check-plugin example, vectors and skill line have tests (`examples/check-allowlist/`, `schemas/`). `make test`, CI and the README no longer start MySQL and PostgreSQL or install the Python verifiers: no test here reads them (capsule-evidence runs the storage and verifier-agreement tests). ([#870](https://github.com/action-state-group/capsule-cli/issues/870))
+
 ## v0.1.16
 
 ### Added (plugins): the handshake carries `ledger_offline`
