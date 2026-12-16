@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"

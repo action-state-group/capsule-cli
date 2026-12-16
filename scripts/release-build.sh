@@ -11,15 +11,17 @@ set -euo pipefail
 VERSION="${1:?version, e.g. v0.1.0}"
 COMMIT="${2:?full commit sha}"
 OUT="${3:?output directory}"
-PKG=github.com/action-state-group/capsule-cli/cli
-# The result and presentation plugins are built against the released capsulectl
-# core (go.mod pins it), not against this repository's cli package, so their
-# handshake core_version is that release: capsule-evidence's own release build
-# sets the same bare version (v0.1.17) on the same variable. The plugin's own
+# Every binary here is built against the capsule-evidence capsulectl core
+# (go.mod pins it; this repository has no core of its own). The result and
+# presentation plugins report that pinned core version as their handshake
+# core_version, which equals a capsulectl release only while go.mod pins a
+# release tag: capsule-evidence's own release build sets the same bare version
+# (v0.1.17) on the same variable. The plugin's own
 # release and commit go in PluginVersion and PluginCommit; the core's commit is
 # not known here, so CLICommit stays unset.
 CORE_MOD=github.com/action-state-group/capsule-evidence/capsulectl
 CORE_PKG=$CORE_MOD/cli
+PKG=$CORE_PKG
 CORE_PLUGINS=" presentation result "
 CORE_VERSION=$(go list -m -f '{{.Version}}' "$CORE_MOD")
 TARGETS=(linux/amd64 linux/arm64 darwin/arm64)

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 	"os"
 	"os/signal"
 	"syscall"

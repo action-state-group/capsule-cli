@@ -51,7 +51,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Check the tag follows the release tag policy
-        # The same policy as cli/plugin_install.go (releaseTagPolicy): a core
+        # The same policy as capsulectl/cli/plugin_install.go in capsule-evidence (releaseTagPolicy): a core
         # whose version matches it is a release build, which checks a
         # plugin's core_version, when it declares one, against its own.
         env:

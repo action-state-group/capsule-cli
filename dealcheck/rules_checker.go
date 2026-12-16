@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/action-state-group/capsule-cli/cli"
+	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 )
 
 // A deal profile may pin an external rules checker: a command the user

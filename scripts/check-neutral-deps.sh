@@ -35,22 +35,24 @@ if grep -n evidencebook go.mod; then
   echo "::error::the core go.mod requires evidencebook"
   bad=1
 fi
-# The base verbs' package (record, ask, verify, show and the plugin host)
-# carries no non-base code and no page runtime: capsule-viewer is the
-# presentation plugin's (capsule-cli#719), and every other capsule-cli package
-# (the plugins' judge, contractplugin, resultplugin, settlementplugin,
-# presentationplugin, settlement and the deal pieces in dealcheck) builds on
-# cli, never the other way round (capsule-cli#837, #838).
-if ! cli_deps=$(go list -deps ./cli); then
-  echo "::error::go list failed; the cli package's dependencies could not be read"
+# The core is the capsule-evidence capsulectl module (capsule-cli#859): this
+# repository holds no core of its own. Its cli package (record, ask, verify,
+# show and the plugin host) carries no page runtime: capsule-viewer is the
+# presentation plugin's (capsule-cli#719), and every capsule-cli package (the
+# plugins' judge, contractplugin, resultplugin, settlementplugin,
+# presentationplugin, settlement and the deal pieces in dealcheck) builds on the
+# core, never the other way round (capsule-cli#837, #838).
+core=github.com/action-state-group/capsule-evidence/capsulectl/cli
+if ! cli_deps=$(go list -deps "$core"); then
+  echo "::error::go list failed; the core cli package's dependencies could not be read"
   exit 1
 fi
 if printf '%s\n' "$cli_deps" | grep -q '^github.com/action-state-group/capsule-viewer/'; then
-  echo "::error::package cli depends on capsule-viewer: the page renderer belongs in presentationplugin"
+  echo "::error::the core cli package depends on capsule-viewer: the page renderer belongs in presentationplugin"
   bad=1
 fi
-if printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | grep -q .; then
-  printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -vx 'github.com/action-state-group/capsule-cli/cli' | sed 's/^/::error::package cli depends on non-base package /'
+if printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | grep -q .; then
+  printf '%s\n' "$cli_deps" | grep -E '^github.com/action-state-group/capsule-cli(/|$)' | sed 's/^/::error::the core cli package depends on this repository: /'
   bad=1
 fi
 exit "$bad"

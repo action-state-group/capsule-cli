@@ -1,4 +1,7 @@
-package cli
+// Package neutralnames holds the repository's walk test: the neutral names and
+// the no-private-attribution rules for what this repository still carries
+// (the core moved to capsule-evidence/capsulectl, capsule-cli#859).
+package neutralnames
 
 import (
 	"go/parser"
@@ -107,7 +110,7 @@ func TestCoreNamesNoCompanyPlugin(t *testing.T) {
 			if m := companyPluginNames.FindString(line); m != "" && !lineAllowed(rel, line) {
 				assert.Failf(t, "company plugin name in the core", "%s:%d names %q; the core is neutral (capsule-cli#428): say \"a plugin\" or add the file to neutralNamesAllowed with a reason", rel, i+1, m)
 			}
-			if strings.HasPrefix(rel, "cli/") && strings.HasSuffix(rel, ".go") && communityNames.MatchString(line) {
+			if strings.HasPrefix(rel, "settlement/") && strings.HasSuffix(rel, ".go") && communityNames.MatchString(line) {
 				assert.Failf(t, "community named in the core", "%s:%d names a community (%q)", rel, i+1, communityNames.FindString(line))
 			}
 			if strings.HasSuffix(rel, ".go") && shortNameDispatch.MatchString(line) {
@@ -129,7 +132,7 @@ func TestCoreNamesNoCompanyPlugin(t *testing.T) {
 // Only comment text is read: a string or an identifier is not a citation.
 func TestCodeCommentsCitePrivateConversationsNowhere(t *testing.T) {
 	checked := 0
-	for _, dir := range []string{"../cli", "../settlement"} {
+	for _, dir := range []string{"../settlement", "../dealcheck", "../judge", "../contractplugin", "../settlementplugin", "../resultplugin", "../presentationplugin"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		require.NoError(t, err)
 		for _, file := range files {
@@ -151,7 +154,7 @@ func TestCodeCommentsCitePrivateConversationsNowhere(t *testing.T) {
 			}
 		}
 	}
-	assert.Greater(t, checked, 1000, "the scan read the comments of the core's Go files")
+	assert.Greater(t, checked, 200, "the scan read the comments of this repository's Go files")
 }
 
 func TestAttributionGuardReadsOnlyComments(t *testing.T) {
