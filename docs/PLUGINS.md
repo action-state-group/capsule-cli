@@ -295,9 +295,12 @@ another root.
 - **Plugins that embed the core.** A plugin built from the core's host
   package carries the core release it embeds, its `core_version`, which is
   expected to equal the core's. The result and presentation plugins are built
-  against the released capsulectl core (capsule-evidence/capsulectl/cli) and
+  against the capsulectl core (capsule-evidence/capsulectl/cli) and
   scripts/release-build.sh sets its `CLIVersion` to the capsulectl release this
-  repository's `go.mod` pins, so their `core_version` is that release. A plugin
+  repository's `go.mod` pins, so their `core_version` is that release. While
+  `go.mod` pins a capsule-evidence commit instead of a release (a
+  pseudo-version), no capsulectl release matches it, so the script sets this
+  repository's release version, as for the other plugins. A plugin
   that declares none is not checked:
   - `plugin install` refuses a mismatch on a release core unless
     `--allow-version-mismatch` is given.

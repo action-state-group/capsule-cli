@@ -24,6 +24,13 @@ CORE_PKG=$CORE_MOD/cli
 PKG=$CORE_PKG
 CORE_PLUGINS=" presentation result "
 CORE_VERSION=$(go list -m -f '{{.Version}}' "$CORE_MOD")
+# While go.mod pins a capsule-evidence commit (a pseudo-version), no capsulectl
+# release matches it, and the capsulectl built here carries VERSION: the two
+# plugins then carry VERSION too, so the release installs as one set (plugin
+# install compares core_version with the core's own version, exactly).
+if [[ "$CORE_VERSION" =~ [-.][0-9]{14}-[0-9a-f]{12}$ ]]; then
+  CORE_VERSION=$VERSION
+fi
 TARGETS=(linux/amd64 linux/arm64 darwin/arm64)
 PLUGINS=(presentation judge calibration contract discover map result settlement)
 

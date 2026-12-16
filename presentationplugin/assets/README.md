@@ -4,7 +4,7 @@
 `schemas/presentation-manifest-v0.json` (the presentation contract,
 `spec/presentation-contract-v0.md`), copied unmodified. capsulectl checks a
 plugin's presentation manifests and wording packs against it
-(`cli/plugin_presentations.go`). It is vendored because the pinned
+(`capsulectl/cli/plugin_presentations.go` in capsule-evidence). It is vendored because the pinned
 aac Go module does not carry the repository's `schemas/` directory.
 
 | | |
@@ -31,5 +31,5 @@ that the runtime carries each id and declares the runtime
 (`aac.presentation-api/v0`, version `0.1.0`) capsulectl checks modules
 against. Refresh them with the runtime, from the release `go.mod` pins.
 
-`cli/testdata/presentation-manifests/` holds the same directory's
+`presentationplugin/testdata/presentation-manifests/` holds the same directory's
 example and negative manifests, as test vectors only.

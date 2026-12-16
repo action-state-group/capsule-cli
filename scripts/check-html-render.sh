@@ -125,7 +125,7 @@ check "the tampered page's verdict claims no more than verify --bundle's" claims
 
 
 # A page is written only for a bundle `verify --bundle` calls VALID whose
-# report shows every row (cli/page_gate.go). Each variant of the
+# report shows every row (capsulectl/cli/page_gate.go in capsule-evidence). Each variant of the
 # README's example below runs as written up to its refused step.
 variant() { # name, then perl substitutions applied to the README's example
   local name="$1"; shift

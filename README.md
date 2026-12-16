@@ -1901,7 +1901,7 @@ URL says `tls=false` (MySQL) or an `sslmode` other than `verify-full`
 `verify` grades each entry by its record's class. An entry is not reported as
 changed merely because it is unsigned or nothing here can read it: that exits 3
 (could not check) at worst. The exception is an ML-DSA record whose stored key
-was purged and whose signer is not listed, which exits 1 (below). Only a signed
+was purged and whose signer is not listed, which exits 3 (below). Only a signed
 capsule counts as verified evidence: `records_passed` counts those, and
 `not_verified_evidence` counts the `unsigned_capsule` and `entry` records apart,
 with how many passed their checks (`checks_ok`). Padding records are counted
@@ -1915,11 +1915,13 @@ signer is admitted. An ML-DSA record names its key only by thumbprint, so the
 reader resolves it with the public key the ledger stored beside the record; that
 key authorizes nothing. A stored key that does not verify its record exits 1. If
 the stored key was purged, only a listed key can resolve the signature. Without
-one the record exits 1, although that does not show it changed
+one the record exits 3 (could not check), since nothing is held against the
+signature
 ([capsule-evidence#881](https://github.com/action-state-group/capsule-evidence/issues/881)),
 and `get` refuses that purged-key record too. Every command that writes,
 `cll checkpoint` and plugin commands are
-refused on a `ledger` profile.
+refused on a `ledger` profile, except a plugin whose handshake declares
+`ledger_offline` ([docs/PLUGINS.md](docs/PLUGINS.md)).
 
 ## Artifact-only and CLL-only profiles
 

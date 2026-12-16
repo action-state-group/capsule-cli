@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the Go packages the light pre-push check tests (`make check-light`),
-# one per line (./cli form). Empty output means no Go test runs.
+# one per line (./settlement form). Empty output means no Go test runs.
 #
 #   light-packages.sh --since <ref>   the files changed since HEAD left <ref>,
 #                                     uncommitted and untracked ones included

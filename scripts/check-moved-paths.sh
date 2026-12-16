@@ -28,7 +28,7 @@ status=0
 hits=$(git grep -nE "$moved" -- \
   ':!plugins/' ':!skills/deal/' ':!CHANGELOG.md' ':!changelog.d/' ':!docs/design/' \
   ':!presentationplugin/testdata/presentation/*/page.html' \
-  ':!scripts/check-moved-paths.sh' ':!cli/check_scripts_test.go') || status=$?
+  ':!scripts/check-moved-paths.sh' ':!neutralnames/check_scripts_test.go') || status=$?
 if [ "$status" -gt 1 ]; then
   echo "::error::git grep failed ($status): the check could not run"
   exit 2
