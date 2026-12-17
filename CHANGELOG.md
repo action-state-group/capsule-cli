@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.18
+
+### Fixed (plugins): every plugin reports the pinned capsulectl core as `core_version`
+
+`scripts/release-build.sh` now builds judge, calibration, contract, discover, map and settlement the way it built result and presentation: their handshake `core_version` is the capsulectl core pinned in `go.mod` (v0.1.18), not this repository's release version. `capsulectl plugin install` therefore accepts the whole plugin set beside a capsulectl core that carries another version, with no `--allow-version-mismatch`; before, only result and presentation did, and the v0.1.17 judge, calibration and contract were refused beside core v0.1.18. While `go.mod` pins a capsule-evidence commit instead of a release, the script still sets this repository's release version. The release notes now say every plugin is built for the pinned core, and a test builds every plugin at a release version unequal to the pin and checks each handshake. ([#878](https://github.com/action-state-group/capsule-cli/pull/878), evidencebook#2048)
+
 ## v0.1.17
 
 ### Fixed (settlement): a leg signed with an ML-DSA key is verified once its key is given

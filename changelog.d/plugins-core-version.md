@@ -1,2 +1,0 @@
-- Release build: every plugin (judge, calibration, contract, discover, map, settlement as well as result and presentation) now reports the capsulectl core pinned in `go.mod` as its handshake `core_version`, so the whole plugin set installs beside the core a capsulectl release carries, with no `--allow-version-mismatch`. Previously only result and presentation did; the others reported capsule-cli's own release version.
-- The release notes say every plugin of the release is built for the pinned capsulectl core, not only result and presentation.
