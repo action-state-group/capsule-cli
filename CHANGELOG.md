@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v0.1.19
+
+### Changed (deps): require agent-action-capsule go v0.32.0, checkpointed-local-log go v0.10.0, capsule-evidence capsulectl v0.1.20 and capsule-evidence go v0.9.0
+
+**What to do:** install these plugins beside capsulectl v0.1.20 from [capsule-evidence](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.20). The `capsulectl` binary attached to this release reports v0.1.19, so it refuses them.
+
+Every plugin in this release reports core v0.1.20 as its `core_version`. The release requires `capsule-evidence/capsulectl` v0.1.20, `capsule-evidence/go` v0.9.0, `agent-action-capsule/go` v0.32.0 and `checkpointed-local-log/go` v0.10.0. No code change was needed in this repository.
+
+Changes in the capsulectl core since v0.1.18:
+
+- **Breaking:** `verify --history` no longer checks `standard_history/1`, `/3`, `/4` or `/5` cards itself. Without a plugin that checks that card type, the result is NOT_ACCEPTED, exit 3 (capsule-evidence#963).
+- `disclose --payloads selected --withhold-payload CAPSULE_ID` leaves one record's originals out of a bundle ([capsule-evidence#992](https://github.com/action-state-group/capsule-evidence/pull/992)).
+- A seal request may carry a top-level `decision_id` (capsule-evidence#1006).
+- Clearer messages when a witness delivery fails or is pending (capsule-evidence#956, #964, #975).
+
+([#883](https://github.com/action-state-group/capsule-cli/pull/883), evidencebook#2102)
+
 ## v0.1.18
 
 ### Fixed (plugins): every plugin reports the pinned capsulectl core as `core_version`
