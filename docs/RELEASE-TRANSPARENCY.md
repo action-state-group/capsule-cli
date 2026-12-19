@@ -5,14 +5,14 @@ none of them covers. Each section maps one mechanism to the gap it closes.
 
 ## 1. What build provenance proves
 
-Every release binary carries a GitHub build provenance attestation
+Every release plugin binary carries a GitHub build provenance attestation
 (Sigstore, keyless), published with the release as
 `capsulectl-<tag>.sigstore.json`. It proves that the file was built by
 `.github/workflows/release.yml` in `action-state-group/capsule-cli`, from a
 given commit, for a given tag:
 
 ```sh
-gh attestation verify capsulectl-<tag>-<os>-<arch> --bundle capsulectl-<tag>.sigstore.json \
+gh attestation verify capsulectl-<name>-<tag>-<os>-<arch> --bundle capsulectl-<tag>.sigstore.json \
   --repo action-state-group/capsule-cli \
   --signer-workflow action-state-group/capsule-cli/.github/workflows/release.yml
 ```

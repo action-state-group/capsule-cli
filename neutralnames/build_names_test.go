@@ -34,13 +34,13 @@ func buildOutputs(body string) []string {
 	return outs
 }
 
-// releaseArtifact is the allowed capsulectl-* build output: the versioned
-// release download, capsulectl-<version>-<os>-<arch>, and each plugin's,
-// capsulectl-<plugin>-<version>-<os>-<arch>. Each is installed
-// under its bare name and never placed on a plugin root as built; renaming it would change
+// releaseArtifact is the allowed capsulectl-* build output: each plugin's
+// release download, capsulectl-<plugin>-<version>-<os>-<arch>. The release
+// ships no capsulectl core of its own (capsule-evidence's release is the core).
+// Each is installed under its bare name and never placed on a plugin root as built; renaming it would change
 // the published release format that checksums, attestations and `release
 // watch` all name.
-var releaseArtifact = regexp.MustCompile(`^capsulectl(-\$plugin)?-\$VERSION-\$os-\$arch$`)
+var releaseArtifact = regexp.MustCompile(`^capsulectl-\$plugin-\$VERSION-\$os-\$arch$`)
 
 // TestNoBuildOutputIsNamedLikeAPluginLauncher keeps every binary this repository
 // builds from taking the capsulectl-<name> form that plugin discovery reserves
@@ -76,8 +76,11 @@ func TestBuildOutputsFindsTheReleaseBuild(t *testing.T) {
 	body, err := os.ReadFile("../scripts/release-build.sh")
 	require.NoError(t, err)
 	outs := buildOutputs(string(body))
-	require.Contains(t, outs, "capsulectl-$VERSION-$os-$arch")
-	assert.True(t, releaseArtifact.MatchString("capsulectl-$VERSION-$os-$arch"))
+	// Only the plugin output: a capsulectl core under this repository's version
+	// is the binary every plugin of the same release refuses (#885).
+	require.Equal(t, []string{"capsulectl-$plugin-$VERSION-$os-$arch"}, outs)
+	assert.True(t, releaseArtifact.MatchString(outs[0]))
+	assert.False(t, releaseArtifact.MatchString("capsulectl-$VERSION-$os-$arch"))
 }
 
 // A launcher-shaped output split over continuation lines is still caught.
