@@ -191,6 +191,12 @@ this repository, and you do not need it to use the skill.
 
 ## Verifying a release, and installing plugins
 
+The commands in this section check the `capsulectl` core you install per [Install](#install): the binary, its
+`capsulectl-$V.sigstore.json` bundle and `SHA256SUMS` from the capsule-evidence release
+[`capsulectl/v0.1.20`](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.20) (for capsule-cli `v0.1.19`).
+The description below of capsule-cli's own release files (a `capsulectl` binary, its bundle and `SHA256SUMS`) holds for
+those files and for the plugin files of a capsule-cli release.
+
 Each `v*` tag publishes `capsulectl` for linux/amd64, linux/arm64 and
 darwin/arm64 on the repository's
 [GitHub Releases](https://github.com/action-state-group/capsule-cli/releases)
