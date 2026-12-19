@@ -40,8 +40,7 @@ capsulectl --version                        # capsulectl vX.Y.Z (commit <40-hex 
 
 `SHA256SUMS` comes with the release itself, so on its own it catches a damaged
 download, not a replaced one. To check where the binary was built, verify its
-build attestation: [Verifying a release](#verifying-a-release-and-installing-plugins)
-(its commands name capsule-cli's own release; for this core use the capsule-evidence repository and its release workflow).
+build attestation: [Verifying a release](#verifying-a-release-and-installing-plugins).
 Without `sudo`, install into a directory you own:
 `mkdir -p ~/.local/bin && install -m 0755 "capsulectl-$V-$OS-$ARCH" ~/.local/bin/capsulectl`
 and put `~/.local/bin` on your `PATH`.
@@ -148,14 +147,14 @@ tag as your binary, so that every verb it lists exists in that binary
 
 ```bash
 V=$(capsulectl --version | cut -d' ' -f2)   # the same tag as the binary you installed
-git clone --depth 1 --branch "$V" https://github.com/action-state-group/capsule-cli.git
+git clone --depth 1 --branch "capsulectl/$V" https://github.com/action-state-group/capsule-evidence.git
 
 # Claude Code: a personal skill (or .claude/skills/ inside one project)
-mkdir -p ~/.claude/skills && cp -r capsule-cli/skills/capsulectl ~/.claude/skills/
+mkdir -p ~/.claude/skills && cp -r capsule-evidence/capsulectl/skills/capsulectl ~/.claude/skills/
 
 # Codex: copy the directory into the project, then point the project's
 # AGENTS.md at it (this appends; it never overwrites an existing AGENTS.md)
-cp -r capsule-cli/skills/capsulectl /path/to/project/capsulectl-skill
+cp -r capsule-evidence/capsulectl/skills/capsulectl /path/to/project/capsulectl-skill
 echo 'Before calling capsulectl, read and follow capsulectl-skill/AGENTS.md.' >> /path/to/project/AGENTS.md
 ```
 
@@ -260,17 +259,21 @@ What it trusts is Sigstore's public trust root and the repository and workflow
 named in the command, not the place you downloaded the bundle from.
 
 ```bash
-V=v0.1.3; OS=linux; ARCH=amd64
-base=https://github.com/action-state-group/capsule-cli/releases/download/$V
+V=v0.1.20; OS=linux; ARCH=amd64
+base=https://github.com/action-state-group/capsule-evidence/releases/download/capsulectl/$V
 curl -fsSL -O "$base/capsulectl-$V-$OS-$ARCH" -O "$base/capsulectl-$V.sigstore.json" -O "$base/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
 # provenance, with no GitHub account (skip if gh is not installed; see the table above):
 gh attestation verify "capsulectl-$V-$OS-$ARCH" --bundle "capsulectl-$V.sigstore.json" \
-  --repo action-state-group/capsule-cli \
-  --signer-workflow action-state-group/capsule-cli/.github/workflows/release.yml
+  --repo action-state-group/capsule-evidence \
+  --signer-workflow action-state-group/capsule-evidence/.github/workflows/capsulectl-release.yml
 sudo install -m 0755 "capsulectl-$V-$OS-$ARCH" /usr/local/bin/capsulectl
 capsulectl --version                        # capsulectl vX.Y.Z (commit <40-hex commit>)
 ```
+
+The block above checks the capsule-evidence core from [Install](#install). A plugin file of a capsule-cli release is
+checked the same way against that release's own bundle, with `--repo action-state-group/capsule-cli` and
+`--signer-workflow action-state-group/capsule-cli/.github/workflows/release.yml`.
 
 Writing to `/usr/local/bin` needs `sudo`. Without it, install into a directory
 you own and put that directory on your `PATH`:
