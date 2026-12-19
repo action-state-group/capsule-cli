@@ -90,3 +90,16 @@ func TestBuildOutputsJoinsLineContinuations(t *testing.T) {
 	// and a CRLF continuation too
 	assert.Equal(t, []string{"capsulectl-y"}, buildOutputs("go build \\\r\n  -o \"$OUT/capsulectl-y\" ./cmd/capsulectl\r\n"))
 }
+
+// seal-pr-capsule signs with repository secrets, which a Dependabot run does
+// not get: the job is skipped for a Dependabot PR (named by the PR author, which
+// a human re-run keeps), never left to fail at the missing key. The whole
+// condition is pinned so dropping always(), the event or same-repository guard
+// also fails here.
+func TestSealPRCapsuleSkipsDependabotPullRequests(t *testing.T) {
+	workflow, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "ci.yml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(workflow), "    if: always() && github.event_name == 'pull_request'"+
+		" && github.event.pull_request.head.repo.full_name == github.repository"+
+		" && github.event.pull_request.user.login != 'dependabot[bot]'\n")
+}
