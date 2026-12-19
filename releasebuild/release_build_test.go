@@ -28,7 +28,7 @@ func TestEveryPluginReportsTheCorePinAsCoreVersion(t *testing.T) {
 	core := strings.TrimSpace(string(out))
 	require.NotEmpty(t, core)
 	if len(core) > 26 && strings.Count(core, "-") >= 2 {
-		t.Skipf("go.mod pins a pseudo-version %s: the build then reports the release version", core)
+		t.Skipf("go.mod pins a pseudo-version %s: the build then refuses (TestReleaseBuildRefusesAPseudoVersionCorePin)", core)
 	}
 	const release = "v9.9.9"
 	dir := t.TempDir()
@@ -87,5 +87,5 @@ func TestReleaseBuildRefusesAPseudoVersionCorePin(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	require.Error(t, err, string(out))
 	assert.Contains(t, string(out), "is no capsulectl release")
-	assert.NoDirExists(t, filepath.Join(root, "dist", "SHA256SUMS"))
+	assert.NoFileExists(t, filepath.Join(root, "dist", "SHA256SUMS"))
 }

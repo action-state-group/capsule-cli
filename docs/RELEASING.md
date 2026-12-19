@@ -11,8 +11,8 @@ repeat either; it says what to do, and in which order.
 
 > **The plugins and skills a distribution installs ship from their own repository's release,
 > built against this one** (capsule-cli#326). Plugins that ship together from one release are
-> built, pinned and verified from that one release. A capsulectl release that users install
-> needs a plugin release whose `go.mod` requires it; that repository's own release procedure
+> built, pinned and verified from that one release. A plugin release that users install
+> needs a `go.mod` that requires the capsule-evidence capsulectl core they install beside; that repository's own release procedure
 > governs it.
 
 **Provenance.** This is the rc10 cutover procedure, generalised. The verification standard is the
@@ -23,7 +23,7 @@ one the rc9 and rc10 cuts used.
 **The shipping unit is the release triple, not the tag.** It has three parts:
 1. capsulectl's plugin binaries and their release assets (no capsulectl core: that is capsule-evidence's own release, and every plugin reports the core it needs);
 2. the plugins and skills the distribution installs, each from its own repository's release
-   built against this capsulectl release;
+   built against the capsule-evidence capsulectl core release this repository's `go.mod` pins;
 3. the companion plugin and skill, if you serve them.
 
 GitHub Releases is the install source: installs resolve the latest published full release. A release
@@ -34,7 +34,7 @@ the latest release; it is not part of shipping and nothing here waits for it.
 | Part | Where it comes from | What is verified |
 | --- | --- | --- |
 | Plugin binaries (linux/amd64, linux/arm64, darwin/arm64), `SHA256SUMS`, the attestation bundle | the release workflow, on the tag | `SHA256SUMS`, the build attestation, the `version` and `core_version` a plugin reports |
-| Each plugin and its skill (plugins released together share one release and one `go.mod` pin) | the plugin repository's release whose `go.mod` requires this tag | its own `SHA256SUMS` and attestation; the plugin's handshake reports this tag as `core_version` |
+| Each plugin and its skill (plugins released together share one release and one `go.mod` pin) | the plugin repository's release whose `go.mod` requires the same capsule-evidence core | its own `SHA256SUMS` and attestation; the plugin's handshake reports that core's version as `core_version` |
 | The companion plugin and skill, if you serve them | their own release, built separately | their own published SHA-256 files, served byte for byte |
 
 ## Before the tag
@@ -137,7 +137,7 @@ report that it waits, and no other agent asks for credentials or a token with wh
 
 ## After the tag
 
-6. **Release each plugin against this tag** (in its own repository: bump `go.mod` to the tag, merge, tag), and **re-cut the companion plugin and skill, if you serve them,** from their own
+6. **Release each plugin against the core this release pins** (in its own repository: bump `go.mod` to that capsule-evidence capsulectl tag, merge, tag), and **re-cut the companion plugin and skill, if you serve them,** from their own
    source. Publish
    each release's `.sha256` files with it, unregenerated, so anything that mirrors it can compare them
    byte for byte.
