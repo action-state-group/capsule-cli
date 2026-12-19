@@ -21,17 +21,17 @@ tools, selective disclosure, or implicit login/default profile are included.
 
 ## Install
 
-Download the release binary from this repository's
-[GitHub Releases](https://github.com/action-state-group/capsule-cli/releases),
-check it against the release's `SHA256SUMS`, and install it. `V` is the tag
-GitHub marks "Latest" on that page; the commands below were run on linux/amd64
-with `v0.1.3`, as root (so with `install` in place of `sudo install`). OS/ARCH is `linux/amd64`, `linux/arm64` or `darwin/arm64`.
+Install `capsulectl` from the [capsule-evidence GitHub Releases](https://github.com/action-state-group/capsule-evidence/releases)
+page: the release tagged `capsulectl/vX.Y.Z` (for capsule-cli `v0.1.19`, `capsulectl/v0.1.20`). Plugins are built for that
+core and refuse the `capsulectl` binary attached to a capsule-cli release, which reports capsule-cli's own release version.
+Check the download against the release's `SHA256SUMS`, and install it. `V` is the capsulectl version the plugins you
+install were built for (their release notes name it). OS/ARCH is `linux/amd64`, `linux/arm64` or `darwin/arm64`.
 The commands need `curl` and `ca-certificates` (a bare `debian:stable-slim`
 has neither; `apt-get install -y curl ca-certificates` adds them).
 
 ```bash
-V=v0.1.3; OS=linux; ARCH=amd64
-base=https://github.com/action-state-group/capsule-cli/releases/download/$V
+V=v0.1.20; OS=linux; ARCH=amd64
+base=https://github.com/action-state-group/capsule-evidence/releases/download/capsulectl/$V
 curl -fsSL -O "$base/capsulectl-$V-$OS-$ARCH" -O "$base/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
 sudo install -m 0755 "capsulectl-$V-$OS-$ARCH" /usr/local/bin/capsulectl
@@ -40,7 +40,8 @@ capsulectl --version                        # capsulectl vX.Y.Z (commit <40-hex 
 
 `SHA256SUMS` comes with the release itself, so on its own it catches a damaged
 download, not a replaced one. To check where the binary was built, verify its
-build attestation: [Verifying a release](#verifying-a-release-and-installing-plugins).
+build attestation: [Verifying a release](#verifying-a-release-and-installing-plugins)
+(its commands name capsule-cli's own release; for this core use the capsule-evidence repository and its release workflow).
 Without `sudo`, install into a directory you own:
 `mkdir -p ~/.local/bin && install -m 0755 "capsulectl-$V-$OS-$ARCH" ~/.local/bin/capsulectl`
 and put `~/.local/bin` on your `PATH`.
