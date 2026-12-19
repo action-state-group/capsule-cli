@@ -1,12 +1,13 @@
 name: Release
 
-# Builds capsulectl for linux/amd64, linux/arm64 and darwin/arm64 when a v*
-# tag is pushed, and attaches the binaries plus SHA256SUMS to the GitHub
-# release for that tag. The build is scripts/release-build.sh, so a tag can be
+# Builds the capsulectl plugins for linux/amd64, linux/arm64 and darwin/arm64
+# when a v* tag is pushed, and attaches them plus SHA256SUMS to the GitHub
+# release for that tag. No capsulectl core is attached: it is capsule-evidence's
+# own release, and every plugin here reports the core it needs. The build is scripts/release-build.sh, so a tag can be
 # rebuilt locally with the same Go version and compared against SHA256SUMS.
 # Each binary also gets a GitHub build provenance attestation (Sigstore,
 # keyless: no release key is held anywhere), verifiable with
-#   gh attestation verify capsulectl-<version>-<os>-<arch> --repo action-state-group/capsule-cli \
+#   gh attestation verify capsulectl-<name>-<version>-<os>-<arch> --repo action-state-group/capsule-cli \
 #     --signer-workflow action-state-group/capsule-cli/.github/workflows/release.yml
 # The attestation bundle is also published, as capsulectl-<version>.sigstore.json,
 # so the same check runs with no GitHub account: add --bundle with that file.
@@ -66,13 +67,14 @@ jobs:
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
         run: scripts/release-build.sh "$VERSION" "$COMMIT" dist
-      - name: Check the version the binary reports
+      - name: Check the versions a plugin reports
         env:
           VERSION: ${{ github.ref_name }}
-          COMMIT: ${{ github.sha }}
         run: |
-          got="$(dist/capsulectl-"$VERSION"-linux-amd64 --version)"
-          test "$got" = "capsulectl $VERSION (commit $COMMIT)" || { echo "unexpected: $got"; exit 1; }
+          core="$(go list -m -f '{{.Version}}' github.com/action-state-group/capsule-evidence/capsulectl)"
+          meta="$(dist/capsulectl-judge-"$VERSION"-linux-amd64 cli-plugin-metadata)"
+          test "$(jq -r .version <<<"$meta")" = "$VERSION" && test "$(jq -r .core_version <<<"$meta")" = "$core" \
+            || { echo "unexpected plugin metadata: $meta"; exit 1; }
       - name: Attest build provenance of the binaries
         id: attest
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
@@ -103,10 +105,6 @@ jobs:
             *-*) flags=(--prerelease --latest=false) ;;
           esac
           core="$(go list -m -f '{{.Version}}' github.com/action-state-group/capsule-evidence/capsulectl)"
-          # A pseudo-version (go.mod pins a capsule-evidence commit) is no
-          # capsulectl release: scripts/release-build.sh then builds the plugins
-          # for this release's own capsulectl.
-          if printf '%s\n' "$core" | grep -Eq '[-.][0-9]{14}-[0-9a-f]{12}$'; then core="$VERSION"; fi
           if draft="$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
             if [ "$draft" != true ]; then
               echo "release $VERSION is already published and cannot change: cut the next version"
@@ -116,6 +114,6 @@ jobs:
             gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false "${flags[@]}"
           else
             gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
-              --title "capsulectl $VERSION" \
-              --notes "Every plugin in this release (capsulectl-presentation, capsulectl-result, capsulectl-judge and the rest) is built for capsulectl $core, which is the core to install them beside; the capsulectl binary attached here reports this release version instead. Prebuilt capsulectl binaries (linux/amd64, linux/arm64, darwin/arm64), and the plugins for the commands outside the base verbs: capsulectl-presentation (bundle --html, disclose --html, presentation build/list), capsulectl-judge, capsulectl-calibration, capsulectl-contract, capsulectl-discover, capsulectl-map, capsulectl-result and capsulectl-settlement (save a file as capsulectl-<name>, then capsulectl plugin install ./capsulectl-<name>). Verify with: sha256sum -c SHA256SUMS. Check the build attestation with no GitHub account: gh attestation verify FILE --bundle capsulectl-$VERSION.sigstore.json --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml"
+              --title "capsulectl plugins $VERSION (for capsulectl $core)" \
+              --notes "This release attaches the plugins only, no capsulectl core. Take the core, capsulectl $core, from https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/$core, and install every plugin here beside it. Prebuilt plugins (linux/amd64, linux/arm64, darwin/arm64) for the commands outside the base verbs: capsulectl-presentation (bundle --html, disclose --html, presentation build/list), capsulectl-judge, capsulectl-calibration, capsulectl-contract, capsulectl-discover, capsulectl-map, capsulectl-result and capsulectl-settlement (save a file as capsulectl-<name>, then capsulectl plugin install ./capsulectl-<name>). Verify with: sha256sum -c SHA256SUMS. Check the build attestation with no GitHub account: gh attestation verify FILE --bundle capsulectl-$VERSION.sigstore.json --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml"
           fi

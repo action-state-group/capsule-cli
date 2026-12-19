@@ -23,7 +23,8 @@ tools, selective disclosure, or implicit login/default profile are included.
 
 Install `capsulectl` from the [capsule-evidence GitHub Releases](https://github.com/action-state-group/capsule-evidence/releases)
 page: the release tagged `capsulectl/vX.Y.Z` (for capsule-cli `v0.1.19`, `capsulectl/v0.1.20`). Plugins are built for that
-core and refuse the `capsulectl` binary attached to a capsule-cli release, which reports capsule-cli's own release version.
+core. A capsule-cli release attaches the plugins only, no core. Releases up to `v0.1.19` also attached a `capsulectl`
+binary that reports capsule-cli's own release version; the `v0.1.19` plugins refuse it.
 Check the download against the release's `SHA256SUMS`, and install it. `V` is the capsulectl version the plugins you
 install were built for (their release notes name it). OS/ARCH is `linux/amd64`, `linux/arm64` or `darwin/arm64`.
 The commands need `curl` and `ca-certificates` (a bare `debian:stable-slim`
@@ -194,10 +195,10 @@ this repository, and you do not need it to use the skill.
 The commands in this section check the `capsulectl` core you install per [Install](#install): the binary, its
 `capsulectl-$V.sigstore.json` bundle and `SHA256SUMS` from the capsule-evidence release
 [`capsulectl/v0.1.20`](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.20) (for capsule-cli `v0.1.19`).
-The description below of capsule-cli's own release files (a `capsulectl` binary, its bundle and `SHA256SUMS`) holds for
-those files and for the plugin files of a capsule-cli release.
+The description below of capsule-cli's own release files (the plugin files, their bundle and `SHA256SUMS`; releases up to
+`v0.1.19` also a `capsulectl` binary) holds for those files.
 
-Each `v*` tag publishes `capsulectl` for linux/amd64, linux/arm64 and
+Each `v*` tag publishes the capsulectl plugins for linux/amd64, linux/arm64 and
 darwin/arm64 on the repository's
 [GitHub Releases](https://github.com/action-state-group/capsule-cli/releases)
 page, with a `SHA256SUMS` file. The release GitHub marks "Latest" is the current

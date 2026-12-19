@@ -300,8 +300,8 @@ another root.
   scripts/release-build.sh sets its `CLIVersion` to the capsulectl release this
   repository's `go.mod` pins, so their `core_version` is that release. While
   `go.mod` pins a capsule-evidence commit instead of a release (a
-  pseudo-version), no capsulectl release matches it, so the script sets this
-  repository's release version instead. A plugin
+  pseudo-version), no capsulectl release matches it and this repository ships
+  no core of its own, so the script refuses to build the release. A plugin
   that declares none is not checked:
   - `plugin install` refuses a mismatch on a release core unless
     `--allow-version-mismatch` is given.
