@@ -48,7 +48,8 @@ B. **CI on `main` is green.** In particular, these jobs block a release:
    - `report page renders and checks itself`: the shipped page renders and verifies its own
      bundle.
 
-   `quality`, `test` and `seal-pr-capsule` must be green too.
+   `quality` and `test` must be green too. (`seal-pr-capsule` runs on pull requests only, never on
+   `main`, and is skipped for Dependabot pull requests.)
 C. **The CHANGELOG is cut at the tag.** In the pull request that becomes the tagged commit, first
    run `python3 .github/changelog_fragments.py fold` (it appends the pending `changelog.d/`
    fragments to `## Unreleased` and deletes them), then move

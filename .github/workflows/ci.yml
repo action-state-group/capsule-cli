@@ -154,7 +154,10 @@ jobs:
     # secrets, so sealing (which needs the producer/checkpoint signing keys)
     # cannot run against it. Runs on any outcome of quality/test so a failing
     # PR still gets a capsule recording that CI failed, not just green ones.
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    # A Dependabot PR is skipped: its runs get no repository secrets, so the
+    # job would only fail at the missing signing key and test nothing. The PR
+    # author, not github.actor, names it: a human re-run keeps the PR author.
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
     needs: [quality, test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
