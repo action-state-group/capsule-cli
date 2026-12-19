@@ -23,8 +23,8 @@ tools, selective disclosure, or implicit login/default profile are included.
 
 Install `capsulectl` from the [capsule-evidence GitHub Releases](https://github.com/action-state-group/capsule-evidence/releases)
 page: the release tagged `capsulectl/vX.Y.Z` (for capsule-cli `v0.1.19`, `capsulectl/v0.1.20`). Plugins are built for that
-core. A capsule-cli release attaches the plugins only, no core; releases up to `v0.1.19` also attached a `capsulectl`
-binary that reports capsule-cli's own release version, which every plugin of that release refuses.
+core. A capsule-cli release attaches the plugins only, no core. Releases up to `v0.1.19` also attached a `capsulectl`
+binary that reports capsule-cli's own release version; the `v0.1.19` plugins refuse it.
 Check the download against the release's `SHA256SUMS`, and install it. `V` is the capsulectl version the plugins you
 install were built for (their release notes name it). OS/ARCH is `linux/amd64`, `linux/arm64` or `darwin/arm64`.
 The commands need `curl` and `ca-certificates` (a bare `debian:stable-slim`
