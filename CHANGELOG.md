@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v0.1.20
+
+### Changed (deps): require capsule-evidence capsulectl v0.1.21, capsule-evidence go v0.10.0 and capsule-viewer go v0.43.0
+
+**What to do:** install capsulectl v0.1.21 from [capsule-evidence](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.21), then install these plugins beside it. This release has no `capsulectl` binary.
+
+Every plugin in this release reports core v0.1.21 as its `core_version`. The release requires `capsule-evidence/capsulectl` v0.1.21, `capsule-evidence/go` v0.10.0 and `capsule-viewer/go` v0.43.0. No plugin code changed for the new core. The core's changes since v0.1.20 are in its [release notes](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.21). The one change that reaches plugins: a failed command prints one `capsule-cli-result/v1` object. When a plugin runs and fails, the core adds that object only if the plugin wrote nothing and stdout is a pipe or a file; on a terminal, or when the plugin wrote output, it adds none. `docs/PLUGINS.md` and the capsulectl skill reference say so ([#891](https://github.com/action-state-group/capsule-cli/pull/891)).
+
+- A release now attaches the plugins only, no capsulectl core: the core is capsule-evidence's own release, and the capsule-cli build reported its own version, which the `v0.1.19` plugins refuse. The release title reads `capsulectl plugins <version> (for capsulectl <core>)`, the attestation bundle keeps its name `capsulectl-<version>.sigstore.json`, and the build refuses a `go.mod` pin on a capsule-evidence commit instead of falling back to the release version. `cmd/capsulectl` stays in the source. Past releases keep their binaries.
+
+- `docs/PLUGINS.md`: a served History card whose token no plugin declares is not checked (NOT_ACCEPTED, exit 3), because the core no longer holds a built-in Standard History check or imports agent-action-capsule's `standardhistory` (removed in capsule-evidence#962, shipped in capsulectl v0.1.19). (capsule-cli#833)
+
+- `seal-pr-capsule` is skipped for Dependabot pull requests, whose runs get no repository secrets, instead of failing at the missing signing key; the other CI jobs still gate them.
+
 ## v0.1.19
 
 ### Changed (deps): require agent-action-capsule go v0.32.0, checkpointed-local-log go v0.10.0, capsule-evidence capsulectl v0.1.20 and capsule-evidence go v0.9.0
