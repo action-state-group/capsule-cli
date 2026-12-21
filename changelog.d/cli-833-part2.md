@@ -1,1 +1,0 @@
-- `docs/PLUGINS.md`: a served History card whose token no plugin declares is not checked (NOT_ACCEPTED, exit 3), because the core no longer holds a built-in Standard History check or imports agent-action-capsule's `standardhistory` (removed in capsule-evidence#962, shipped in capsulectl v0.1.19). (capsule-cli#833)

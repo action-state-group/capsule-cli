@@ -1,1 +1,0 @@
-- `seal-pr-capsule` is skipped for Dependabot pull requests, whose runs get no repository secrets, instead of failing at the missing signing key; the other CI jobs still gate them.
