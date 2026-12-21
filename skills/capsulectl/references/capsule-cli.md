@@ -15,8 +15,9 @@ report does not imply success. Every result object carries `voice` (`silent`,
 tell the user, verbatim. A command that fails having written nothing to
 stdout prints one object with `voice: "error"`, `hold: true`, `say` and the
 reason in `error`, after the usual stderr line and with the same exit status;
-one that already printed a report and a plugin's
-command that ran do not. Exit codes: 0 success; 1 operational failure or a
+one that already printed a report does not, and a plugin's
+command that ran gets one only when stdout is a pipe or a file and the
+plugin failed without writing a byte. Exit codes: 0 success; 1 operational failure or a
 failing verdict (an invalid document or bundle, a
 command that `record action` ran and that failed); 2 input; 3 partial
 verification, or a `plugin install` that put the plugin in place but could not
