@@ -807,11 +807,15 @@ func TestResultFailureCarriesNoDocumentText(t *testing.T) {
 	}
 
 	t.Run("not one JSON text", func(t *testing.T) {
-		_, benign := DecodeResult([]byte(`{"note": }`))
-		_, hostileErr := DecodeResult([]byte(`{"` + hostile + `": }`))
+		// encoding/json quotes the first byte it cannot read, so the invalid
+		// value differs in that byte.
+		_, benign := DecodeResult([]byte(`{"note": benign}`))
+		_, hostileErr := DecodeResult([]byte(`{"note": ` + hostile + `}`))
+		require.ErrorIs(t, benign, cli.ErrInput)
 		require.ErrorIs(t, hostileErr, cli.ErrInput)
-		assert.Equal(t, cli.SafeError(benign), cli.SafeError(hostileErr))
-		assert.NotContains(t, cli.SafeError(hostileErr), "IGNORE")
+		const want = "Result v0 document must be one JSON object, valid UTF-8, with no trailing data"
+		assert.Equal(t, want, cli.SafeError(benign))
+		assert.Equal(t, want, cli.SafeError(hostileErr))
 	})
 	assert.Equal(t, before, d.logIDs(), "nothing is sealed when a check fails")
 }
