@@ -11,7 +11,6 @@ import (
 	"github.com/action-state-group/capsule-evidence/capsulectl/cli"
 	"os"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
@@ -51,7 +50,9 @@ func DecodeResult(raw []byte) (map[string]interface{}, error) {
 	}
 	doc, err := evidenceresult.Decode(raw)
 	if err != nil {
-		return nil, cli.InputError("Result v0 document must be one JSON object: " + err.Error())
+		// The parser's text can quote bytes of the file, which the file's
+		// author chose, so the failure names the rule only (capsule-cli#893).
+		return nil, cli.InputError("Result v0 document must be one JSON object, valid UTF-8, with no trailing data")
 	}
 	return doc, nil
 }
@@ -72,24 +73,28 @@ type CheckedResult struct {
 // digest the Result cites it by (a Capsule ID) with its disclosed payload
 // or marked withheld, then the --contract match, when contract is given.
 // The caller resolves each record's identity and disclosure; the gate reads
-// records only for a close or calibration claim. Every finding is reported
-// in one line, as an input error, so a producer fixes the document once.
+// records only for a close or calibration claim. A refusal is an input error
+// whose text names the failing check and counts its findings, in fixed
+// wording: a finding quotes the document (member names, claim ids, values),
+// which its author chose, and a failure object an agent reads carries no
+// such text (R2, capsule-evidence#1038, capsule-cli#893). The findings stay
+// in evidenceresult.Error for a caller that reads them as data.
 func CheckResult(doc map[string]interface{}, contract string, records []evidenceresult.Record) (CheckedResult, error) {
 	claims, err := evidenceresult.CheckRecords(doc, records)
 	var refused *evidenceresult.Error
 	if errors.As(err, &refused) {
-		return CheckedResult{}, cli.Hint(cli.ErrInput, refused.Error())
+		return CheckedResult{}, cli.Hint(cli.ErrInput, refusalText(refused))
 	}
 	if err != nil {
 		return CheckedResult{}, err
 	}
 	result := CheckedResult{Claims: claims, ContractRef: contract}
 	contracts := make(map[string]bool)
-	var findings []string
+	mismatched := 0
 	for _, claim := range claims {
 		contracts[claim.ContractRef] = true
 		if contract != "" && claim.ContractRef != contract {
-			findings = append(findings, fmt.Sprintf("claim %q (claims[%d]) names contract %s, not --contract %s", claim.ID, claim.Index, claim.ContractRef, contract))
+			mismatched++
 		}
 	}
 	for name := range contracts {
@@ -99,10 +104,19 @@ func CheckResult(doc map[string]interface{}, contract string, records []evidence
 	if contract == "" && len(result.Contracts) == 1 {
 		result.ContractRef = result.Contracts[0]
 	}
-	if len(findings) > 0 {
-		return CheckedResult{}, cli.Hint(cli.ErrInput, "the Result does not match --contract: "+strings.Join(findings, "; "))
+	if mismatched > 0 {
+		return CheckedResult{}, cli.Hint(cli.ErrInput, fmt.Sprintf("the Result does not match --contract: %d claim(s) name another contract", mismatched))
 	}
 	return result, nil
+}
+
+// refusalText is the fixed wording for a gate refusal: the check that failed
+// and how many findings it made, never a finding's text.
+func refusalText(refused *evidenceresult.Error) string {
+	if refused.Schema {
+		return fmt.Sprintf("the Result does not satisfy %s: %d schema finding(s)", evidenceresult.Version, len(refused.Findings))
+	}
+	return fmt.Sprintf("the Result does not cross-check: %d finding(s)", len(refused.Findings))
 }
 
 // needsRecords reports whether doc carries a close or calibration claim,
@@ -262,7 +276,8 @@ func resultRequest(p cli.Profile, doc map[string]interface{}, encoded []byte, ci
 	at, _ := doc["generated_at"].(string)
 	generated, err := time.Parse(time.RFC3339, at)
 	if err != nil {
-		return cli.Request{}, cli.InputError("generated_at must be an RFC 3339 date-time: " + err.Error())
+		// time.Parse quotes the value the file chose, so the text is fixed.
+		return cli.Request{}, cli.InputError("generated_at must be an RFC 3339 date-time")
 	}
 	references := make([]emit.Reference, 0, len(cites))
 	for _, digest := range cites {
