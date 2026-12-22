@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v0.1.21
+
+### Changed (deps): require capsule-evidence capsulectl v0.1.22
+
+**What to do:** install capsulectl v0.1.22 from [capsule-evidence](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.22), then install these plugins beside it. This release has no `capsulectl` binary.
+
+Every plugin in this release reports core v0.1.22 as its `core_version`. The release requires `capsule-evidence/capsulectl` v0.1.22 ([#897](https://github.com/action-state-group/capsule-cli/pull/897)); no plugin code changed for the new core. The core's changes since v0.1.21 are in its [release notes](https://github.com/action-state-group/capsule-evidence/releases/tag/capsulectl/v0.1.22).
+
+### Fixed: a Result failure carries no text the Result file chose
+
+- `result build` and the Result gate it shares with the book and deal plugins no longer put text the Result file chose (member names, claim ids, values, parser text) into a failure's `error`. A refusal now names the failing check and counts its findings in fixed wording (`the Result does not satisfy evidence-result-v0: N schema finding(s)`, `the Result does not cross-check: N finding(s)`), so a benign and an instruction-shaped member name print the same failure (R2, capsule-evidence#1038, [#893](https://github.com/action-state-group/capsule-cli/issues/893)).
+
 ## v0.1.20
 
 ### Changed (deps): require capsule-evidence capsulectl v0.1.21, capsule-evidence go v0.10.0 and capsule-viewer go v0.43.0
