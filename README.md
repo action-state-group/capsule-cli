@@ -11,8 +11,8 @@ The code here now lives in two other repositories:
   `presentation` and `result` under [`internal/plugin`](https://github.com/action-state-group/actionstate/tree/main/internal/plugin).
 
 Get new plugin releases from [actionstate's releases](https://github.com/action-state-group/actionstate/releases)
-(tags `actionstate/vX.Y.Z`). The releases published [here](https://github.com/action-state-group/capsule-cli/releases)
-stay downloadable, and the install steps below describe them. File new issues
+(tags `actionstate/vX.Y.Z`). The plugin releases published [here](https://github.com/action-state-group/capsule-cli/releases) stay downloadable, and the plugin steps below are for those. For a newer plugin release, follow its own release notes, which name the `capsulectl` version it needs.
+File new issues
 in [capsule-evidence](https://github.com/action-state-group/capsule-evidence/issues) for the core
 and in [actionstate](https://github.com/action-state-group/actionstate/issues) for everything else.
 
