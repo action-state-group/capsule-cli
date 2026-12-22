@@ -1,5 +1,21 @@
 # capsule-cli
 
+## This repository is moving
+
+The code here now lives in two other repositories:
+
+- the `capsulectl` core is in [capsule-evidence](https://github.com/action-state-group/capsule-evidence/tree/main/capsulectl);
+- development of the plugins released here has moved to [actionstate](https://github.com/action-state-group/actionstate):
+  `contract`, `discover`, `map` and `settlement` under [`deal/go`](https://github.com/action-state-group/actionstate/tree/main/deal/go),
+  `judge` and `calibration` under [`judge/go`](https://github.com/action-state-group/actionstate/tree/main/judge/go),
+  `presentation` and `result` under [`internal/plugin`](https://github.com/action-state-group/actionstate/tree/main/internal/plugin).
+
+Those plugins' releases are still published [here](https://github.com/action-state-group/capsule-cli/releases),
+built from this repository's release tags, until actionstate publishes them, so the install
+steps below still apply. File new issues
+in [capsule-evidence](https://github.com/action-state-group/capsule-evidence/issues) for the core
+and in [actionstate](https://github.com/action-state-group/actionstate/issues) for everything else.
+
 `capsulectl` is a command-line tool that seals a record of an agent action as a
 capsule, appends it to a local signed log, cuts checkpoints of that log, and
 checks both again. It is for people who want capsules from a shell, a CI job
