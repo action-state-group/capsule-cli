@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.22
+
+### Changed: capsule-cli has moved to actionstate; this is the final release here
+
+**What to do:** take the plugins from [actionstate](https://github.com/action-state-group/actionstate/releases) (releases tagged `actionstate/vX.Y.Z`) and the core from [capsule-evidence](https://github.com/action-state-group/capsule-evidence/releases). The Go module `github.com/action-state-group/capsule-cli` is deprecated. The plugin code is v0.1.21's, unchanged.
+
 ## v0.1.21
 
 ### Changed (deps): require capsule-evidence capsulectl v0.1.22

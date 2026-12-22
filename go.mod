@@ -1,3 +1,4 @@
+// Deprecated: moved to github.com/action-state-group/actionstate. This is the final release from capsule-cli.
 module github.com/action-state-group/capsule-cli
 
 go 1.27.0
