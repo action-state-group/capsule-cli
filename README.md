@@ -1,18 +1,18 @@
 # capsule-cli
 
-## This repository is moving
+## This repository has moved
 
 The code here now lives in two other repositories:
 
 - the `capsulectl` core is in [capsule-evidence](https://github.com/action-state-group/capsule-evidence/tree/main/capsulectl);
-- development of the plugins released here has moved to [actionstate](https://github.com/action-state-group/actionstate):
+- the plugins released here are developed and released in [actionstate](https://github.com/action-state-group/actionstate):
   `contract`, `discover`, `map` and `settlement` under [`deal/go`](https://github.com/action-state-group/actionstate/tree/main/deal/go),
   `judge` and `calibration` under [`judge/go`](https://github.com/action-state-group/actionstate/tree/main/judge/go),
   `presentation` and `result` under [`internal/plugin`](https://github.com/action-state-group/actionstate/tree/main/internal/plugin).
 
-Those plugins' releases are still published [here](https://github.com/action-state-group/capsule-cli/releases),
-built from this repository's release tags, until actionstate publishes them, so the install
-steps below still apply. File new issues
+Get new plugin releases from [actionstate's releases](https://github.com/action-state-group/actionstate/releases)
+(tags `actionstate/vX.Y.Z`). The plugin releases published [here](https://github.com/action-state-group/capsule-cli/releases) stay downloadable, and the plugin steps below are for those. For a newer plugin release, follow its own release notes, which name the `capsulectl` version it needs.
+File new issues
 in [capsule-evidence](https://github.com/action-state-group/capsule-evidence/issues) for the core
 and in [actionstate](https://github.com/action-state-group/actionstate/issues) for everything else.
 
@@ -427,7 +427,7 @@ capsulectl deal canary watch --log-id ID --expect-every DURATION [--witness URL]
 
 `contract`, `discover`, `map`, `judge`, `calibration`, `result` and `settlement`
 are plugins, not base commands: each is built from `cmd/capsulectl-<name>`,
-released from this repository, and installed with `capsulectl plugin install
+released here up to v0.1.21 (newer releases: see the notice at the top), and installed with `capsulectl plugin install
 ./capsulectl-<name>`; without it `capsulectl <name>` is an unknown command.
 `capsulectl <command> --help` gives every flag; this list is the shape of each
 command, not its full flag set.
@@ -499,8 +499,8 @@ carries its bundle in the link and takes no `--html`.
 **Pages need the `presentation` plugin.** The core carries no page runtime: it
 hands every `--html` line, and `presentation build` and `presentation list`,
 to `capsulectl-presentation` (built from this repository's
-`cmd/capsulectl-presentation`, released from this repository as
-`capsulectl-presentation-<version>-<os>-<arch>`). Install it once beside the
+`cmd/capsulectl-presentation`, released here up to v0.1.21 as
+`capsulectl-presentation-<version>-<os>-<arch>`; newer releases: see the notice at the top). Install it once beside the
 capsulectl release it was built for (`capsulectl plugin install` refuses a plugin
 built for another release). The plugin has its own version number; its release
 notes name the capsulectl release it was built for. From that plugin release, save the
