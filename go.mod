@@ -1,4 +1,4 @@
-// Deprecated: moved to github.com/action-state-group/actionstate (deal/go and report/go). This is the final release from capsule-cli.
+// Deprecated: moved to github.com/action-state-group/actionstate (deal/go, judge/go, internal/plugin). This is the final release from capsule-cli.
 module github.com/action-state-group/capsule-cli
 
 go 1.27.0
